@@ -31,3 +31,9 @@ Self-review and concerns:
 - All changes are within the Task 6 allowed write set. Existing unrelated files were left untouched.
 - Component interaction tests are runner-safe module behavior tests because the installed Vitest setup lacks a DOM environment and adding `jsdom` would require editing `apps/desktop/package.json`, outside the allowed write set.
 - The configured config and history paths are local relative defaults (`config.json`, `history`) because the Tauri command API accepts explicit filesystem paths and no app-directory command is provided.
+
+## Task 6 Build Fix
+
+- Added `@types/node` to the desktop devDependencies and updated the TypeScript `lib` to `ESNext` so `vue-tsc` can resolve Vitest/Vite/Rollup Node and async-disposal declarations.
+- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
+- PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.
