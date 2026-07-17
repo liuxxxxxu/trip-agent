@@ -1,0 +1,70 @@
+import json
+
+from travel_planner_agent.schemas import PlanReport
+from travel_planner_agent.stdio_server import handle_line
+
+
+def sample_report() -> PlanReport:
+    return PlanReport.model_validate(
+        {
+            "overview": {
+                "destination": "杭州",
+                "date_range": "2026-08-10 至 2026-08-12",
+                "trip_days": 3,
+                "budget_range": "1500-3000 元",
+                "preference_fit": "适合轻松旅行",
+            },
+            "transport": [],
+            "weather": {
+                "mode": "seasonal_guidance",
+                "summary": "使用季节性建议",
+                "packing_notes": ["雨具"],
+            },
+            "accommodations": [],
+            "attractions": [],
+            "daily_itinerary": [],
+            "budget_estimate": [],
+            "practical_reminders": [],
+        }
+    )
+
+
+def test_handle_line_emits_progress_and_result():
+    def generate(request, progress):
+        progress("weather", "正在查询天气")
+        assert request.destination_city == "杭州"
+        return sample_report()
+
+    line = json.dumps(
+        {
+            "id": "req_001",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "上海",
+                "destination_city": "杭州",
+                "departure_date": "2026-08-10",
+                "return_date": "2026-08-12",
+                "budget_min": 1500,
+                "budget_max": 3000,
+                "preference_tags": ["轻松"],
+                "freeform_requirements": "",
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    output_lines = handle_line(line, generate)
+    events = [json.loads(item) for item in output_lines]
+
+    assert events[0]["type"] == "progress"
+    assert events[0]["stage"] == "weather"
+    assert events[1]["type"] == "result"
+    assert events[1]["payload"]["overview"]["destination"] == "杭州"
+
+
+def test_handle_line_returns_error_for_invalid_json():
+    output_lines = handle_line("{bad json", lambda request, progress: sample_report())
+    event = json.loads(output_lines[0])
+
+    assert event["type"] == "error"
+    assert event["code"] == "INVALID_JSON"
