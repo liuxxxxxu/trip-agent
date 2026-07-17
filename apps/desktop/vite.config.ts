@@ -9,4 +9,7 @@ export default defineConfig({
     port: 1420,
   },
   envPrefix: ["VITE_", "TAURI_"],
+  test: {
+    environment: "happy-dom",
+  },
 });

@@ -37,3 +37,11 @@ Self-review and concerns:
 - Added `@types/node` to the desktop devDependencies and updated the TypeScript `lib` to `ESNext` so `vue-tsc` can resolve Vitest/Vite/Rollup Node and async-disposal declarations.
 - PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
 - PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.
+
+## Review Fixes
+
+- Changed desktop startup to call `loadConfig("config.json")`; the Tauri loader returns the empty template only when that file is absent, preserving saved settings on relaunch.
+- Added `happy-dom` and configured Vitest for DOM component tests. PlannerForm now verifies its rendered validation alert, and PlanReportView verifies its rendered report headings.
+- Added tablist/tab ARIA semantics and overflow-safe report value styling for long, JSON-like content.
+- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
+- PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.

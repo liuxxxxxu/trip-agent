@@ -37,7 +37,7 @@ function isUnverified(value: unknown): boolean {
       <h3>{{ section.title }}</h3>
       <div class="report-rows">
         <div v-for="(item, index) in entries(report[section.key])" :key="index" class="report-row">
-          <span>{{ formatValue(item) }}</span><small v-if="isUnverified(item)">未实时验证</small>
+          <span class="report-value">{{ formatValue(item) }}</span><small v-if="isUnverified(item)">未实时验证</small>
         </div>
       </div>
     </section>

@@ -1,11 +1,14 @@
+import { mount } from "@vue/test-utils";
 import { describe, expect, test } from "vitest";
-import { requiredFieldsMessage, submitPlanRequest } from "./PlannerForm.vue";
+import PlannerForm, { requiredFieldsMessage } from "./PlannerForm.vue";
 
 describe("PlannerForm", () => {
-  test("does not emit an empty plan and shows the required fields message", async () => {
-    const emitted: unknown[] = [];
-    const message = submitPlanRequest({ departure_city: "", destination_city: "", departure_date: "", return_date: "", budget_min: 0, budget_max: 0, preference_tags: [], freeform_requirements: "" }, (request) => emitted.push(request));
-    expect(emitted).toEqual([]);
-    expect(message).toBe(requiredFieldsMessage);
+  test("renders the required-fields validation message for an empty submission", async () => {
+    const wrapper = mount(PlannerForm);
+
+    await wrapper.find("form").trigger("submit");
+
+    expect(wrapper.get('[role="alert"]').text()).toBe(requiredFieldsMessage);
+    expect(wrapper.emitted("submit-plan")).toBeUndefined();
   });
 });
