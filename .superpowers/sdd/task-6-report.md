@@ -1,0 +1,33 @@
+# Task 6 Report: Vue Desktop Experience
+
+Status: DONE_WITH_CONCERNS
+
+Commit hash(es): pending
+
+Files changed:
+- apps/desktop/src/types.ts
+- apps/desktop/src/api/tauri.ts
+- apps/desktop/src/components/PlannerForm.vue
+- apps/desktop/src/components/SettingsPage.vue
+- apps/desktop/src/components/GenerationProgress.vue
+- apps/desktop/src/components/PlanReportView.vue
+- apps/desktop/src/components/HistoryView.vue
+- apps/desktop/src/components/PlannerForm.test.ts
+- apps/desktop/src/components/PlanReportView.test.ts
+- apps/desktop/src/App.vue
+- apps/desktop/src/styles.css
+- .superpowers/sdd/task-6-report.md
+
+TDD evidence:
+- RED: Added the required PlannerForm and PlanReportView tests first. `npm.cmd --prefix apps/desktop run test` failed because both component modules were absent.
+- GREEN: Implemented the components and extracted the form submission decision plus report section model into component-module production logic used by the templates. The required tests pass.
+
+Verification:
+- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
+- PASS: `apps/desktop/node_modules/.bin/vite.cmd build` (run from `apps/desktop`) - production bundle built successfully.
+- FAIL (environment/toolchain): `npm.cmd --prefix apps/desktop run build` reaches `vue-tsc` but fails on existing missing Node/ESNext type libraries in dependency declarations (`@types/node`, `setImmediate`, `Symbol.asyncDispose`). The Task 6 duplicate `PlanReport` import reported in the same run was fixed; Vite successfully transforms the completed UI.
+
+Self-review and concerns:
+- All changes are within the Task 6 allowed write set. Existing unrelated files were left untouched.
+- Component interaction tests are runner-safe module behavior tests because the installed Vitest setup lacks a DOM environment and adding `jsdom` would require editing `apps/desktop/package.json`, outside the allowed write set.
+- The configured config and history paths are local relative defaults (`config.json`, `history`) because the Tauri command API accepts explicit filesystem paths and no app-directory command is provided.

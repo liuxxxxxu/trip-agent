@@ -1,0 +1,61 @@
+<script lang="ts">
+import type { PlanRequest } from "../types";
+
+export const requiredFieldsMessage = "请填写出发城市、目的地和日期";
+
+export function submitPlanRequest(request: PlanRequest, emit: (request: PlanRequest) => void): string {
+  if (!request.departure_city.trim() || !request.destination_city.trim() || !request.departure_date || !request.return_date) {
+    return requiredFieldsMessage;
+  }
+  emit(request);
+  return "";
+}
+</script>
+
+<script setup lang="ts">
+import { reactive, ref } from "vue";
+import { Send } from "lucide-vue-next";
+
+const emit = defineEmits<{ "submit-plan": [request: PlanRequest] }>();
+defineProps<{ disabled?: boolean }>();
+
+const preferenceOptions = ["美食", "自然", "人文", "亲子", "轻松", "摄影"];
+const validationMessage = ref("");
+const form = reactive<PlanRequest>({
+  departure_city: "",
+  destination_city: "",
+  departure_date: "",
+  return_date: "",
+  budget_min: 0,
+  budget_max: 0,
+  preference_tags: [],
+  freeform_requirements: "",
+});
+
+function submitPlan() {
+  validationMessage.value = submitPlanRequest(
+    { ...form, preference_tags: [...form.preference_tags] },
+    (request) => emit("submit-plan", request),
+  );
+}
+</script>
+
+<template>
+  <form class="planner-form" @submit.prevent="submitPlan">
+    <div class="form-heading"><h2>新建行程</h2><span>填写旅行偏好</span></div>
+    <p v-if="validationMessage" class="form-message" role="alert">{{ validationMessage }}</p>
+    <label>出发城市<input v-model.trim="form.departure_city" autocomplete="address-level2" placeholder="例如：上海" /></label>
+    <label>目的地<input v-model.trim="form.destination_city" autocomplete="address-level2" placeholder="例如：杭州" /></label>
+    <div class="form-grid">
+      <label>出发日期<input v-model="form.departure_date" type="date" /></label>
+      <label>返程日期<input v-model="form.return_date" type="date" /></label>
+    </div>
+    <div class="form-grid">
+      <label>预算下限<input v-model.number="form.budget_min" type="number" min="0" placeholder="0" /></label>
+      <label>预算上限<input v-model.number="form.budget_max" type="number" min="0" placeholder="0" /></label>
+    </div>
+    <fieldset><legend>偏好标签</legend><div class="tag-list"><label v-for="tag in preferenceOptions" :key="tag" class="tag-option"><input v-model="form.preference_tags" type="checkbox" :value="tag" />{{ tag }}</label></div></fieldset>
+    <label>补充需求<textarea v-model.trim="form.freeform_requirements" rows="4" placeholder="例如：尽量少换乘，适合带老人出行" /></label>
+    <button class="primary-button" type="submit" :disabled="disabled"><Send :size="16" />{{ disabled ? "正在生成" : "生成计划" }}</button>
+  </form>
+</template>
