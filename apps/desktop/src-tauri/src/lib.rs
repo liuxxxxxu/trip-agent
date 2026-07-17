@@ -1,7 +1,9 @@
 pub mod config_manager;
 pub mod history_store;
 pub mod markdown_exporter;
+pub mod plan_command;
 pub mod schema;
+pub mod sidecar_manager;
 pub mod sidecar_protocol;
 
 use std::path::Path;
@@ -71,6 +73,7 @@ pub fn run() {
             list_history,
             open_history_report,
             export_markdown,
+            plan_command::generate_plan,
         ])
         .run(tauri::generate_context!("tauri.conf.json"))
         .expect("failed to run Travel Planner Agent");
