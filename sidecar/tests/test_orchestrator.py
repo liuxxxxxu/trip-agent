@@ -14,7 +14,7 @@ def test_generate_plan_returns_structured_report_with_downgrades():
         budget_min=1500,
         budget_max=3000,
         preference_tags=["美食", "轻松"],
-        freeform_requirements="住宿交通方便",
+        freeform_requirements="住宿交通方便 " + ("请确认酒店和交通安排符合需求。 " * 40),
     )
 
     report = generate_plan(request, lambda stage, message: stages.append(stage))
@@ -24,4 +24,11 @@ def test_generate_plan_returns_structured_report_with_downgrades():
     assert report.daily_itinerary
     assert "weather" in stages
     assert "report" in stages
-    assert any(request.freeform_requirements in reminder for reminder in report.practical_reminders)
+    reminder = next(
+        reminder
+        for reminder in report.practical_reminders
+        if reminder.startswith("Traveler requirement")
+    )
+    expected_requirement = request.freeform_requirements.strip()[:240]
+    assert reminder == f"Traveler requirement (not real-time verified): {expected_requirement}"
+    assert len(expected_requirement) == 240
