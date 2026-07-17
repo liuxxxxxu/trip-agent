@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
-    use crate::schema::PlanReport;
     use super::{list_history, open_history_report, save_report};
+    use crate::schema::PlanReport;
 
     #[test]
     fn lists_a_saved_report() {
@@ -12,7 +12,29 @@ mod tests {
 
         let reports = list_history(directory.path()).unwrap();
         assert_eq!(reports.len(), 1);
-        assert_eq!(open_history_report(directory.path(), &entry.id).unwrap(), report);
+        assert_eq!(
+            open_history_report(directory.path(), &entry.id).unwrap(),
+            report
+        );
+    }
+
+    #[test]
+    fn ignores_malformed_json_entries_when_listing_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let report = PlanReport::default();
+        save_report(directory.path(), "Weekend in Shanghai", &report).unwrap();
+        std::fs::write(directory.path().join("unrelated.json"), "not json").unwrap();
+
+        assert_eq!(list_history(directory.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rejects_non_uuid_history_ids_before_accessing_the_filesystem() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let error = open_history_report(directory.path(), "../config").unwrap_err();
+
+        assert!(error.to_string().contains("invalid history report id"));
     }
 }
 use std::{fs, path::Path};
@@ -46,14 +68,22 @@ pub fn list_history(directory: &Path) -> Result<Vec<HistoryEntry>> {
     let mut entries = fs::read_dir(directory)?
         .filter_map(|result| result.ok())
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .map(|path| Ok(serde_json::from_str(&fs::read_to_string(path)?)?))
-        .collect::<Result<Vec<HistoryEntry>>>()?;
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .filter_map(|path| {
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|contents| serde_json::from_str(&contents).ok())
+        })
+        .collect::<Vec<HistoryEntry>>();
     entries.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     Ok(entries)
 }
 
 pub fn open_history_report(directory: &Path, id: &str) -> Result<PlanReport> {
+    let id = Uuid::parse_str(id).map_err(|_| anyhow!("invalid history report id: {id}"))?;
     let path = directory.join(format!("{id}.json"));
     if !path.exists() {
         return Err(anyhow!("history report not found: {id}"));

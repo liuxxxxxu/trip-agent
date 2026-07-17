@@ -36,13 +36,13 @@ pub struct PlanRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct PlanReport {
     pub overview: serde_json::Value,
-    pub transport: Vec<serde_json::Value>,
+    pub transport: serde_json::Value,
     pub weather: serde_json::Value,
-    pub accommodations: Vec<serde_json::Value>,
-    pub attractions: Vec<serde_json::Value>,
-    pub daily_itinerary: Vec<serde_json::Value>,
-    pub budget_estimate: Vec<serde_json::Value>,
-    pub practical_reminders: Vec<String>,
+    pub accommodations: serde_json::Value,
+    pub attractions: serde_json::Value,
+    pub daily_itinerary: serde_json::Value,
+    pub budget_estimate: serde_json::Value,
+    pub practical_reminders: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

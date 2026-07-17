@@ -4,7 +4,8 @@ mod tests {
 
     #[test]
     fn parses_a_progress_event() {
-        let event = parse_event(r#"{"id":"request-1","type":"progress","message":"Planning"}"#).unwrap();
+        let event =
+            parse_event(r#"{"id":"request-1","type":"progress","message":"Planning"}"#).unwrap();
 
         assert_eq!(event.kind, "progress");
     }
