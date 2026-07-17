@@ -22,6 +22,13 @@ def build_weather_section(
             packing_notes=["根据实时预报调整衣物", "出发前再次确认天气预警"],
         )
 
+    if not forecast_days:
+        return WeatherSection(
+            mode="unavailable",
+            summary=f"{destination_city}实时天气数据当前不可用；未将此情况误报为超出预报窗口。",
+            packing_notes=["准备轻便雨具", "携带舒适步行鞋", "出发前重新查询实时预报"],
+        )
+
     return WeatherSection(
         mode="seasonal_guidance",
         summary=f"{destination_city}行程日期超出实时预报窗口，已使用季节性气候建议。",

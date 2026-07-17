@@ -16,9 +16,12 @@ apps/desktop/src-tauri/history/
 apps/desktop/src-tauri/exports/
 
 sidecar/.venv/
+sidecar/.pytest-tmp/
 sidecar/.vector_store/
 sidecar/logs/
 sidecar/local_config.json
 
 *.local.json
 *.log
+/config.json
+/local_config.json

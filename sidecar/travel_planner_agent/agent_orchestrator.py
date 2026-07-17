@@ -13,9 +13,9 @@ from travel_planner_agent.tools.weather import build_weather_section
 def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) -> PlanReport:
     progress("maps", "正在解析城市与目的地片区")
     accommodation_candidates = [
-        {"name": f"{request.destination_city}湖滨便捷酒店", "area": "湖滨", "price_level": 2, "rating": 4.5},
-        {"name": f"{request.destination_city}市中心舒适酒店", "area": "市中心", "price_level": 3, "rating": 4.4},
-        {"name": f"{request.destination_city}远郊商务酒店", "area": "远郊", "price_level": 2, "rating": 4.7},
+        {"name": f"{request.destination_city}湖滨片区", "area": "湖滨", "price_level": 2},
+        {"name": f"{request.destination_city}市中心片区", "area": "市中心", "price_level": 3},
+        {"name": f"{request.destination_city}地铁沿线片区", "area": "地铁沿线", "price_level": 2},
     ]
     attractions = build_area_level_attractions(request.destination_city, request.preference_tags)
 
@@ -67,6 +67,11 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
     per_day_lodging_min = max(200, request.budget_min // max(days, 1) // 3)
     per_day_lodging_max = max(per_day_lodging_min, request.budget_max // max(days, 1) // 2)
     freeform_requirement = request.freeform_requirements.strip()[:240]
+    weather_reminder = (
+        "实时天气数据当前不可用，请在出发前通过天气服务重新查询。"
+        if weather.mode == "unavailable"
+        else "天气超出实时预报窗口时，请在临近出发时重新查询最新天气。"
+    )
 
     return PlanReport(
         overview=Overview(
@@ -124,7 +129,7 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
             ),
             "铁路车次、余票和票价请以12306官方渠道为准。",
             "住宿和景点信息若未经实时验证，出发前请用地图核对位置、营业时间和评价。",
-            "天气超出实时预报窗口时，出发前需要再次查询最新天气。",
+            weather_reminder,
             "不要把真实API Key提交到仓库或聊天记录。",
         ],
     )

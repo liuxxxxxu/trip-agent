@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+
+
+PreferenceTag = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=30),
+]
 
 
 class PlanRequest(BaseModel):
-    departure_city: str = Field(min_length=1)
-    destination_city: str = Field(min_length=1)
+    departure_city: str = Field(min_length=1, max_length=50)
+    destination_city: str = Field(min_length=1, max_length=50)
     departure_date: date
     return_date: date
     budget_min: int = Field(ge=0)
     budget_max: int = Field(ge=0)
-    preference_tags: list[str] = Field(default_factory=list)
-    freeform_requirements: str = ""
+    preference_tags: list[PreferenceTag] = Field(default_factory=list, max_length=10)
+    freeform_requirements: str = Field(default="", max_length=1000)
 
     @field_validator("departure_city", "destination_city")
     @classmethod
@@ -28,6 +34,8 @@ class PlanRequest(BaseModel):
     def validate_ranges(self) -> "PlanRequest":
         if self.return_date < self.departure_date:
             raise ValueError("return_date must be on or after departure_date")
+        if (self.return_date - self.departure_date).days + 1 > 30:
+            raise ValueError("trip duration must not exceed 30 days")
         if self.budget_max < self.budget_min:
             raise ValueError("budget_max must be greater than or equal to budget_min")
         return self

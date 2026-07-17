@@ -1,12 +1,18 @@
-use travel_planner_agent::{markdown_exporter::export_markdown, schema::PlanReport};
+use travel_planner_agent::{
+    markdown_exporter::export_markdown,
+    schema::{Overview, PlanReport},
+};
 
 #[test]
 fn exports_a_complete_markdown_report_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("exports").join("plan.md");
     let report = PlanReport {
-        overview: serde_json::json!({"destination": "Hangzhou"}),
-        practical_reminders: serde_json::json!(["Confirm opening hours"]),
+        overview: Overview {
+            destination: "Hangzhou".to_owned(),
+            ..Overview::default()
+        },
+        practical_reminders: vec!["Confirm opening hours".to_owned()],
         ..PlanReport::default()
     };
 

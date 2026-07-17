@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::{export_markdown, report_to_markdown};
-    use crate::schema::PlanReport;
+    use crate::schema::{PlanReport, TransportOption};
 
     #[test]
     fn includes_the_itinerary_overview_heading() {
@@ -13,15 +13,18 @@ mod tests {
     #[test]
     fn exports_array_shaped_sidecar_sections_as_json() {
         let report = PlanReport {
-            transport: serde_json::json!([{"mode": "train"}]),
-            practical_reminders: serde_json::json!(["bring passport"]),
+            transport: vec![TransportOption {
+                train_no: "G1".to_owned(),
+                ..TransportOption::default()
+            }],
+            practical_reminders: vec!["bring passport".to_owned()],
             ..PlanReport::default()
         };
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.md");
         export_markdown(&path, &report).unwrap();
         let markdown = std::fs::read_to_string(path).unwrap();
-        assert!(markdown.contains("\"mode\": \"train\""));
+        assert!(markdown.contains("\"train_no\": \"G1\""));
         assert!(markdown.contains("\"bring passport\""));
     }
 }

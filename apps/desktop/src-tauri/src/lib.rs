@@ -1,3 +1,4 @@
+pub mod app_paths;
 pub mod config_manager;
 pub mod history_store;
 pub mod markdown_exporter;
@@ -6,16 +7,26 @@ pub mod schema;
 pub mod sidecar_manager;
 pub mod sidecar_protocol;
 
-use std::path::Path;
-
+use app_paths::AppPaths;
 use config_manager::{
-    config_template, load_config as load_config_file, save_config as save_config_file,
+    config_template, load_config as load_config_file, merge_redacted_config, redact_config,
+    save_config as save_config_file,
 };
 use history_store::{
-    list_history as list_history_files, open_history_report as open_history_report_file,
+    history_title, list_history as list_history_files,
+    open_history_report as open_history_report_file, save_report,
 };
 use markdown_exporter::export_markdown as export_markdown_file;
 use schema::{AppConfig, HistoryEntry, PlanReport};
+use tauri::Manager;
+
+pub(crate) fn app_paths(app: &tauri::AppHandle) -> Result<AppPaths, String> {
+    let directory = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("failed to resolve app config directory: {error}"))?;
+    Ok(AppPaths::from_config_directory(&directory))
+}
 
 #[tauri::command]
 fn load_config_template() -> AppConfig {
@@ -23,45 +34,44 @@ fn load_config_template() -> AppConfig {
 }
 
 #[tauri::command]
-fn save_config(path: String, config: AppConfig) -> Result<(), String> {
-    save_config_file(Path::new(&path), &config).map_err(|error| error.to_string())
+fn save_config(app: tauri::AppHandle, config: AppConfig) -> Result<AppConfig, String> {
+    let path = app_paths(&app)?.config_file;
+    let existing = load_config_file(&path).map_err(|error| error.to_string())?;
+    let merged = merge_redacted_config(&existing, &config);
+    save_config_file(&path, &merged).map_err(|error| error.to_string())?;
+    Ok(redact_config(&merged))
 }
 
 #[tauri::command]
-fn load_config(path: String) -> Result<AppConfig, String> {
-    load_config_file(Path::new(&path)).map_err(|error| error.to_string())
+fn load_config(app: tauri::AppHandle) -> Result<AppConfig, String> {
+    load_config_file(&app_paths(&app)?.config_file)
+        .map(|config| redact_config(&config))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn list_history(directory: String) -> Result<Vec<HistoryEntry>, String> {
-    list_history_files(Path::new(&directory)).map_err(|error| error.to_string())
+fn list_history(app: tauri::AppHandle) -> Result<Vec<HistoryEntry>, String> {
+    list_history_files(&app_paths(&app)?.history_directory).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn open_history_report(directory: String, id: String) -> Result<PlanReport, String> {
-    open_history_report_file(Path::new(&directory), &id).map_err(|error| error.to_string())
+fn open_history_report(app: tauri::AppHandle, id: String) -> Result<PlanReport, String> {
+    open_history_report_file(&app_paths(&app)?.history_directory, &id)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn export_markdown(path: String, report: PlanReport) -> Result<(), String> {
-    export_markdown_file(Path::new(&path), &report).map_err(|error| error.to_string())
+fn save_history(app: tauri::AppHandle, report: PlanReport) -> Result<HistoryEntry, String> {
+    let title = history_title(&report);
+    save_report(&app_paths(&app)?.history_directory, &title, &report)
+        .map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::{load_config_template, save_config};
-
-    #[test]
-    fn command_handlers_delegate_to_storage_utilities() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config.json");
-        let config = load_config_template();
-        save_config(path.to_string_lossy().to_string(), config.clone()).unwrap();
-        assert_eq!(
-            crate::load_config(path.to_string_lossy().to_string()).unwrap(),
-            config
-        );
-    }
+#[tauri::command]
+fn export_markdown(app: tauri::AppHandle, id: String, report: PlanReport) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| format!("invalid export id: {id}"))?;
+    let path = app_paths(&app)?.exports_directory.join(format!("{id}.md"));
+    export_markdown_file(&path, &report).map_err(|error| error.to_string())
 }
 
 pub fn run() {
@@ -72,6 +82,7 @@ pub fn run() {
             load_config,
             list_history,
             open_history_report,
+            save_history,
             export_markdown,
             plan_command::generate_plan,
         ])

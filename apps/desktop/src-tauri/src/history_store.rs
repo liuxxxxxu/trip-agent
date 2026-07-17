@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
-    use super::{list_history, open_history_report, save_report};
-    use crate::schema::PlanReport;
+    use super::{history_title, list_history, open_history_report, save_report};
+    use crate::schema::{Overview, PlanReport};
 
     #[test]
     fn lists_a_saved_report() {
@@ -36,6 +36,20 @@ mod tests {
 
         assert!(error.to_string().contains("invalid history report id"));
     }
+
+    #[test]
+    fn builds_history_titles_from_destination_and_dates() {
+        let report = PlanReport {
+            overview: Overview {
+                destination: "杭州".to_owned(),
+                date_range: "2026-08-10 至 2026-08-12".to_owned(),
+                ..Overview::default()
+            },
+            ..PlanReport::default()
+        };
+
+        assert_eq!(history_title(&report), "杭州 · 2026-08-10 至 2026-08-12");
+    }
 }
 use std::{fs, path::Path};
 
@@ -44,6 +58,20 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::schema::{HistoryEntry, PlanReport};
+
+pub fn history_title(report: &PlanReport) -> String {
+    if report.overview.destination.is_empty() {
+        return "Travel plan".to_owned();
+    }
+    if report.overview.date_range.is_empty() {
+        report.overview.destination.clone()
+    } else {
+        format!(
+            "{} · {}",
+            report.overview.destination, report.overview.date_range
+        )
+    }
+}
 
 pub fn save_report(directory: &Path, title: &str, report: &PlanReport) -> Result<HistoryEntry> {
     fs::create_dir_all(directory)?;

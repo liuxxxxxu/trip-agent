@@ -1,7 +1,7 @@
 import json
 
 from travel_planner_agent.schemas import PlanReport
-from travel_planner_agent.stdio_server import handle_line
+from travel_planner_agent.stdio_server import handle_line, process_line
 
 
 def sample_report() -> PlanReport:
@@ -92,3 +92,29 @@ def test_handle_line_returns_error_for_invalid_semantic_request():
 
     assert event["type"] == "error"
     assert event["code"] == "INVALID_REQUEST"
+
+
+def test_process_line_emits_progress_before_generation_returns():
+    emitted = []
+
+    def generate(request, progress):
+        progress("weather", "正在查询天气")
+        assert json.loads(emitted[0])["type"] == "progress"
+        return sample_report()
+
+    request = {
+        "id": "req_streaming",
+        "type": "generate_plan",
+        "payload": {
+            "departure_city": "上海",
+            "destination_city": "杭州",
+            "departure_date": "2026-08-10",
+            "return_date": "2026-08-12",
+            "budget_min": 1500,
+            "budget_max": 3000,
+        },
+    }
+
+    process_line(json.dumps(request, ensure_ascii=False), generate, emitted.append)
+
+    assert [json.loads(line)["type"] for line in emitted] == ["progress", "result"]

@@ -20,7 +20,9 @@ def test_generate_plan_returns_structured_report_with_downgrades():
     report = generate_plan(request, lambda stage, message: stages.append(stage))
 
     assert report.overview.destination == "杭州"
-    assert report.weather.mode == "seasonal_guidance"
+    assert report.weather.mode == "unavailable"
+    assert all("酒店" not in recommendation.name for recommendation in report.accommodations)
+    assert all(recommendation.realtime_verified is False for recommendation in report.accommodations)
     assert report.daily_itinerary
     assert "weather" in stages
     assert "report" in stages

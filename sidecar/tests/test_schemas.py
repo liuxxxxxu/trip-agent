@@ -45,3 +45,31 @@ def test_plan_report_accepts_required_sections():
     )
 
     assert report.overview.destination == "杭州"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_message"),
+    [
+        ({"return_date": "2026-09-09"}, "trip duration must not exceed 30 days"),
+        ({"preference_tags": [f"tag-{index}" for index in range(11)]}, "List should have at most 10 items"),
+        ({"preference_tags": ["x" * 31]}, "String should have at most 30 characters"),
+        ({"freeform_requirements": "x" * 1001}, "String should have at most 1000 characters"),
+    ],
+)
+def test_plan_request_enforces_mvp_size_limits(overrides, expected_message):
+    payload = {
+        "departure_city": "上海",
+        "destination_city": "杭州",
+        "departure_date": "2026-08-10",
+        "return_date": "2026-08-12",
+        "budget_min": 1500,
+        "budget_max": 3000,
+        "preference_tags": ["美食"],
+        "freeform_requirements": "",
+        **overrides,
+    }
+
+    with pytest.raises(ValidationError) as exc:
+        PlanRequest(**payload)
+
+    assert expected_message in str(exc.value)

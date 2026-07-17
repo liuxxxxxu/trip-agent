@@ -4,7 +4,7 @@ from travel_planner_agent.tools.accommodation import rank_accommodations
 from travel_planner_agent.tools.weather import build_weather_section
 
 
-def test_weather_marks_future_dates_as_seasonal_guidance():
+def test_weather_marks_missing_forecast_data_as_unavailable():
     weather = build_weather_section(
         destination_city="杭州",
         departure_date=date(2027, 8, 10),
@@ -12,8 +12,21 @@ def test_weather_marks_future_dates_as_seasonal_guidance():
         forecast_days=[],
     )
 
+    assert weather.mode == "unavailable"
+    assert "不可用" in weather.summary
+
+
+def test_weather_marks_dates_beyond_available_forecast_as_seasonal_guidance():
+    weather = build_weather_section(
+        destination_city="杭州",
+        departure_date=date(2027, 8, 10),
+        return_date=date(2027, 8, 12),
+        forecast_days=[{"date": "2026-08-10", "text": "晴"}],
+        today=date(2026, 8, 1),
+    )
+
     assert weather.mode == "seasonal_guidance"
-    assert "季节性" in weather.summary
+    assert "超出" in weather.summary
 
 
 def test_accommodation_ranking_prefers_budget_and_location_fit():

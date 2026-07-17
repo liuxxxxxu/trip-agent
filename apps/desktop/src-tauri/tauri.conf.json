@@ -19,5 +19,11 @@
         "minHeight": 680
       }
     ]
+  },
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../../../sidecar/travel_planner_agent": "sidecar/travel_planner_agent"
+    }
   }
 }
