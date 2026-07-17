@@ -29,4 +29,5 @@ def test_accommodation_ranking_prefers_budget_and_location_fit():
     )
 
     assert ranked[0].name == "湖滨便捷酒店"
-    assert ranked[0].realtime_verified is True
+    assert ranked[0].realtime_verified is False
+    assert "not real-time verified" in ranked[0].reason

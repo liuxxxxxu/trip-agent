@@ -24,9 +24,12 @@ def rank_accommodations(
     return [
         Recommendation(
             name=str(item.get("name", "未命名住宿")),
-            reason=f"位置位于{item.get('area', '未知区域')}，预算匹配度较高，适合作为行程落脚点。",
+            reason=(
+                f"Area-level fallback recommendation for {item.get('area', 'unknown area')}; "
+                "not real-time verified."
+            ),
             location_note=str(item.get("area", "")),
-            realtime_verified=True,
+            realtime_verified=False,
         )
         for item in ranked[:5]
     ]

@@ -66,6 +66,7 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
 
     per_day_lodging_min = max(200, request.budget_min // max(days, 1) // 3)
     per_day_lodging_max = max(per_day_lodging_min, request.budget_max // max(days, 1) // 2)
+    freeform_requirement = request.freeform_requirements.strip()[:240]
 
     return PlanReport(
         overview=Overview(
@@ -116,6 +117,11 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
             ),
         ],
         practical_reminders=[
+            *(
+                [f"Traveler requirement (not real-time verified): {freeform_requirement}"]
+                if freeform_requirement
+                else []
+            ),
             "铁路车次、余票和票价请以12306官方渠道为准。",
             "住宿和景点信息若未经实时验证，出发前请用地图核对位置、营业时间和评价。",
             "天气超出实时预报窗口时，出发前需要再次查询最新天气。",

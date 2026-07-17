@@ -24,3 +24,4 @@ def test_generate_plan_returns_structured_report_with_downgrades():
     assert report.daily_itinerary
     assert "weather" in stages
     assert "report" in stages
+    assert any(request.freeform_requirements in reminder for reminder in report.practical_reminders)
