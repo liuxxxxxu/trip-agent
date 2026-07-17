@@ -78,7 +78,7 @@ DONE
 
 ### Commit Hash
 
-- To be recorded after commit.
+- `03ce68b test: cover freeform requirement downgrade label`
 
 ### Files Changed
 
