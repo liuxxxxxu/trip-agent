@@ -1,0 +1,14 @@
+{
+  "id": "req_001",
+  "type": "generate_plan",
+  "payload": {
+    "departure_city": "上海",
+    "destination_city": "杭州",
+    "departure_date": "2026-08-10",
+    "return_date": "2026-08-12",
+    "budget_min": 1500,
+    "budget_max": 3000,
+    "preference_tags": ["美食", "历史文化", "轻松"],
+    "freeform_requirements": "希望住宿交通方便，行程不要太赶。"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "travel-planner-agent",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "npm --prefix apps/desktop run tauri:dev",
+    "build": "npm --prefix apps/desktop run tauri:build",
+    "test": "npm run test:python && npm run test:rust && npm run test:frontend",
+    "test:python": "D:\\anaconda\\envs\\langchain1.2\\python.exe -m pytest sidecar/tests -q",
+    "test:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "test:frontend": "npm --prefix apps/desktop run test"
+  }
+}

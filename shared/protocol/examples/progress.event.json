@@ -1,0 +1,6 @@
+{
+  "id": "req_001",
+  "type": "progress",
+  "stage": "weather",
+  "message": "正在查询目的地天气"
+}

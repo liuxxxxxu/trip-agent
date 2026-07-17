@@ -1,0 +1,24 @@
+{
+  "id": "req_001",
+  "type": "result",
+  "payload": {
+    "overview": {
+      "destination": "杭州",
+      "date_range": "2026-08-10 至 2026-08-12",
+      "trip_days": 3,
+      "budget_range": "1500-3000 元",
+      "preference_fit": "适合美食、历史文化和轻松节奏。"
+    },
+    "transport": [],
+    "weather": {
+      "mode": "seasonal_guidance",
+      "summary": "日期超出实时预报窗口，使用季节性气候建议。",
+      "packing_notes": ["准备防晒用品", "携带轻便雨具"]
+    },
+    "accommodations": [],
+    "attractions": [],
+    "daily_itinerary": [],
+    "budget_estimate": [],
+    "practical_reminders": []
+  }
+}
