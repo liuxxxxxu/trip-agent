@@ -48,7 +48,7 @@ def handle_line(line: str, generate: GenerateFn) -> list[str]:
                     id=str(raw.get("id", "unknown")) if isinstance(raw, dict) else "unknown",
                     code="INVALID_REQUEST",
                     message="Request does not match generate_plan protocol.",
-                    details={"errors": exc.errors()},
+                    details={"errors": exc.errors(include_context=False)},
                 )
             )
         ]

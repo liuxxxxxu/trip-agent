@@ -68,3 +68,27 @@ def test_handle_line_returns_error_for_invalid_json():
 
     assert event["type"] == "error"
     assert event["code"] == "INVALID_JSON"
+
+
+def test_handle_line_returns_error_for_invalid_semantic_request():
+    line = json.dumps(
+        {
+            "id": "req_invalid_dates",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "上海",
+                "destination_city": "杭州",
+                "departure_date": "2026-08-12",
+                "return_date": "2026-08-10",
+                "budget_min": 1500,
+                "budget_max": 3000,
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    output_lines = handle_line(line, lambda request, progress: sample_report())
+    event = json.loads(output_lines[0])
+
+    assert event["type"] == "error"
+    assert event["code"] == "INVALID_REQUEST"
