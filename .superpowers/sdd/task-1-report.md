@@ -32,3 +32,4 @@ DONE_WITH_CONCERNS
 ## Commits
 
 - `81c238b chore: scaffold travel planner app`
+- `25cb6e7 docs: add task 1 report`
