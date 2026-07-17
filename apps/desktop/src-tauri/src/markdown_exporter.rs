@@ -1,0 +1,31 @@
+#[cfg(test)]
+mod tests {
+    use super::report_to_markdown;
+    use crate::schema::PlanReport;
+
+    #[test]
+    fn includes_the_itinerary_overview_heading() {
+        let markdown = report_to_markdown(&PlanReport::default());
+
+        assert!(markdown.contains("## \u{884c}\u{7a0b}\u{6982}\u{89c8}"));
+    }
+}
+use crate::schema::PlanReport;
+
+fn section(title: &str, value: &impl serde::Serialize) -> String {
+    let body = serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".to_owned());
+    format!("## {title}\n\n```json\n{body}\n```\n\n")
+}
+
+pub fn report_to_markdown(report: &PlanReport) -> String {
+    let mut markdown = format!("# {}\n\n", "\u{65c5}\u{884c}\u{8ba1}\u{5212}");
+    markdown.push_str(&section("\u{884c}\u{7a0b}\u{6982}\u{89c8}", &report.overview));
+    markdown.push_str(&section("\u{5f80}\u{8fd4}\u{4ea4}\u{901a}", &report.transport));
+    markdown.push_str(&section("\u{5929}\u{6c14}\u{4e0e}\u{884c}\u{674e}", &report.weather));
+    markdown.push_str(&section("\u{4f4f}\u{5bbf}\u{5efa}\u{8bae}", &report.accommodations));
+    markdown.push_str(&section("\u{666f}\u{70b9}\u{5efa}\u{8bae}", &report.attractions));
+    markdown.push_str(&section("\u{6bcf}\u{65e5}\u{5b89}\u{6392}", &report.daily_itinerary));
+    markdown.push_str(&section("\u{9884}\u{7b97}\u{4f30}\u{7b97}", &report.budget_estimate));
+    markdown.push_str(&section("\u{5b9e}\u{7528}\u{63d0}\u{9192}", &report.practical_reminders));
+    markdown
+}
