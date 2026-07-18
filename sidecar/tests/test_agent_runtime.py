@@ -1,0 +1,125 @@
+from datetime import date
+
+import pytest
+
+from travel_planner_agent.agent_runtime import (
+    build_agent_user_message,
+    extract_plan_report,
+    run_agent_with_repair,
+    validate_required_evidence,
+)
+from travel_planner_agent.schemas import PlanReport, PlanRequest
+
+
+def sample_request() -> PlanRequest:
+    return PlanRequest(
+        departure_city="Shanghai",
+        destination_city="Hangzhou",
+        departure_date=date(2026, 8, 10),
+        return_date=date(2026, 8, 12),
+        budget_min=1500,
+        budget_max=3000,
+        preference_tags=["food", "relaxed"],
+        freeform_requirements="near subway",
+    )
+
+
+def sample_report() -> PlanReport:
+    return PlanReport.model_validate(
+        {
+            "overview": {
+                "destination": "Hangzhou",
+                "date_range": "2026-08-10 to 2026-08-12",
+                "trip_days": 3,
+                "budget_range": "1500-3000 CNY",
+                "preference_fit": "food and relaxed pace",
+            },
+            "transport": [],
+            "weather": {
+                "mode": "unavailable",
+                "summary": "unavailable",
+                "packing_notes": [],
+            },
+            "accommodations": [],
+            "attractions": [],
+            "daily_itinerary": [],
+            "budget_estimate": [],
+            "practical_reminders": ["weather unavailable", "RAG unavailable"],
+        }
+    )
+
+
+def test_build_agent_user_message_contains_structured_request_fields():
+    message = build_agent_user_message(sample_request())
+
+    assert "departure_city: Shanghai" in message
+    assert "destination_city: Hangzhou" in message
+    assert "departure_date: 2026-08-10" in message
+    assert "return_date: 2026-08-12" in message
+    assert "budget_min: 1500" in message
+    assert "preference_tags: food, relaxed" in message
+    assert "near subway" in message
+
+
+def test_extract_plan_report_accepts_langchain_structured_response():
+    report = sample_report()
+
+    assert extract_plan_report({"structured_response": report}) is report
+    assert extract_plan_report({"structured_response": report.model_dump()}) == report
+
+
+def test_validate_required_evidence_accepts_required_tool_calls():
+    output = {
+        "messages": [
+            {"type": "tool_call", "name": "get_weather_context"},
+            {"type": "tool_call", "name": "get_transport_context"},
+            {"type": "tool_call", "name": "search_baidu_places"},
+            {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+        ]
+    }
+
+    validate_required_evidence(output)
+
+
+def test_validate_required_evidence_rejects_missing_tool_calls():
+    output = {"messages": [{"type": "tool_call", "name": "get_weather_context"}]}
+
+    with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
+        validate_required_evidence(output)
+
+
+def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():
+    calls = []
+    report = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload):
+            calls.append(payload)
+            if len(calls) == 1:
+                return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
+            return {
+                "structured_response": report,
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "get_transport_context"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+            }
+
+    stages = []
+
+    assert run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: stages.append(stage)
+    ) == report
+    assert len(calls) == 2
+    assert stages == ["agent_startup", "agent_generation", "validation", "repair", "validation"]
+
+
+def test_run_agent_with_repair_raises_clear_error_after_repair_failure():
+    class FakeAgent:
+        def invoke(self, payload):
+            return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
+
+    with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
