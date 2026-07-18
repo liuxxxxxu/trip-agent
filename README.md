@@ -56,7 +56,11 @@ stdin. The sidecar writes only JSON protocol event lines to stdout; diagnostics,
 logs, and tracebacks belong on stderr. A valid smoke-test request is available
 at `sidecar/tests/fixtures/generate_plan.request.json`.
 
-The spreadsheet RAG loader and retriever are preparatory in this MVP. They are
-tested with generated workbook fixtures but are not yet connected to report
-generation or bundled with guide data, so generated reports do not claim RAG
-provenance.
+The Python sidecar creates a LangChain `travel_butler_agent` for one-shot plan
+generation. The agent receives the configured model, weather, transport, Baidu
+Maps, accommodation, and prepared Milvus RAG tools, then returns a structured
+`PlanReport` validated by Pydantic before Rust receives the result event.
+
+RAG indexing remains an offline preparation step. Runtime trip generation only
+queries the prepared Milvus collection and never reads `ref_info/travel_guide.xlsx`
+or upserts vectors.
