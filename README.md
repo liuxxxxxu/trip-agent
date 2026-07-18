@@ -44,6 +44,20 @@ Build the frontend bundle:
 npm.cmd --prefix apps/desktop run build
 ```
 
+## Runtime prerequisites
+
+Before generating travel plans, prepare the Milvus RAG collection from the local
+travel guide spreadsheet:
+
+```powershell
+D:\\anaconda\\envs\\langchain1.2\\python.exe -m travel_planner_agent.rag.index_travel_guide
+```
+
+This RAG database generation step is a required precondition for normal plan
+generation. Runtime trip generation may query only the prepared Milvus
+collection. It must not read `ref_info/travel_guide.xlsx`, chunk source
+documents, upsert document vectors, or automatically rebuild the RAG index.
+
 ## Credentials and protocol
 
 Keep real API keys only in the plaintext configuration file under the operating
