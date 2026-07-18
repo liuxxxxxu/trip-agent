@@ -2,6 +2,7 @@ import json
 from dataclasses import asdict
 
 from travel_planner_agent.config import (
+    ServiceConfig,
     has_real_api_configuration,
     load_app_config,
     load_service_config,
@@ -94,3 +95,18 @@ def test_loads_llm_runtime_config_without_leaking_api_key(tmp_path):
     assert config.llm_api_key == "llm-secret"
     assert "llm-secret" not in repr(config)
     assert "llm-secret" not in str(config.as_dict())
+
+
+def test_direct_service_config_construction_redacts_secrets():
+    config = ServiceConfig(
+        hefeng_key="hefeng-secret",
+        baidu_ak="baidu-secret",
+        llm_api_key="llm-secret",
+    )
+
+    assert "hefeng-secret" not in repr(config)
+    assert "baidu-secret" not in repr(config)
+    assert "llm-secret" not in repr(config)
+    assert "hefeng-secret" not in str(asdict(config))
+    assert "baidu-secret" not in str(asdict(config))
+    assert "llm-secret" not in str(asdict(config))

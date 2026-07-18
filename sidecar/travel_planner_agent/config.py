@@ -32,6 +32,10 @@ class ServiceConfig:
     embed_dimension: int | None = None
     milvus_uri: str = DEFAULT_MILVUS_URI
 
+    def __post_init__(self) -> None:
+        for field_name in ("hefeng_key", "baidu_ak", "llm_api_key"):
+            object.__setattr__(self, field_name, _secret(getattr(self, field_name)))
+
     def as_dict(self) -> dict[str, str | int | None]:
         return {
             "hefeng_key": "***" if self.hefeng_key else None,
