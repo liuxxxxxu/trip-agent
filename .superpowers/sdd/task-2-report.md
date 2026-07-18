@@ -1,32 +1,37 @@
-# Task 2 Report: Agent-First Design Runtime Preconditions
+# Task 2 Report: Python Schemas And Stdio Server
 
-## What You Implemented
+## Status
 
-- Verified the design spec contains `## Non-Goals` and `## Architecture`.
-- Added the required `## Runtime Preconditions` section between them.
-- Documented offline Milvus preparation from `ref_info/travel_guide.xlsx` and the restrictions on normal trip generation.
+DONE
 
-## What You Tested And Test Results
+## Implemented
 
-- Focused check: `Select-String -Path 'docs/superpowers/specs/2026-07-18-agent-first-travel-butler-design.md' -Pattern 'Runtime Preconditions','required precondition','expose offline indexing as an agent tool','automatically rebuild'`
-- Result: all four required patterns were found.
-- `git diff --check` passed for the design spec.
+- Added the Pydantic v2 request, report, protocol, progress, result, and error schemas.
+- Added date-range and budget-range validation to `PlanRequest`.
+- Added newline-delimited JSON request handling with progress, result, invalid JSON, invalid request, and generation failure events.
+- Added the stdio `main()` loop and lazy default generator integration.
+- Added focused schema and stdio tests.
+- Normalized corrupted fixture strings to valid UTF-8 Chinese while preserving the specified field names, behavior, and assertions.
 
-## TDD Evidence (If Any)
+## TDD Evidence
 
-Not applicable. This task changes design documentation only and has no runtime behavior to test.
+- Schema red phase: failed during collection with `ModuleNotFoundError: No module named 'travel_planner_agent.schemas'`.
+- Stdio red phase: failed during collection because the required production modules were missing.
+- Green phase: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_stdio_server.py sidecar/tests/test_schemas.py -q` -> `4 passed`.
+- Post-commit verification: same focused command -> `4 passed`.
 
-## Files Changed
+## Commit
 
-- `docs/superpowers/specs/2026-07-18-agent-first-travel-butler-design.md`
-- `.superpowers/sdd/task-2-report.md`
+- `93890cb feat: add sidecar protocol schemas`
 
-## Self-Review Findings
+## Review Notes
 
-- The inserted wording matches the task brief verbatim.
-- The section placement is immediately after the Non-Goals list and before Architecture.
-- No runtime code or unrelated worktree files were changed or staged.
+- Only the four Task 2 implementation/test files were committed.
+- Existing unrelated untracked files were not modified or reverted.
+- No concerns identified.
 
-## Any Issues Or Concerns
+## Review Fix: JSON-Safe Invalid Request Details
 
-The worktree contains unrelated in-progress edits and untracked files; they were intentionally left untouched. No task-specific concerns identified.
+- Changed invalid-request validation details to use `exc.errors(include_context=False)` so Pydantic validator context cannot include non-JSON-serializable exception objects.
+- Added a regression test covering a request whose `return_date` precedes its `departure_date`; `handle_line` now returns an `INVALID_REQUEST` error event as NDJSON.
+- Covering tests: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_stdio_server.py sidecar/tests/test_schemas.py -q` -> `5 passed`.
