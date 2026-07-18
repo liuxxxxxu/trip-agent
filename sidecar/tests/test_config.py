@@ -18,6 +18,52 @@ def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatc
     assert has_real_api_configuration() is True
 
 
+def test_loads_desktop_model_and_embedding_config_aliases(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "llm_api_key": "llm-secret",
+                "llm_base_url": "https://llm.example/v1",
+                "llm_model_name": "gpt-4.1-mini",
+                "embedding_api_key": "embedding-secret",
+                "embedding_base_url": "https://embedding.example/v1",
+                "embedding_model_name": "text-embedding-3-small",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TRAVEL_PLANNER_CONFIG_PATH", str(config_path))
+    for key in (
+        "LLM_MODEL",
+        "LLM_URL",
+        "LLM_PROVIDER",
+        "LLM_API_KEY",
+        "EMBEND_MODEL",
+        "EMBED_MODEL",
+        "EMBEDDING_API_KEY",
+        "EMBEDDING_BASE_URL",
+        "llm_model_name",
+        "llm_base_url",
+        "llm_api_key",
+        "llm_provider",
+        "embedding_model_name",
+        "embedding_api_key",
+        "embedding_base_url",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    config = load_service_config()
+
+    assert config.llm_model == "gpt-4.1-mini"
+    assert config.llm_url == "https://llm.example/v1"
+    assert config.llm_provider == "openai"
+    assert config.embedding_api_key == "embedding-secret"
+    assert config.embedding_base_url == "https://embedding.example/v1"
+    assert config.embedding_model == "text-embedding-3-small"
+    assert "embedding-secret" not in repr(config)
+    assert "embedding-secret" not in str(config.as_dict())
+
+
 def test_loads_service_config_from_dotenv_with_preferred_embedding_alias(tmp_path, monkeypatch):
     env_path = tmp_path / ".env"
     env_path.write_text(
@@ -102,6 +148,7 @@ def test_direct_service_config_construction_redacts_secrets():
         hefeng_key="hefeng-secret",
         baidu_ak="baidu-secret",
         llm_api_key="llm-secret",
+        embedding_api_key="embedding-secret",
     )
 
     assert "hefeng-secret" not in repr(config)
@@ -110,3 +157,5 @@ def test_direct_service_config_construction_redacts_secrets():
     assert "hefeng-secret" not in str(asdict(config))
     assert "baidu-secret" not in str(asdict(config))
     assert "llm-secret" not in str(asdict(config))
+    assert "embedding-secret" not in repr(config)
+    assert "embedding-secret" not in str(asdict(config))

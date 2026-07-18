@@ -28,12 +28,14 @@ class ServiceConfig:
     llm_url: str | None = None
     llm_api_key: str | None = None
     llm_provider: str | None = None
+    embedding_api_key: str | None = None
+    embedding_base_url: str | None = None
     embedding_model: str | None = None
     embed_dimension: int | None = None
     milvus_uri: str = DEFAULT_MILVUS_URI
 
     def __post_init__(self) -> None:
-        for field_name in ("hefeng_key", "baidu_ak", "llm_api_key"):
+        for field_name in ("hefeng_key", "baidu_ak", "llm_api_key", "embedding_api_key"):
             object.__setattr__(self, field_name, _secret(getattr(self, field_name)))
 
     def as_dict(self) -> dict[str, str | int | None]:
@@ -45,6 +47,8 @@ class ServiceConfig:
             "llm_url": self.llm_url,
             "llm_api_key": "***" if self.llm_api_key else None,
             "llm_provider": self.llm_provider,
+            "embedding_api_key": "***" if self.embedding_api_key else None,
+            "embedding_base_url": self.embedding_base_url,
             "embedding_model": self.embedding_model,
             "embed_dimension": self.embed_dimension,
             "milvus_uri": self.milvus_uri,
@@ -73,28 +77,34 @@ def load_service_config(path: Path | None = None) -> ServiceConfig:
         for key, value in dotenv_values(path).items()
         if value is not None
     }
-    raw = {
-        **app_config,
-        **dotenv_config,
-        **{key: value for key, value in os.environ.items()},
-    }
+    sources = (os.environ, app_config, dotenv_config)
 
-    embedding_model = raw.get("EMBEND_MODEL") or raw.get("EMBED_MODEL")
-    embed_dimension = _parse_optional_int(raw.get("EMBED_DIMENSION"))
-    llm_api_key = raw.get("LLM_API_KEY") or raw.get("llm_api_key")
-    llm_provider = raw.get("LLM_PROVIDER") or raw.get("llm_provider")
+    def config_value(*keys: str) -> str | None:
+        for source in sources:
+            for key in keys:
+                if value := source.get(key):
+                    return value
+        return None
+
+    embedding_model = config_value("EMBEND_MODEL", "EMBED_MODEL", "embedding_model_name")
+    embed_dimension = _parse_optional_int(config_value("EMBED_DIMENSION", "embed_dimension"))
+    llm_api_key = config_value("LLM_API_KEY", "llm_api_key")
+    llm_model = config_value("LLM_MODEL", "llm_model_name")
+    llm_provider = config_value("LLM_PROVIDER", "llm_provider") or _infer_llm_provider(llm_model)
 
     return ServiceConfig(
-        hefeng_key=_secret(raw.get("HEFENG_KEY") or raw.get("heweather_api_key")),
-        hefeng_host=raw.get("HEFENG_HOST"),
-        baidu_ak=_secret(raw.get("BAIDU_AK") or raw.get("baidu_maps_api_key")),
-        llm_model=raw.get("LLM_MODEL"),
-        llm_url=raw.get("LLM_URL"),
+        hefeng_key=_secret(config_value("HEFENG_KEY", "heweather_api_key")),
+        hefeng_host=config_value("HEFENG_HOST", "hefeng_host"),
+        baidu_ak=_secret(config_value("BAIDU_AK", "baidu_maps_api_key")),
+        llm_model=llm_model,
+        llm_url=config_value("LLM_URL", "llm_base_url"),
         llm_api_key=_secret(llm_api_key),
         llm_provider=llm_provider,
+        embedding_api_key=_secret(config_value("EMBEDDING_API_KEY", "embedding_api_key")),
+        embedding_base_url=config_value("EMBEDDING_BASE_URL", "embedding_base_url"),
         embedding_model=embedding_model,
         embed_dimension=embed_dimension,
-        milvus_uri=raw.get("MILVUS_URI") or DEFAULT_MILVUS_URI,
+        milvus_uri=config_value("MILVUS_URI", "milvus_uri") or DEFAULT_MILVUS_URI,
     )
 
 
@@ -105,6 +115,14 @@ def _parse_optional_int(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
+
+
+def _infer_llm_provider(model: str | None) -> str | None:
+    if not model:
+        return None
+    if model.startswith("openai:") or model.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4")):
+        return "openai"
+    return None
 
 
 def has_real_api_configuration() -> bool:

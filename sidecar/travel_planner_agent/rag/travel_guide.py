@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import requests
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.tools import tool
 from openpyxl import load_workbook
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 
@@ -26,6 +27,12 @@ class GuideRow:
 class GuideSnippet(BaseModel):
     content: str
     metadata: dict[str, str]
+
+
+class GuideRetrievalResult(BaseModel):
+    status: Literal["available", "no_context", "unavailable"]
+    snippets: list[GuideSnippet] = Field(default_factory=list)
+    message: str
 
 
 def load_travel_guide_rows(path: Path) -> list[GuideRow]:
@@ -61,11 +68,17 @@ class RequestsEmbedding(Embeddings):
         return self._embed(text)
 
     def _embed(self, text: str) -> list[float]:
-        if not self.config.llm_url or not self.config.embedding_model:
+        base_url = self.config.embedding_base_url or self.config.llm_url
+        if not base_url or not self.config.embedding_model:
             raise RuntimeError("Embedding provider configuration is unavailable.")
+        headers = None
+        api_key = self.config.embedding_api_key or self.config.llm_api_key
+        if api_key:
+            headers = {"Authorization": f"Bearer {api_key}"}
         response = requests.post(
-            self.config.llm_url,
+            _embedding_url(base_url),
             json={"model": self.config.embedding_model, "input": text},
+            headers=headers,
             timeout=20,
         )
         response.raise_for_status()
@@ -74,6 +87,11 @@ class RequestsEmbedding(Embeddings):
         if self.config.embed_dimension and len(embedding) != self.config.embed_dimension:
             raise RuntimeError("Embedding dimension does not match configuration.")
         return embedding
+
+
+def _embedding_url(base_url: str) -> str:
+    normalized = base_url.rstrip("/")
+    return normalized if normalized.endswith("/embeddings") else f"{normalized}/embeddings"
 
 
 def _extract_embedding(payload: object) -> list[float]:
@@ -118,28 +136,47 @@ def retrieve_guide_snippets(
     limit: int = 5,
     config: ServiceConfig | None = None,
 ) -> list[GuideRow]:
+    result = retrieve_guide_context(destination_city, limit=limit, config=config)
+    return [GuideRow(content=snippet.content, metadata=snippet.metadata) for snippet in result.snippets]
+
+
+def retrieve_guide_context(
+    destination_city: str,
+    limit: int = 5,
+    config: ServiceConfig | None = None,
+) -> GuideRetrievalResult:
     loaded_config = config or load_service_config()
     try:
         documents = build_milvus_vector_store(loaded_config).similarity_search(destination_city, k=limit)
     except Exception:
-        return []
-    return [
-        GuideRow(
+        return GuideRetrievalResult(
+            status="unavailable",
+            message="Travel-guide retrieval is unavailable; continue with downgraded guide context.",
+        )
+    snippets = [
+        GuideSnippet(
             content=document.page_content,
             metadata={str(key): str(value) for key, value in document.metadata.items()},
         )
         for document in documents
         if getattr(document, "page_content", "")
     ]
+    if not snippets:
+        return GuideRetrievalResult(
+            status="no_context",
+            message="No matching travel-guide context was found.",
+        )
+    return GuideRetrievalResult(
+        status="available",
+        snippets=snippets,
+        message="Travel-guide context retrieved from the prepared vector collection.",
+    )
 
 
 @tool
-def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> list[GuideSnippet]:
+def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> GuideRetrievalResult:
     """Retrieve prepared travel-guide snippets from Milvus for a destination."""
-    return [
-        GuideSnippet(content=row.content, metadata=row.metadata)
-        for row in retrieve_guide_snippets(destination_city, limit=limit)
-    ]
+    return retrieve_guide_context(destination_city, limit=limit)
 
 
 def guide_row_to_document(row: GuideRow, source_metadata: dict[str, str]) -> Document:
