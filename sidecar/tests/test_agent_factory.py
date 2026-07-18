@@ -9,7 +9,6 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
     fake_agent = object()
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: fake_model)
-    monkeypatch.setattr("travel_planner_agent.agent_factory.travel_butler_tools", lambda: ["weather", "transport"])
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ("limits",))
     monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: "memory")
 
@@ -23,7 +22,13 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     assert agent is fake_agent
     assert captured["model"] is fake_model
-    assert captured["tools"] == ["weather", "transport"]
+    assert {tool.name for tool in captured["tools"]} == {
+        "get_weather_context",
+        "get_transport_context",
+        "search_baidu_places",
+        "retrieve_travel_guide_context",
+        "rank_accommodation_candidates",
+    }
     assert "professional, cautious, practical travel butler" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"

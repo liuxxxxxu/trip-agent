@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from langchain_core.tools import tool
+
 from travel_planner_agent.schemas import Recommendation
 
 
@@ -33,3 +35,14 @@ def rank_accommodations(
         )
         for item in ranked[:5]
     ]
+
+
+@tool
+def rank_accommodation_candidates(
+    candidates: list[dict[str, object]],
+    budget_min: int,
+    budget_max: int,
+    preference_tags: list[str],
+) -> list[Recommendation]:
+    """Rank normalized accommodation candidates for budget and preference fit."""
+    return rank_accommodations(candidates, budget_min, budget_max, preference_tags)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from langchain_core.tools import tool
+
 from travel_planner_agent.schemas import TransportOption
 
 
@@ -32,3 +34,9 @@ def build_unavailable_transport(departure_city: str, destination_city: str) -> l
             realtime_verified=False,
         ),
     ]
+
+
+@tool
+def get_transport_context(departure_city: str, destination_city: str) -> list[TransportOption]:
+    """Return normalized round-trip train or high-speed rail context."""
+    return build_unavailable_transport(departure_city, destination_city)

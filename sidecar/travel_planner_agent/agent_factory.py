@@ -11,6 +11,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 from travel_planner_agent.schemas import PlanReport
+from travel_planner_agent.tools import travel_butler_tools
 
 TRAVEL_BUTLER_SYSTEM_PROMPT = """You are a professional, cautious, practical travel butler.
 
@@ -23,13 +24,6 @@ Clearly mark unavailable or failed real-time data as unavailable or downgraded i
 Respect the user's dates, budget, destination, departure city, preference tags, and free-form requirements.
 Do not ask follow-up questions. Produce only data that conforms to the PlanReport schema.
 """
-
-
-def travel_butler_tools():
-    """Resolve the consolidated Task 2 tool surface when the agent is created."""
-    from travel_planner_agent.tools import travel_butler_tools as build_tools
-
-    return build_tools()
 
 
 def build_chat_model(config: ServiceConfig):
