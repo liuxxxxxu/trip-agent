@@ -95,7 +95,7 @@ def default_generate(request: PlanRequest, progress: Callable[[str, str], None])
     from travel_planner_agent.config import has_real_api_configuration
 
     if has_real_api_configuration():
-        progress("config", "已读取本机服务配置；当前MVP仍使用可验证的离线降级数据。")
+        progress("config", "Loaded local service configuration for the travel butler agent.")
 
     return generate_plan(request, progress)
 
