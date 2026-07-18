@@ -6,6 +6,7 @@ from travel_planner_agent.agent_runtime import (
     build_agent_user_message,
     extract_plan_report,
     run_agent_with_repair,
+    tool_attempts_from_output,
     validate_required_evidence,
 )
 from travel_planner_agent.schemas import PlanReport, PlanRequest
@@ -86,6 +87,67 @@ def test_validate_required_evidence_rejects_missing_tool_calls():
 
     with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
         validate_required_evidence(output)
+
+
+class FakeMessage:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_validate_required_evidence_accepts_message_objects():
+    validate_required_evidence(
+        {
+            "messages": [
+                FakeMessage("get_weather_context"),
+                FakeMessage("get_transport_context"),
+                FakeMessage("search_baidu_places"),
+                FakeMessage("retrieve_travel_guide_context"),
+            ]
+        }
+    )
+
+
+def test_validate_required_evidence_accepts_openai_style_tool_calls():
+    validate_required_evidence(
+        {
+            "messages": [
+                {
+                    "additional_kwargs": {
+                        "tool_calls": [
+                            {"function": {"name": "get_weather_context"}},
+                            {"function": {"name": "get_transport_context"}},
+                            {"function": {"name": "search_baidu_places"}},
+                            {"function": {"name": "retrieve_travel_guide_context"}},
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+
+
+def test_tool_attempts_from_output_collects_all_message_tool_names():
+    assert tool_attempts_from_output(
+        {
+            "messages": [
+                {"name": "get_weather_context"},
+                {"tool_calls": [{"name": "get_transport_context"}]},
+                {
+                    "additional_kwargs": {
+                        "tool_calls": [
+                            {"function": {"name": "search_baidu_places"}},
+                            {"function": {"name": "retrieve_travel_guide_context"}},
+                        ]
+                    }
+                },
+            ]
+        }
+    ) == {
+        "get_weather_context",
+        "get_transport_context",
+        "search_baidu_places",
+        "retrieve_travel_guide_context",
+    }
 
 
 def test_validate_required_evidence_extracts_every_langchain_tool_call_shape():

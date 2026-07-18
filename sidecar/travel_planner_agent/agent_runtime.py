@@ -79,9 +79,16 @@ def _message_tool_names(message: object) -> set[str]:
     return names
 
 
-def validate_required_evidence(agent_output: object) -> None:
+def tool_attempts_from_output(agent_output: object) -> set[str]:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
-    attempted = set().union(*(_message_tool_names(message) for message in messages))
+    attempts: set[str] = set()
+    for message in messages:
+        attempts.update(_message_tool_names(message))
+    return attempts
+
+
+def validate_required_evidence(agent_output: object) -> None:
+    attempted = tool_attempts_from_output(agent_output)
     missing_groups = [
         group for group, names in REQUIRED_TOOL_NAMES.items() if attempted.isdisjoint(names)
     ]
