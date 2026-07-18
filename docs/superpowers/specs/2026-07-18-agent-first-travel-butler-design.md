@@ -27,6 +27,12 @@ This version keeps the product scope narrow: a single request generates one stru
 - Replacing desktop history storage. History remains a Rust/Tauri responsibility.
 - Rebuilding the RAG index during normal plan generation.
 
+## Runtime Preconditions
+
+The prepared Milvus RAG collection is a required precondition for normal travel-plan generation. Before users rely on the generator, the offline indexing command must read `ref_info/travel_guide.xlsx`, chunk and embed the source content, and write the resulting vectors and metadata to Milvus.
+
+Normal trip generation is not responsible for preparing this database. It may only embed the current retrieval query and search the prepared Milvus collection. It must not read `ref_info/travel_guide.xlsx`, chunk source documents, upsert document vectors, expose offline indexing as an agent tool, or automatically rebuild the RAG index as a fallback.
+
 ## Architecture
 
 The Python sidecar keeps the existing protocol boundary:
