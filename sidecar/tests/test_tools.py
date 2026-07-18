@@ -142,6 +142,29 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
     assert "Hangzhou" in recommendations[0].name
 
 
+def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fails(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 1,
+                "message": "invalid request",
+                "results": [{"name": "Unverified result", "address": "Unknown"}],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou",
+        ["museums"],
+        ServiceConfig(baidu_ak="secret"),
+    )
+
+    assert recommendations
+    assert recommendations[0].realtime_verified is False
+    assert "Hangzhou" in recommendations[0].name
+
+
 def test_weather_tool_wrapper_delegates_and_returns_section(monkeypatch):
     called = {}
 
@@ -218,6 +241,22 @@ def test_weather_marks_dates_beyond_available_forecast_as_seasonal_guidance():
 
     assert weather.mode == "seasonal_guidance"
     assert "beyond the real-time forecast window" in weather.summary
+
+
+def test_weather_downgrades_trip_outside_returned_three_day_forecast():
+    weather = build_weather_section(
+        destination_city="Hangzhou",
+        departure_date=date(2026, 8, 5),
+        return_date=date(2026, 8, 7),
+        forecast_days=[
+            {"date": "2026-08-01", "text": "Sunny"},
+            {"date": "2026-08-02", "text": "Cloudy"},
+            {"date": "2026-08-03", "text": "Rain"},
+        ],
+        today=date(2026, 8, 1),
+    )
+
+    assert weather.mode == "seasonal_guidance"
 
 
 def test_accommodation_ranking_prefers_budget_and_location_fit():

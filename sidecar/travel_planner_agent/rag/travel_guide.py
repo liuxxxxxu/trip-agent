@@ -8,6 +8,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.tools import tool
 from openpyxl import load_workbook
+from pydantic import BaseModel
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 
@@ -18,6 +19,11 @@ METADATA_MARKER = "__travel_guide_index_metadata__"
 
 @dataclass(frozen=True)
 class GuideRow:
+    content: str
+    metadata: dict[str, str]
+
+
+class GuideSnippet(BaseModel):
     content: str
     metadata: dict[str, str]
 
@@ -128,10 +134,10 @@ def retrieve_guide_snippets(
 
 
 @tool
-def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> list[dict[str, object]]:
+def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> list[GuideSnippet]:
     """Retrieve prepared travel-guide snippets from Milvus for a destination."""
     return [
-        {"content": row.content, "metadata": row.metadata}
+        GuideSnippet(content=row.content, metadata=row.metadata)
         for row in retrieve_guide_snippets(destination_city, limit=limit)
     ]
 

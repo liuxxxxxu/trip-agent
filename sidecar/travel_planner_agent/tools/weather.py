@@ -18,7 +18,17 @@ def build_weather_section(
 ) -> WeatherSection:
     current_day = today or date.today()
     forecast_limit = current_day + timedelta(days=15)
-    if forecast_days and return_date <= forecast_limit:
+    forecast_dates = {
+        date.fromisoformat(value)
+        for item in forecast_days
+        if (value := item.get("date"))
+        and _is_iso_date(value)
+    }
+    trip_dates = {
+        departure_date + timedelta(days=offset)
+        for offset in range((return_date - departure_date).days + 1)
+    }
+    if forecast_days and return_date <= forecast_limit and trip_dates <= forecast_dates:
         summaries = [f"{item.get('date', '')}: {item.get('text', '')}".strip() for item in forecast_days]
         return WeatherSection(
             mode="real_forecast",
@@ -41,6 +51,14 @@ def build_weather_section(
         ),
         packing_notes=["准备轻便雨具", "携带舒适步行鞋", "出发前重新核对实时预报"],
     )
+
+
+def _is_iso_date(value: str) -> bool:
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def fetch_hefeng_forecast(destination_city: str, config: ServiceConfig) -> list[dict[str, str]]:

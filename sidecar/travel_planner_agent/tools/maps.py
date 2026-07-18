@@ -62,11 +62,13 @@ def fetch_baidu_attractions(
     except Exception:
         return build_area_level_attractions(destination_city, preference_tags)
 
+    if not isinstance(payload, dict) or payload.get("status") not in (0, "0"):
+        return build_area_level_attractions(destination_city, preference_tags)
+
     results: list[dict[str, object]] = []
-    if isinstance(payload, dict):
-        raw_results = payload.get("results")
-        if isinstance(raw_results, list):
-            results = [item for item in raw_results if isinstance(item, dict)]
+    raw_results = payload.get("results")
+    if isinstance(raw_results, list):
+        results = [item for item in raw_results if isinstance(item, dict)]
 
     recommendations: list[Recommendation] = []
     for item in results[:5]:

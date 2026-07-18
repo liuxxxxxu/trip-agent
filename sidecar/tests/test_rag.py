@@ -42,3 +42,20 @@ def test_load_travel_guide_rows_closes_workbook_when_row_iteration_fails(monkeyp
         load_travel_guide_rows(Path("broken.xlsx"))
 
     assert workbook.closed is True
+
+
+def test_retrieve_travel_guide_context_returns_typed_snippets(monkeypatch):
+    from travel_planner_agent.rag import travel_guide
+
+    monkeypatch.setattr(
+        "travel_planner_agent.rag.travel_guide.retrieve_guide_snippets",
+        lambda destination_city, limit=5, config=None: [
+            travel_guide.GuideRow("night market tip", {"source": "milvus"})
+        ],
+    )
+
+    result = travel_guide.retrieve_travel_guide_context.invoke(
+        {"destination_city": "Hangzhou", "limit": 5}
+    )
+
+    assert result == [travel_guide.GuideSnippet(content="night market tip", metadata={"source": "milvus"})]
