@@ -88,13 +88,39 @@ def test_validate_required_evidence_rejects_missing_tool_calls():
         validate_required_evidence(output)
 
 
+def test_validate_required_evidence_extracts_every_langchain_tool_call_shape():
+    class FakeAIMessage:
+        tool_calls = [{"name": "retrieve_travel_guide_context"}]
+
+    output = {
+        "messages": [
+            {
+                "tool_calls": [
+                    {"name": "get_weather_context"},
+                    {"name": "get_transport_context"},
+                ]
+            },
+            {
+                "additional_kwargs": {
+                    "tool_calls": [
+                        {"function": {"name": "search_baidu_places"}},
+                    ]
+                }
+            },
+            FakeAIMessage(),
+        ]
+    }
+
+    validate_required_evidence(output)
+
+
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():
     calls = []
     report = sample_report()
 
     class FakeAgent:
-        def invoke(self, payload):
-            calls.append(payload)
+        def invoke(self, payload, config=None):
+            calls.append((payload, config))
             if len(calls) == 1:
                 return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
             return {
@@ -113,12 +139,17 @@ def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output()
         FakeAgent(), sample_request(), lambda stage, message: stages.append(stage)
     ) == report
     assert len(calls) == 2
+    configs = [config for _, config in calls]
+    assert all(config is not None for config in configs)
+    assert {config["configurable"]["thread_id"] for config in configs} == {
+        configs[0]["configurable"]["thread_id"]
+    }
     assert stages == ["agent_startup", "agent_generation", "validation", "repair", "validation"]
 
 
 def test_run_agent_with_repair_raises_clear_error_after_repair_failure():
     class FakeAgent:
-        def invoke(self, payload):
+        def invoke(self, payload, config=None):
             return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
 
     with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):

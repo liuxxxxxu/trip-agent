@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from uuid import uuid4
 
 from pydantic import ValidationError
 
@@ -40,27 +41,47 @@ def extract_plan_report(agent_output: object) -> PlanReport:
     return PlanReport.model_validate(agent_output)
 
 
-def _message_tool_name(message: object) -> str | None:
+def _tool_call_names(tool_calls: object) -> set[str]:
+    if not isinstance(tool_calls, list):
+        return set()
+
+    names = set()
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            continue
+        name = call.get("name")
+        if isinstance(name, str):
+            names.add(name)
+            continue
+        function = call.get("function")
+        if isinstance(function, dict) and isinstance(function.get("name"), str):
+            names.add(function["name"])
+    return names
+
+
+def _message_tool_names(message: object) -> set[str]:
+    names = set()
     if isinstance(message, dict):
         name = message.get("name")
         if isinstance(name, str):
-            return name
+            names.add(name)
+        names.update(_tool_call_names(message.get("tool_calls")))
         additional_kwargs = message.get("additional_kwargs")
         if isinstance(additional_kwargs, dict):
-            tool_calls = additional_kwargs.get("tool_calls")
-            if isinstance(tool_calls, list):
-                for call in tool_calls:
-                    if isinstance(call, dict):
-                        function = call.get("function")
-                        if isinstance(function, dict) and isinstance(function.get("name"), str):
-                            return function["name"]
+            names.update(_tool_call_names(additional_kwargs.get("tool_calls")))
     name = getattr(message, "name", None)
-    return name if isinstance(name, str) else None
+    if isinstance(name, str):
+        names.add(name)
+    names.update(_tool_call_names(getattr(message, "tool_calls", None)))
+    additional_kwargs = getattr(message, "additional_kwargs", None)
+    if isinstance(additional_kwargs, dict):
+        names.update(_tool_call_names(additional_kwargs.get("tool_calls")))
+    return names
 
 
 def validate_required_evidence(agent_output: object) -> None:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
-    attempted = {name for message in messages if (name := _message_tool_name(message))}
+    attempted = set().union(*(_message_tool_names(message) for message in messages))
     missing_groups = [
         group for group, names in REQUIRED_TOOL_NAMES.items() if attempted.isdisjoint(names)
     ]
@@ -70,8 +91,11 @@ def validate_required_evidence(agent_output: object) -> None:
         )
 
 
-def _invoke_agent(agent, message: str) -> object:
-    return agent.invoke({"messages": [{"role": "user", "content": message}]})
+def _invoke_agent(agent, message: str, thread_id: str) -> object:
+    return agent.invoke(
+        {"messages": [{"role": "user", "content": message}]},
+        config={"configurable": {"thread_id": thread_id}},
+    )
 
 
 def run_agent_with_repair(
@@ -81,8 +105,9 @@ def run_agent_with_repair(
 ) -> PlanReport:
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request)
+    thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
-    first_output = _invoke_agent(agent, message)
+    first_output = _invoke_agent(agent, message, thread_id)
 
     try:
         progress("validation", "Validating structured PlanReport output.")
@@ -94,7 +119,7 @@ def run_agent_with_repair(
             f"{message}\n\nThe previous output was invalid: {first_error}. "
             "Return a complete PlanReport and ensure required evidence tools are attempted."
         )
-        repaired_output = _invoke_agent(agent, repair_message)
+        repaired_output = _invoke_agent(agent, repair_message, thread_id)
         try:
             progress("validation", "Validating repaired PlanReport output.")
             validate_required_evidence(repaired_output)
