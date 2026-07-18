@@ -1,6 +1,11 @@
 import json
+from dataclasses import asdict
 
-from travel_planner_agent.config import has_real_api_configuration, load_app_config
+from travel_planner_agent.config import (
+    has_real_api_configuration,
+    load_app_config,
+    load_service_config,
+)
 
 
 def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatch):
@@ -10,3 +15,82 @@ def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatc
 
     assert load_app_config() == {"llm_api_key": "local-secret"}
     assert has_real_api_configuration() is True
+
+
+def test_loads_service_config_from_dotenv_with_preferred_embedding_alias(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "\n".join(
+            [
+                "HEFENG_KEY=hefeng-secret",
+                "HEFENG_HOST=https://weather.example",
+                "BAIDU_AK=baidu-secret",
+                "LLM_MODEL=qwen-plus",
+                "LLM_URL=https://llm.example/v1",
+                "EMBEND_MODEL=text-embedding-v3",
+                "EMBED_MODEL=legacy-embedding",
+                "EMBED_DIMENSION=1536",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MILVUS_URI", raising=False)
+
+    config = load_service_config(env_path)
+
+    assert config.hefeng_key == "hefeng-secret"
+    assert config.hefeng_host == "https://weather.example"
+    assert config.baidu_ak == "baidu-secret"
+    assert config.llm_model == "qwen-plus"
+    assert config.llm_url == "https://llm.example/v1"
+    assert config.embedding_model == "text-embedding-v3"
+    assert config.embed_dimension == 1536
+    assert config.milvus_uri == "http://localhost:19530"
+
+
+def test_embed_model_alias_is_used_when_preferred_typo_name_is_absent(tmp_path):
+    env_path = tmp_path / ".env"
+    env_path.write_text("EMBED_MODEL=legacy-embedding\n", encoding="utf-8")
+
+    assert load_service_config(env_path).embedding_model == "legacy-embedding"
+
+
+def test_service_config_repr_and_asdict_are_secret_safe(tmp_path):
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "HEFENG_KEY=hefeng-secret\nBAIDU_AK=baidu-secret\nLLM_MODEL=qwen-plus\n",
+        encoding="utf-8",
+    )
+
+    config = load_service_config(env_path)
+
+    assert "hefeng-secret" not in repr(config)
+    assert "baidu-secret" not in repr(config)
+    assert "hefeng-secret" not in str(asdict(config))
+    assert "baidu-secret" not in str(asdict(config))
+    assert "hefeng-secret" not in str(config.as_dict())
+    assert "baidu-secret" not in str(config.as_dict())
+
+
+def test_loads_llm_runtime_config_without_leaking_api_key(tmp_path):
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "\n".join(
+            [
+                "LLM_PROVIDER=openai",
+                "LLM_MODEL=gpt-4.1-mini",
+                "LLM_URL=https://llm.example/v1",
+                "LLM_API_KEY=llm-secret",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_service_config(env_path)
+
+    assert config.llm_provider == "openai"
+    assert config.llm_model == "gpt-4.1-mini"
+    assert config.llm_url == "https://llm.example/v1"
+    assert config.llm_api_key == "llm-secret"
+    assert "llm-secret" not in repr(config)
+    assert "llm-secret" not in str(config.as_dict())

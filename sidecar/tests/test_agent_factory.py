@@ -1,0 +1,57 @@
+from travel_planner_agent.config import ServiceConfig
+from travel_planner_agent.agent_factory import build_chat_model, create_travel_butler_agent
+from travel_planner_agent.schemas import PlanReport
+
+
+def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
+    captured = {}
+    fake_model = object()
+    fake_agent = object()
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: fake_model)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.travel_butler_tools", lambda: ["weather", "transport"])
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ("limits",))
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: "memory")
+
+    def fake_create_agent(**kwargs):
+        captured.update(kwargs)
+        return fake_agent
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
+
+    agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
+
+    assert agent is fake_agent
+    assert captured["model"] is fake_model
+    assert captured["tools"] == ["weather", "transport"]
+    assert "professional, cautious, practical travel butler" in captured["system_prompt"]
+    assert captured["middleware"] == ("limits",)
+    assert captured["checkpointer"] == "memory"
+    assert captured["response_format"] is PlanReport
+    assert captured["name"] == "travel_butler_agent"
+
+
+def test_build_chat_model_uses_configured_langchain_model(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    model = build_chat_model(
+        ServiceConfig(
+            llm_provider="openai",
+            llm_model="gpt-4.1-mini",
+            llm_url="https://llm.example/v1",
+            llm_api_key="secret",
+        )
+    )
+
+    assert model == "model"
+    assert captured["model"] == "gpt-4.1-mini"
+    assert captured["kwargs"]["model_provider"] == "openai"
+    assert captured["kwargs"]["base_url"] == "https://llm.example/v1"
+    assert captured["kwargs"]["api_key"] == "secret"
