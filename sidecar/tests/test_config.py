@@ -6,6 +6,7 @@ from travel_planner_agent.config import (
     has_real_api_configuration,
     load_app_config,
     load_service_config,
+    split_provider_model,
 )
 
 
@@ -100,6 +101,11 @@ def test_embed_model_alias_is_used_when_preferred_typo_name_is_absent(tmp_path):
     env_path.write_text("EMBED_MODEL=legacy-embedding\n", encoding="utf-8")
 
     assert load_service_config(env_path).embedding_model == "legacy-embedding"
+
+
+def test_split_provider_model_handles_langchain_prefix():
+    assert split_provider_model("openai:zai-org/GLM-5.2") == ("openai", "zai-org/GLM-5.2")
+    assert split_provider_model("Qwen/Qwen3-VL-Embedding-8B") == (None, "Qwen/Qwen3-VL-Embedding-8B")
 
 
 def test_service_config_repr_and_asdict_are_secret_safe(tmp_path):

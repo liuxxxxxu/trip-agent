@@ -47,8 +47,16 @@ function submitPlan() {
     <label>出发城市<input v-model.trim="form.departure_city" autocomplete="address-level2" placeholder="例如：上海" /></label>
     <label>目的地<input v-model.trim="form.destination_city" autocomplete="address-level2" placeholder="例如：杭州" /></label>
     <div class="form-grid">
-      <label>出发日期<input v-model="form.departure_date" type="date" /></label>
-      <label>返程日期<input v-model="form.return_date" type="date" /></label>
+      <label>
+        出发日期
+        <span class="field-hint">YYYY-MM-DD</span>
+        <input v-model="form.departure_date" lang="en-CA" inputmode="numeric" type="date" />
+      </label>
+      <label>
+        返程日期
+        <span class="field-hint">YYYY-MM-DD</span>
+        <input v-model="form.return_date" lang="en-CA" inputmode="numeric" type="date" />
+      </label>
     </div>
     <div class="form-grid">
       <label>预算下限<input v-model.number="form.budget_min" type="number" min="0" placeholder="0" /></label>

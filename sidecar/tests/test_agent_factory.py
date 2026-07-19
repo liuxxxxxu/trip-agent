@@ -29,7 +29,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
         "retrieve_travel_guide_context",
         "rank_accommodation_candidates",
     }
-    assert "professional, cautious, practical travel butler" in captured["system_prompt"]
+    assert "资深的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
     assert captured["response_format"] is PlanReport
@@ -59,4 +59,29 @@ def test_build_chat_model_uses_configured_langchain_model(monkeypatch):
     assert captured["model"] == "gpt-4.1-mini"
     assert captured["kwargs"]["model_provider"] == "openai"
     assert captured["kwargs"]["base_url"] == "https://llm.example/v1"
+    assert captured["kwargs"]["api_key"] == "secret"
+
+
+def test_build_chat_model_splits_provider_prefixed_model(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    model = build_chat_model(
+        ServiceConfig(
+            llm_model="openai:zai-org/GLM-5.2",
+            llm_url="https://api.siliconflow.cn/v1",
+            llm_api_key="secret",
+        )
+    )
+
+    assert model == "model"
+    assert captured["model"] == "zai-org/GLM-5.2"
+    assert captured["kwargs"]["model_provider"] == "openai"
+    assert captured["kwargs"]["base_url"] == "https://api.siliconflow.cn/v1"
     assert captured["kwargs"]["api_key"] == "secret"

@@ -1,7 +1,8 @@
+import io
 import json
 
 from travel_planner_agent.schemas import PlanReport
-from travel_planner_agent.stdio_server import handle_line, process_line
+from travel_planner_agent.stdio_server import handle_line, main, process_line
 
 
 def sample_report() -> PlanReport:
@@ -122,6 +123,33 @@ def test_handle_line_returns_generation_failed_when_agent_runtime_fails():
     assert "Agent did not return a valid PlanReport" in event["details"]["error"]
 
 
+def test_handle_line_returns_authentication_failed_for_401_errors():
+    def generate(request, progress):
+        raise RuntimeError("Error code: 401; Unauthorized")
+
+    line = json.dumps(
+        {
+            "id": "req_auth_error",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "Shanghai",
+                "destination_city": "Hangzhou",
+                "departure_date": "2026-08-10",
+                "return_date": "2026-08-12",
+                "budget_min": 1500,
+                "budget_max": 3000,
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    event = json.loads(handle_line(line, generate)[0])
+
+    assert event["type"] == "error"
+    assert event["code"] == "AUTHENTICATION_FAILED"
+    assert "authentication" in event["message"].lower()
+
+
 def test_process_line_emits_progress_before_generation_returns():
     emitted = []
 
@@ -146,3 +174,25 @@ def test_process_line_emits_progress_before_generation_returns():
     process_line(json.dumps(request, ensure_ascii=False), generate, emitted.append)
 
     assert [json.loads(line)["type"] for line in emitted] == ["progress", "result"]
+
+
+def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):
+    calls = []
+
+    monkeypatch.setattr(
+        "travel_planner_agent.stdio_server.configure_standard_streams",
+        lambda: calls.append("streams"),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.stdio_server.prepare_travel_guide_index",
+        lambda: calls.append("index"),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.stdio_server.process_line",
+        lambda line, generate, emit: calls.append(("process", line)),
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"id":"req_001","type":"generate_plan","payload":{"departure_city":"上海","destination_city":"杭州","departure_date":"2026-08-10","return_date":"2026-08-12","budget_min":1500,"budget_max":3000}}\\n'))
+
+    assert main() == 0
+    assert calls[:2] == ["streams", "index"]
+    assert calls[2][0] == "process"

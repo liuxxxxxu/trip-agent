@@ -2,13 +2,12 @@ from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
+from langchain_core.documents import Document
 
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.rag import travel_guide
 from travel_planner_agent.rag.index_travel_guide import index_travel_guide
-from travel_planner_agent.rag.travel_guide import load_travel_guide_rows
-
-
+from travel_planner_agent.rag.travel_guide import GuideRow, load_travel_guide_rows
 def test_load_travel_guide_rows_from_spreadsheet(tmp_path):
     guide_path = tmp_path / "travel_guide.xlsx"
     workbook = Workbook()
@@ -101,13 +100,70 @@ def test_requests_embedding_uses_embedding_configuration_and_bearer_auth(monkeyp
     assert captured["json"] == {"model": "text-embedding-3-small", "input": "lake transit"}
 
 
+def test_requests_embedding_strips_langchain_provider_prefix(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [{"embedding": [0.1, 0.2]}]}
+
+    def fake_post(url, **kwargs):
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr("travel_planner_agent.rag.travel_guide.requests.post", fake_post)
+
+    embedding = travel_guide.RequestsEmbedding(
+        ServiceConfig(
+            embedding_base_url="https://embedding.example/v1",
+            embedding_model="openai:Qwen/Qwen3-VL-Embedding-8B",
+            embed_dimension=2,
+        )
+    )
+
+    assert embedding.embed_query("lake transit") == [0.1, 0.2]
+    assert captured["json"] == {"model": "Qwen/Qwen3-VL-Embedding-8B", "input": "lake transit"}
+
+
+def test_requests_embedding_batches_documents(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [{"embedding": [0.1, 0.2]}, {"embedding": [0.3, 0.4]}]}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr("travel_planner_agent.rag.travel_guide.requests.post", fake_post)
+
+    embedding = travel_guide.RequestsEmbedding(
+        ServiceConfig(
+            embedding_base_url="https://embedding.example/v1",
+            embedding_model="text-embedding-3-small",
+            embed_dimension=2,
+        )
+    )
+
+    assert embedding.embed_documents(["lake transit", "night market"]) == [[0.1, 0.2], [0.3, 0.4]]
+    assert captured["json"] == {"model": "text-embedding-3-small", "input": ["lake transit", "night market"]}
+
+
 def test_retrieve_travel_guide_context_labels_vector_store_failures_unavailable(monkeypatch):
-    def failing_vector_store(config, recreate=False):
+    def failing_search(destination_city, limit, config):
         raise RuntimeError("Milvus unavailable")
 
     monkeypatch.setattr(
-        "travel_planner_agent.rag.travel_guide.build_milvus_vector_store",
-        failing_vector_store,
+        "travel_planner_agent.rag.travel_guide.search_guide_rows",
+        failing_search,
     )
 
     result = travel_guide.retrieve_travel_guide_context.invoke({"destination_city": "Hangzhou", "limit": 5})
@@ -117,102 +173,133 @@ def test_retrieve_travel_guide_context_labels_vector_store_failures_unavailable(
     assert "unavailable" in result.message.lower()
 
 
-def test_index_travel_guide_upserts_rows_when_metadata_is_missing(tmp_path, monkeypatch):
+def test_index_travel_guide_loads_splits_embeds_upserts_and_flushes(tmp_path, monkeypatch):
     guide_path = tmp_path / "travel_guide.xlsx"
     guide_path.write_text("fake xlsx bytes", encoding="utf-8")
-    added_documents = []
-    written_metadata = []
+    calls = {}
 
-    class FakeVectorStore:
-        def add_documents(self, documents):
-            added_documents.extend(documents)
+    class FakeSplitter:
+        def __init__(self, **kwargs):
+            calls["splitter_kwargs"] = kwargs
+
+        def split_documents(self, documents):
+            calls["split_documents_input"] = documents
+            return [
+                Document(page_content="chunk 1", metadata=documents[0].metadata),
+                Document(page_content="chunk 2", metadata=documents[1].metadata),
+            ]
+
+    class FakeEmbeddings:
+        def embed_documents(self, texts):
+            calls["embed_documents_input"] = texts
+            return [[0.1, 0.2], [0.3, 0.4]]
+
+    class FakeMilvusClient:
+        def __init__(self, uri):
+            calls["client_uri"] = uri
+
+        def list_collections(self):
+            return []
+
+        def describe_collection(self, collection_name):
+            return {
+                "fields": [
+                    {"name": "id", "is_primary": True},
+                    {"name": "vector"},
+                    {"name": "text"},
+                ]
+            }
+
+        def create_collection(self, collection_name, dimension):
+            calls["create_collection"] = {
+                "collection_name": collection_name,
+                "dimension": dimension,
+            }
+
+        def upsert(self, collection_name, data):
+            calls["upsert"] = {"collection_name": collection_name, "data": data}
+
+        def flush(self, collection_name):
+            calls["flush"] = collection_name
+
+        def load_collection(self, collection_name):
+            calls["load_collection"] = collection_name
+
+    def fake_init_embeddings(config):
+        calls["init_embeddings_config"] = config
+        return FakeEmbeddings()
 
     monkeypatch.setattr(
         "travel_planner_agent.rag.index_travel_guide.load_travel_guide_rows",
         lambda path: [
-            travel_guide.GuideRow("destination: Hangzhou\ntip: transit", {"sheet": "Sheet", "row": "2"})
+            GuideRow(content="raw row 1", metadata={"sheet": "Sheet", "row": "2"}),
+            GuideRow(content="raw row 2", metadata={"sheet": "Sheet", "row": "3"}),
         ],
     )
-    monkeypatch.setattr("travel_planner_agent.rag.index_travel_guide.read_index_metadata", lambda config: None)
-    monkeypatch.setattr(
-        "travel_planner_agent.rag.index_travel_guide.build_milvus_vector_store",
-        lambda config, recreate: FakeVectorStore(),
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.rag.index_travel_guide.write_index_metadata",
-        lambda config, metadata: written_metadata.append(metadata),
-    )
+    monkeypatch.setattr("travel_planner_agent.rag.index_travel_guide.RecursiveCharacterTextSplitter", FakeSplitter)
+    monkeypatch.setattr("travel_planner_agent.rag.index_travel_guide.init_embeddings", fake_init_embeddings)
+    monkeypatch.setattr("travel_planner_agent.rag.index_travel_guide.MilvusClient", FakeMilvusClient)
 
     result = index_travel_guide(
         guide_path,
-        ServiceConfig(embedding_model="embed-v1", embed_dimension=1536),
+        ServiceConfig(
+            embedding_api_key="embedding-secret",
+            embedding_base_url="https://embedding.example/v1",
+            embedding_model="text-embedding-3-small",
+            embed_dimension=2,
+            milvus_uri="http://milvus.example:19530",
+        ),
     )
 
     assert result.indexed is True
-    assert result.document_count == 1
-    assert added_documents[0].page_content == "destination: Hangzhou\ntip: transit"
-    assert added_documents[0].metadata["source_path"] == str(guide_path)
-    assert written_metadata[0]["embedding_model"] == "embed-v1"
-    assert written_metadata[0]["embedding_dimension"] == "1536"
-
-
-def test_index_travel_guide_skips_when_fingerprint_matches(tmp_path, monkeypatch):
-    guide_path = tmp_path / "travel_guide.xlsx"
-    guide_path.write_text("fake xlsx bytes", encoding="utf-8")
-    config = ServiceConfig(embedding_model="embed-v1", embed_dimension=1536)
-    expected_metadata = {
-        **travel_guide.source_fingerprint(guide_path),
-        "embedding_model": "embed-v1",
-        "embedding_dimension": "1536",
-        "schema_version": "1",
+    assert result.document_count == 2
+    assert calls["splitter_kwargs"] == {
+        "chunk_size": 900,
+        "chunk_overlap": 120,
+        "separators": ["\n\n", "\n", "\u3002", ":"],
     }
-
-    monkeypatch.setattr(
-        "travel_planner_agent.rag.index_travel_guide.read_index_metadata",
-        lambda loaded_config: expected_metadata,
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.rag.index_travel_guide.load_travel_guide_rows",
-        lambda path: pytest.fail("runtime should skip spreadsheet loading when metadata matches"),
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.rag.index_travel_guide.build_milvus_vector_store",
-        lambda config, recreate: pytest.fail("runtime should skip vector store writes when metadata matches"),
-    )
-
-    result = index_travel_guide(guide_path, config)
-
-    assert result.indexed is False
-    assert result.reason == "up_to_date"
+    assert calls["split_documents_input"][0].page_content == "raw row 1"
+    assert calls["split_documents_input"][0].metadata["sheet"] == "Sheet"
+    assert calls["split_documents_input"][0].metadata["source_path"] == str(guide_path)
+    assert calls["init_embeddings_config"].embedding_api_key == "embedding-secret"
+    assert calls["init_embeddings_config"].embedding_base_url == "https://embedding.example/v1"
+    assert calls["init_embeddings_config"].embedding_model == "text-embedding-3-small"
+    assert calls["init_embeddings_config"].embed_dimension == 2
+    assert calls["init_embeddings_config"].milvus_uri == "http://milvus.example:19530"
+    assert calls["embed_documents_input"] == ["chunk 1", "chunk 2"]
+    assert calls["create_collection"] == {
+        "collection_name": "travel_guide",
+        "dimension": 2,
+    }
+    assert calls["upsert"]["collection_name"] == "travel_guide"
+    assert calls["upsert"]["data"][0]["id"] == 0
+    assert calls["upsert"]["data"][0]["vector"] == [0.1, 0.2]
+    assert calls["upsert"]["data"][0]["text"] == "chunk 1"
+    assert calls["upsert"]["data"][1]["id"] == 1
+    assert calls["upsert"]["data"][1]["vector"] == [0.3, 0.4]
+    assert calls["upsert"]["data"][1]["text"] == "chunk 2"
+    assert calls["flush"] == "travel_guide"
+    assert calls["load_collection"] == "travel_guide"
 
 
 def test_runtime_retrieve_guide_snippets_only_runs_similarity_search(monkeypatch):
     calls = []
-
-    class FakeDocument:
-        page_content = "transit around the lake"
-        metadata = {"source": "milvus"}
-
-    class FakeVectorStore:
-        def similarity_search(self, query, k):
-            calls.append(("similarity_search", query, k))
-            return [FakeDocument()]
-
-        def add_documents(self, documents):
-            pytest.fail("runtime retrieval must not upsert documents")
 
     monkeypatch.setattr(
         "travel_planner_agent.rag.travel_guide.load_travel_guide_rows",
         lambda path: pytest.fail("runtime retrieval must not read the spreadsheet"),
     )
     monkeypatch.setattr(
-        "travel_planner_agent.rag.travel_guide.build_milvus_vector_store",
-        lambda config, recreate=False: FakeVectorStore(),
+        "travel_planner_agent.rag.travel_guide.search_guide_rows",
+        lambda destination_city, limit, config: (
+            calls.append(("search_guide_rows", destination_city, limit)),
+            [travel_guide.GuideRow("transit around the lake", {"source": "milvus"})],
+        )[1],
     )
 
     snippets = travel_guide.retrieve_guide_snippets("Hangzhou", limit=3, config=ServiceConfig())
 
-    assert calls == [("similarity_search", "Hangzhou", 3)]
+    assert calls == [("search_guide_rows", "Hangzhou", 3)]
     assert snippets == [travel_guide.GuideRow("transit around the lake", {"source": "milvus"})]
 
 

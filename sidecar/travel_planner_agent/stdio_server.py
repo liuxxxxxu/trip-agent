@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 from collections.abc import Callable
 
 from pydantic import ValidationError
@@ -68,13 +70,14 @@ def process_line(line: str, generate: GenerateFn, emit: EmitFn) -> None:
     try:
         report = generate(request.payload, progress)
     except Exception as exc:
+        error_code, error_message = classify_generation_error(exc)
         print(f"generation failed: {exc}", file=sys.stderr)
         emit(
             encode_event(
                 ErrorEvent(
                     id=request.id,
-                    code="GENERATION_FAILED",
-                    message="Travel plan generation failed.",
+                    code=error_code,
+                    message=error_message,
                     details={"error": str(exc)},
                 )
             )
@@ -100,11 +103,49 @@ def default_generate(request: PlanRequest, progress: Callable[[str, str], None])
     return generate_plan(request, progress)
 
 
+def classify_generation_error(exc: Exception) -> tuple[str, str]:
+    if _is_authentication_error(exc):
+        return (
+            "AUTHENTICATION_FAILED",
+            "Travel plan generation failed because a provider rejected authentication.",
+        )
+    return "GENERATION_FAILED", "Travel plan generation failed."
+
+
+def _is_authentication_error(exc: Exception) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        status_code = getattr(getattr(current, "response", None), "status_code", None)
+        if status_code == 401:
+            return True
+        message = str(current).lower()
+        if "401" in message or "unauthorized" in message or "authentication" in message:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def prepare_travel_guide_index(resource_dir: Path | None = None) -> None:
+    from travel_planner_agent.config import load_service_config
+    from travel_planner_agent.rag.index_travel_guide import index_travel_guide
+
+    resource_root = resource_dir or Path(os.getenv("TRAVEL_PLANNER_RESOURCE_DIR", str(Path.cwd())))
+    guide_path = resource_root / "ref_info" / "travel_guide.xlsx"
+    if not guide_path.is_file():
+        return
+    index_travel_guide(guide_path, load_service_config())
+
+
 def main() -> int:
     from travel_planner_agent.config import load_app_config
 
     configure_standard_streams()
     load_app_config()
+    try:
+        prepare_travel_guide_index()
+    except Exception as exc:
+        print(f"travel guide index preparation failed: {exc}", file=sys.stderr)
+        return 1
     for line in sys.stdin:
         stripped = line.strip()
         if not stripped:

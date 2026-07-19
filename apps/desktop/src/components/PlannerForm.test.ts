@@ -11,4 +11,14 @@ describe("PlannerForm", () => {
     expect(wrapper.get('[role="alert"]').text()).toBe(requiredFieldsMessage);
     expect(wrapper.emitted("submit-plan")).toBeUndefined();
   });
+
+  test("renders date inputs with an ISO-friendly picker hint", () => {
+    const wrapper = mount(PlannerForm);
+
+    const dateInputs = wrapper.findAll('input[type="date"]');
+
+    expect(dateInputs).toHaveLength(2);
+    expect(dateInputs.every((input) => input.attributes("lang") === "en-CA")).toBe(true);
+    expect(wrapper.text()).toContain("YYYY-MM-DD");
+  });
 });

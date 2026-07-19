@@ -11,11 +11,12 @@ from langchain_core.tools import tool
 from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 
-from travel_planner_agent.config import ServiceConfig, load_service_config
+from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
 
 COLLECTION_NAME = "travel_guide"
 INDEX_SCHEMA_VERSION = "1"
 METADATA_MARKER = "__travel_guide_index_metadata__"
+EMBEDDING_BATCH_SIZE = 128
 
 
 @dataclass(frozen=True)
@@ -62,12 +63,21 @@ class RequestsEmbedding(Embeddings):
         self.config = config
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [self._embed(text) for text in texts]
+        embeddings: list[list[float]] = []
+        for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+            embeddings.extend(self._embed_batch(texts[start : start + EMBEDDING_BATCH_SIZE]))
+        return embeddings
 
     def embed_query(self, text: str) -> list[float]:
         return self._embed(text)
 
     def _embed(self, text: str) -> list[float]:
+        return self._request_embeddings(text)[0]
+
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return self._request_embeddings(texts)
+
+    def _request_embeddings(self, input_value: str | list[str]) -> list[list[float]]:
         base_url = self.config.embedding_base_url or self.config.llm_url
         if not base_url or not self.config.embedding_model:
             raise RuntimeError("Embedding provider configuration is unavailable.")
@@ -75,18 +85,20 @@ class RequestsEmbedding(Embeddings):
         api_key = self.config.embedding_api_key or self.config.llm_api_key
         if api_key:
             headers = {"Authorization": f"Bearer {api_key}"}
+        _, embedding_model = split_provider_model(self.config.embedding_model)
         response = requests.post(
             _embedding_url(base_url),
-            json={"model": self.config.embedding_model, "input": text},
+            json={"model": embedding_model, "input": input_value},
             headers=headers,
             timeout=20,
         )
         response.raise_for_status()
         payload = response.json()
-        embedding = _extract_embedding(payload)
-        if self.config.embed_dimension and len(embedding) != self.config.embed_dimension:
-            raise RuntimeError("Embedding dimension does not match configuration.")
-        return embedding
+        embeddings = _extract_embeddings(payload)
+        for embedding in embeddings:
+            if self.config.embed_dimension and len(embedding) != self.config.embed_dimension:
+                raise RuntimeError("Embedding dimension does not match configuration.")
+        return embeddings
 
 
 def _embedding_url(base_url: str) -> str:
@@ -95,15 +107,25 @@ def _embedding_url(base_url: str) -> str:
 
 
 def _extract_embedding(payload: object) -> list[float]:
+    embeddings = _extract_embeddings(payload)
+    if not embeddings:
+        raise RuntimeError("Embedding response does not contain an embedding vector.")
+    return embeddings[0]
+
+
+def _extract_embeddings(payload: object) -> list[list[float]]:
     if isinstance(payload, dict):
         data = payload.get("data")
         if isinstance(data, list) and data:
-            first = data[0]
-            if isinstance(first, dict) and isinstance(first.get("embedding"), list):
-                return [float(value) for value in first["embedding"]]
+            embeddings = []
+            for item in data:
+                if isinstance(item, dict) and isinstance(item.get("embedding"), list):
+                    embeddings.append([float(value) for value in item["embedding"]])
+            if embeddings:
+                return embeddings
         embedding = payload.get("embedding")
         if isinstance(embedding, list):
-            return [float(value) for value in embedding]
+            return [[float(value) for value in embedding]]
     raise RuntimeError("Embedding response does not contain an embedding vector.")
 
 
@@ -113,6 +135,9 @@ def build_embedding_model(config: ServiceConfig) -> Embeddings:
 
 def build_milvus_vector_store(config: ServiceConfig, recreate: bool = False):
     from langchain_milvus import Milvus
+    from pymilvus import connections
+
+    connections.connect(uri=config.milvus_uri)
 
     return Milvus(
         embedding_function=build_embedding_model(config),
@@ -147,7 +172,7 @@ def retrieve_guide_context(
 ) -> GuideRetrievalResult:
     loaded_config = config or load_service_config()
     try:
-        documents = build_milvus_vector_store(loaded_config).similarity_search(destination_city, k=limit)
+        rows = search_guide_rows(destination_city, limit=limit, config=loaded_config)
     except Exception:
         return GuideRetrievalResult(
             status="unavailable",
@@ -155,11 +180,11 @@ def retrieve_guide_context(
         )
     snippets = [
         GuideSnippet(
-            content=document.page_content,
-            metadata={str(key): str(value) for key, value in document.metadata.items()},
+            content=row.content,
+            metadata={str(key): str(value) for key, value in row.metadata.items()},
         )
-        for document in documents
-        if getattr(document, "page_content", "")
+        for row in rows
+        if row.content
     ]
     if not snippets:
         return GuideRetrievalResult(
@@ -171,6 +196,41 @@ def retrieve_guide_context(
         snippets=snippets,
         message="Travel-guide context retrieved from the prepared vector collection.",
     )
+
+
+def search_guide_rows(destination_city: str, limit: int, config: ServiceConfig) -> list[GuideRow]:
+    from pymilvus import MilvusClient
+
+    query_vector = build_embedding_model(config).embed_query(destination_city)
+    client = MilvusClient(uri=config.milvus_uri)
+    client.load_collection(collection_name=COLLECTION_NAME)
+    results = client.search(
+        collection_name=COLLECTION_NAME,
+        data=[query_vector],
+        anns_field="vector",
+        limit=limit,
+        output_fields=["text"],
+        timeout=20,
+    )
+    rows: list[GuideRow] = []
+    for hit in results[0] if results else []:
+        entity = hit.get("entity", {}) if isinstance(hit, dict) else {}
+        if not isinstance(entity, dict):
+            continue
+        content = entity.get("text")
+        if not isinstance(content, str) or not content:
+            continue
+        metadata = {
+            str(key): str(value)
+            for key, value in entity.items()
+            if key != "text" and value is not None
+        }
+        if isinstance(hit, dict) and hit.get("id") is not None:
+            metadata["id"] = str(hit["id"])
+        if isinstance(hit, dict) and hit.get("distance") is not None:
+            metadata["distance"] = str(hit["distance"])
+        rows.append(GuideRow(content=content, metadata=metadata))
+    return rows
 
 
 @tool

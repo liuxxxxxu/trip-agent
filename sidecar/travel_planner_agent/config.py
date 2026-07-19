@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 DEFAULT_MILVUS_URI = "http://localhost:19530"
+DEFAULT_DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
 
 class _SecretValue(str):
@@ -72,9 +73,10 @@ def load_app_config(path: Path | None = None) -> dict[str, str]:
 
 def load_service_config(path: Path | None = None) -> ServiceConfig:
     app_config = load_app_config()
+    dotenv_path = path or DEFAULT_DOTENV_PATH
     dotenv_config = {
         str(key): str(value)
-        for key, value in dotenv_values(path).items()
+        for key, value in dotenv_values(dotenv_path).items()
         if value is not None
     }
     sources = (os.environ, app_config, dotenv_config)
@@ -123,6 +125,13 @@ def _infer_llm_provider(model: str | None) -> str | None:
     if model.startswith("openai:") or model.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4")):
         return "openai"
     return None
+
+
+def split_provider_model(model: str) -> tuple[str | None, str]:
+    provider, separator, model_name = model.partition(":")
+    if not separator or not provider or not model_name:
+        return None, model
+    return provider, model_name
 
 
 def has_real_api_configuration() -> bool:
