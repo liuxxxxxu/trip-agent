@@ -1,97 +1,38 @@
-# Task 3 Report: Python Tools, RAG, And Orchestrator
+# Task 3 Report: Documentation Consistency Verification
 
-## Status
+## What I implemented
 
-DONE
+Verified the README `Runtime prerequisites` section and the design spec `Runtime Preconditions` section for consistent Milvus RAG precondition language. No documentation fixes were required.
 
-## Commit
+Per the brief, committed only the documentation plan file.
 
-- `415250b feat: add travel planning sidecar`
+## What I tested and test results
 
-## Delivered
-
-- Added deterministic weather, transport, maps, and accommodation utilities.
-- Added a read-only `openpyxl` travel-guide spreadsheet loader and deterministic city snippet retrieval.
-- Added `generate_plan` fallback orchestration with progress stages, structured itinerary, estimates, and explicit live-data downgrades.
-- Normalized the brief's corrupted Chinese literals to valid UTF-8 Chinese in the new Task 3 code and tests.
-- Added `config.py` with a minimal optional live-API configuration check.
+- `git diff --check -- README.md docs/superpowers/specs/2026-07-18-agent-first-travel-butler-design.md`: passed with exit code 0.
+- README phrase check for `Runtime prerequisites`, `required precondition`, `index_travel_guide`, and `automatically rebuild`: passed; all patterns found.
+- Design phrase check for `Runtime Preconditions`, `required precondition`, `expose offline indexing as an agent tool`, and `automatically rebuild`: passed; all patterns found.
+- Final focused diff review: clean. The documentation changes are already committed in `5e8bbdc` and `8c52653`; no source, package, lockfile, or environment changes were present in the focused diff.
+- Plan commit: `684454a docs: plan RAG precondition documentation`; exactly the plan file was included.
 
 ## TDD Evidence
 
-1. `sidecar/tests/test_tools.py` initially failed with `ModuleNotFoundError: No module named 'travel_planner_agent.tools'`; it passed after tool implementation.
-2. `sidecar/tests/test_rag.py` initially failed with `ModuleNotFoundError: No module named 'travel_planner_agent.rag'`; it passed after loader implementation.
-3. `sidecar/tests/test_orchestrator.py` initially failed with `ModuleNotFoundError: No module named 'travel_planner_agent.agent_orchestrator'`; it passed after fallback implementation.
+Not applicable. This task verifies documentation only and introduces no runtime behavior or tests.
 
-## Verification
+## Files changed
 
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q`
-- Result: `9 passed in 0.43s`
-- Post-commit `git show --check` completed without whitespace errors.
+- `.superpowers/sdd/task-3-report.md` (this report)
+- `docs/superpowers/plans/2026-07-18-rag-runtime-precondition-docs.md` (committed per brief)
 
-## Self-Review
+The verified README and design spec were not modified during this task.
 
-- Confirmed each committed file is within Task 3 ownership.
-- Confirmed the report model fields, progress stages, forecast downgrade behavior, and fallback transport flags match the Task 3 brief.
-- Confirmed no unrelated tracked files were staged or committed.
+## Self-review findings
 
-## Concern
+- The operator-facing README and architecture-facing design spec state the same runtime boundary: indexing is offline preparation, and normal generation queries only the prepared Milvus collection.
+- Both documents explicitly prohibit source reading, chunking, vector upserts, agent-tool exposure, and automatic index rebuilds during normal generation.
+- No unrelated files were staged or committed.
 
-- `config.py` exposes only a minimal environment check because the brief specifies no live API client or configuration schema; the orchestrator remains intentionally deterministic.
+## Any issues or concerns
 
-## Reviewer Fix Report
-
-### Status
-
-DONE
-
-### Commit Hash
-
-- `f175fbc fix: label fallback travel data accurately`
-
-### Files Changed
-
-- `sidecar/travel_planner_agent/tools/accommodation.py`
-- `sidecar/travel_planner_agent/agent_orchestrator.py`
-- `sidecar/travel_planner_agent/rag/travel_guide.py`
-- `sidecar/tests/test_tools.py`
-- `sidecar/tests/test_orchestrator.py`
-- `sidecar/tests/test_rag.py`
-
-### Tests Run
-
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_tools.py sidecar/tests/test_orchestrator.py sidecar/tests/test_rag.py -q`
-  - Result: `5 passed in 0.52s`
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q`
-  - Result: `10 passed in 0.50s`
-
-### Reviewer Findings
-
-- Critical: fallback accommodation recommendations are explicitly area-level and not real-time verified; the regression test now asserts the non-live label.
-- Important: a trimmed 240-character free-form requirement is included in practical reminders with an explicit non-real-time label; the regression test verifies it appears.
-- Minor: `load_travel_guide_rows` closes its workbook in `finally`; the regression test exercises a row-iteration exception.
-
-## Task 3 Follow-up Fix Report
-
-### Status
-
-DONE
-
-### Commit Hash
-
-- `03ce68b test: cover freeform requirement downgrade label`
-
-### Files Changed
-
-- `sidecar/tests/test_orchestrator.py`
-- `.superpowers/sdd/task-3-report.md`
-
-### Tests Run
-
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_orchestrator.py -q`
-  - Result: `1 passed in 0.03s`
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q`
-  - Result: `10 passed in 0.51s`
-
-### Finding Addressed
-
-- Strengthened the free-form requirement regression test with an over-240-character requirement, asserting the exact `Traveler requirement (not real-time verified):` label and the implementation's 240-character cap.
+- The worktree contains pre-existing unrelated tracked and untracked changes, including source files; they were left untouched.
+- The focused `git diff` is empty because the two documentation changes were committed before verification. This is consistent with the brief's expected final state and the commit history confirms both documentation commits.
+- No functional concerns found.

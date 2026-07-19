@@ -1,35 +1,39 @@
-# Task 1 Report: Repository Scaffold And Protocol Contracts
+# Task 1 Report: README Runtime Prerequisite
 
-## Status
+## What you implemented
 
-DONE_WITH_CONCERNS
+Verified that `README.md` contains the required `Runtime prerequisites` section immediately after the frontend build command and before `Credentials and protocol`. The section documents the exact Milvus RAG indexing command and states that runtime plan generation must use only the prepared collection without reading source documents or rebuilding the index.
 
-## Implementation
+The required README content was already present in the working tree, so no additional README wording changes were necessary.
 
-- Added the root npm project metadata, scripts, and `.gitignore`.
-- Added the Vue/Vite desktop scaffold and Tauri configuration.
-- Added the Rust binary/library scaffold, including the required `src/lib.rs`.
-- Added the Python sidecar package metadata and module entry point.
-- Added the newline-delimited JSON protocol README and four valid UTF-8 Chinese examples.
-- Preserved all pre-existing planning and reference files outside Task 1 ownership.
+## What you tested and test results
 
-## Verification
+Ran the focused check from the brief:
 
-- `D:\anaconda\envs\langchain1.2\python.exe -m compileall sidecar/travel_planner_agent`: PASS.
-- Protocol JSON parse check using `D:\anaconda\envs\langchain1.2\python.exe`: PASS for 4 files.
-- Protocol text encoding check: PASS; no mojibake markers remain.
-- `npm.cmd --prefix apps/desktop run build`: EXPECTED FAIL because dependencies are not installed; the first missing command is `vue-tsc`. No malformed JSON, invalid TypeScript, or invalid Vue syntax was reported.
-- The literal `npm --prefix apps/desktop run build` invocation was blocked by the PowerShell execution policy for `npm.ps1`; `npm.cmd` was used to execute the same npm script.
+```powershell
+Select-String -Path 'README.md' -Pattern 'Runtime prerequisites','required precondition','index_travel_guide','automatically rebuild'
+```
 
-## Self-review
+Result: PASS. All four patterns were found in `README.md`.
 
-- All files listed by Task 1 are present.
-- The Rust `Cargo.toml` lib target and `src/lib.rs` agree.
-- Root test scripts use the required Python interpreter path.
-- Protocol examples are deterministic, valid JSON, and use the intended Chinese strings.
-- No later-task implementation files were added.
+## TDD Evidence (if any)
 
-## Commits
+Not applicable. This task changes documentation only and has no runtime behavior to test.
 
-- `81c238b chore: scaffold travel planner app`
-- `25cb6e7 docs: add task 1 report`
+## Files changed
+
+- `README.md`
+- `.superpowers/sdd/task-1-report.md`
+
+Only `README.md` was staged for the task commit. Other existing working-tree changes were left untouched and unstaged.
+
+## Self-review findings
+
+- The section heading and placement match the brief.
+- The Python command matches the required value verbatim.
+- The prerequisite and runtime-only Milvus behavior are stated clearly.
+- No runtime code, design specification, or unrelated file was changed.
+
+## Any issues or concerns
+
+None.
