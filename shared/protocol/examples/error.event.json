@@ -1,0 +1,6 @@
+{
+  "id": "req_001",
+  "type": "error",
+  "code": "WEATHER_API_FAILED",
+  "message": "天气查询失败，已使用季节性气候建议。"
+}

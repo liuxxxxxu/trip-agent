@@ -1,0 +1,271 @@
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use anyhow::{anyhow, Context, Result};
+use uuid::Uuid;
+
+use crate::{
+    schema::{PlanReport, PlanRequest},
+    sidecar_protocol::{parse_event, SidecarEvent},
+};
+
+pub const PYTHON_EXECUTABLE: &str = r"D:\anaconda\envs\langchain1.2\python.exe";
+const GENERATION_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
+    generate_with_python_for_app(request, None, None, |_| {})
+}
+
+pub fn generate_with_python_for_app<F>(
+    request: PlanRequest,
+    resource_dir: Option<&Path>,
+    config_path: Option<&Path>,
+    on_progress: F,
+) -> Result<PlanReport>
+where
+    F: FnMut(SidecarEvent),
+{
+    let sidecar_dir = resolve_sidecar_directory(resource_dir)?;
+    let mut command = Command::new(PYTHON_EXECUTABLE);
+    command
+        .args(["-m", "travel_planner_agent"])
+        .current_dir(&sidecar_dir)
+        .env(
+            "TRAVEL_PLANNER_RESOURCE_DIR",
+            sidecar_dir.parent().unwrap_or(&sidecar_dir),
+        );
+    if let Some(config_path) = config_path {
+        command.env("TRAVEL_PLANNER_CONFIG_PATH", config_path);
+    }
+    run_sidecar_command(command, request, GENERATION_TIMEOUT, on_progress)
+}
+
+pub fn resolve_sidecar_directory(start: Option<&Path>) -> Result<PathBuf> {
+    let roots = start
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::iter::once(PathBuf::from(env!("CARGO_MANIFEST_DIR"))));
+
+    for mut current in roots {
+        if current.is_file() {
+            current.pop();
+        }
+        loop {
+            let candidate = current.join("sidecar");
+            if candidate.join("travel_planner_agent").is_dir() {
+                return candidate
+                    .canonicalize()
+                    .context("failed to canonicalize sidecar directory");
+            }
+            if !current.pop() {
+                break;
+            }
+        }
+    }
+
+    Err(anyhow!("failed to locate Python sidecar directory"))
+}
+
+pub fn run_sidecar_command<F>(
+    mut command: Command,
+    request: PlanRequest,
+    timeout: Duration,
+    mut on_progress: F,
+) -> Result<PlanReport>
+where
+    F: FnMut(SidecarEvent),
+{
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("failed to start Python travel planner sidecar")?;
+
+    let request_id = Uuid::new_v4().to_string();
+    let request_line = serde_json::json!({
+        "id": request_id,
+        "type": "generate_plan",
+        "payload": request,
+    });
+    let mut stdin = child
+        .stdin
+        .take()
+        .context("sidecar stdin was unavailable")?;
+    writeln!(stdin, "{}", serde_json::to_string(&request_line)?)?;
+    drop(stdin);
+
+    let stdout = child
+        .stdout
+        .take()
+        .context("sidecar stdout was unavailable")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("sidecar stderr was unavailable")?;
+
+    let (event_tx, event_rx) = mpsc::channel::<Result<SidecarEvent>>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let event = match line {
+                Ok(line) => parse_event(&line).context("sidecar emitted invalid JSON event"),
+                Err(error) => Err(error).context("failed to read sidecar output"),
+            };
+            if event_tx.send(event).is_err() {
+                break;
+            }
+        }
+    });
+
+    let stderr_reader = std::thread::spawn(move || {
+        let mut output = String::new();
+        BufReader::new(stderr)
+            .read_to_string(&mut output)
+            .map(|_| output)
+    });
+
+    let deadline = Instant::now() + timeout;
+    let terminal_result = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("sidecar generation timed out"));
+        }
+        let event = match event_rx.recv_timeout(remaining) {
+            Ok(Ok(event)) => event,
+            Ok(Err(error)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!("sidecar generation timed out"));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(anyhow!("sidecar closed stdout without a result"));
+            }
+        };
+
+        match event.kind.as_str() {
+            "progress" => on_progress(event),
+            "result" => break report_from_event(event),
+            "error" => break Err(sidecar_error(event)),
+            _ => {}
+        }
+    };
+
+    let status = loop {
+        if let Some(status) = child.try_wait().context("failed to poll Python sidecar")? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let status = child
+                .wait()
+                .context("failed to reap timed-out Python sidecar")?;
+            let _ = stderr_reader.join();
+            return Err(anyhow!(
+                "sidecar generation timed out while waiting for exit ({status})"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| anyhow!("failed to collect sidecar stderr"))??;
+    terminal_result
+        .with_context(|| format!("sidecar exited with status {status}; stderr: {stderr}"))
+}
+
+#[cfg(test)]
+fn parse_result_event(line: &str) -> Result<PlanReport> {
+    let event = parse_event(line).context("sidecar emitted invalid JSON event")?;
+    if event.kind != "result" {
+        return Err(anyhow!("expected result event, received {}", event.kind));
+    }
+    report_from_event(event)
+}
+
+fn report_from_event(event: SidecarEvent) -> Result<PlanReport> {
+    let payload = event
+        .payload
+        .ok_or_else(|| anyhow!("sidecar result event missing payload"))?;
+    serde_json::from_value(payload).context("sidecar result payload was not a plan report")
+}
+
+fn sidecar_error(event: SidecarEvent) -> anyhow::Error {
+    let code = event
+        .code
+        .map(|code| format!(" ({code})"))
+        .unwrap_or_default();
+    let message = event
+        .message
+        .unwrap_or_else(|| "sidecar returned an error without a message".to_owned());
+    anyhow!("sidecar returned error{code}: {message}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, process::Command, time::Duration};
+
+    use super::{
+        parse_result_event, resolve_sidecar_directory, run_sidecar_command, PYTHON_EXECUTABLE,
+    };
+    use crate::schema::PlanRequest;
+
+    #[test]
+    fn parses_result_event_into_a_plan_report() {
+        let event = r#"{"id":"req_001","type":"result","payload":{"overview":{"destination":"杭州","date_range":"2026-08-10 至 2026-08-12","trip_days":3,"budget_range":"1500-3000 元","preference_fit":"适合轻松旅行"},"transport":[],"weather":{"mode":"seasonal_guidance","summary":"使用季节性建议","packing_notes":[]},"accommodations":[],"attractions":[],"daily_itinerary":[],"budget_estimate":[],"practical_reminders":[]}}"#;
+
+        let report = parse_result_event(event).unwrap();
+
+        assert_eq!(report.overview.destination, "杭州");
+    }
+
+    #[test]
+    fn rejects_result_events_without_a_payload() {
+        let error = parse_result_event(r#"{"id":"req_001","type":"result"}"#).unwrap_err();
+
+        assert!(error.to_string().contains("missing payload"));
+    }
+
+    #[test]
+    fn resolves_the_sidecar_when_launching_from_the_desktop_directory() {
+        let desktop_directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("src-tauri must be under the desktop app");
+        assert!(!desktop_directory.join("sidecar").exists());
+
+        let sidecar_directory = resolve_sidecar_directory(Some(desktop_directory)).unwrap();
+
+        assert!(sidecar_directory.is_absolute());
+        assert!(sidecar_directory.join("travel_planner_agent").is_dir());
+    }
+
+    #[test]
+    fn kills_a_sidecar_that_exceeds_the_generation_timeout() {
+        let mut command = Command::new(PYTHON_EXECUTABLE);
+        command.args([
+            "-c",
+            "import sys, time; sys.stdin.readline(); time.sleep(5)",
+        ]);
+
+        let error = run_sidecar_command(
+            command,
+            PlanRequest::default(),
+            Duration::from_millis(100),
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("timed out"));
+    }
+}

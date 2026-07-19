@@ -1,0 +1,14 @@
+{
+  "id": "req_001",
+  "type": "generate_plan",
+  "payload": {
+    "departure_city": "\u4e0a\u6d77",
+    "destination_city": "\u676d\u5dde",
+    "departure_date": "2026-08-10",
+    "return_date": "2026-08-12",
+    "budget_min": 1500,
+    "budget_max": 3000,
+    "preference_tags": ["\u7f8e\u98df", "\u5386\u53f2\u6587\u5316", "\u8f7b\u677e"],
+    "freeform_requirements": "\u5e0c\u671b\u4f4f\u5bbf\u4ea4\u901a\u65b9\u4fbf\uff0c\u884c\u7a0b\u4e0d\u8981\u592a\u8d76\u3002"
+  }
+}

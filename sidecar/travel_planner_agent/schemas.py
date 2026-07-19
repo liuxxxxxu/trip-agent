@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+
+
+PreferenceTag = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=30),
+]
+
+
+class PlanRequest(BaseModel):
+    departure_city: str = Field(min_length=1, max_length=50)
+    destination_city: str = Field(min_length=1, max_length=50)
+    departure_date: date
+    return_date: date
+    budget_min: int = Field(ge=0)
+    budget_max: int = Field(ge=0)
+    preference_tags: list[PreferenceTag] = Field(default_factory=list, max_length=10)
+    freeform_requirements: str = Field(default="", max_length=1000)
+
+    @field_validator("departure_city", "destination_city")
+    @classmethod
+    def city_must_not_be_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("city must not be blank")
+        return stripped
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> "PlanRequest":
+        if self.return_date < self.departure_date:
+            raise ValueError("return_date must be on or after departure_date")
+        if (self.return_date - self.departure_date).days + 1 > 30:
+            raise ValueError("trip duration must not exceed 30 days")
+        if self.budget_max < self.budget_min:
+            raise ValueError("budget_max must be greater than or equal to budget_min")
+        return self
+
+
+class Overview(BaseModel):
+    destination: str
+    date_range: str
+    trip_days: int = Field(ge=1)
+    budget_range: str
+    preference_fit: str
+
+
+class TransportOption(BaseModel):
+    direction: Literal["outbound", "return"]
+    train_no: str
+    departure_station: str
+    arrival_station: str
+    departure_time: str
+    arrival_time: str
+    duration: str
+    seat_summary: str
+    price_summary: str
+    reason: str
+    realtime_verified: bool
+
+
+class WeatherSection(BaseModel):
+    mode: Literal["real_forecast", "seasonal_guidance", "unavailable"]
+    summary: str
+    packing_notes: list[str]
+
+
+class Recommendation(BaseModel):
+    name: str
+    reason: str
+    location_note: str = ""
+    realtime_verified: bool = False
+
+
+class DayPlan(BaseModel):
+    day: int = Field(ge=1)
+    date: str
+    morning: str
+    afternoon: str
+    evening: str
+    notes: list[str] = Field(default_factory=list)
+
+
+class BudgetItem(BaseModel):
+    category: str
+    min_amount: int = Field(ge=0)
+    max_amount: int = Field(ge=0)
+    note: str
+
+
+class PlanReport(BaseModel):
+    overview: Overview
+    transport: list[TransportOption]
+    weather: WeatherSection
+    accommodations: list[Recommendation]
+    attractions: list[Recommendation]
+    daily_itinerary: list[DayPlan]
+    budget_estimate: list[BudgetItem]
+    practical_reminders: list[str]
+
+
+class ProtocolRequest(BaseModel):
+    id: str
+    type: Literal["generate_plan"]
+    payload: PlanRequest
+
+
+class ProgressEvent(BaseModel):
+    id: str
+    type: Literal["progress"] = "progress"
+    stage: str
+    message: str
+
+
+class ResultEvent(BaseModel):
+    id: str
+    type: Literal["result"] = "result"
+    payload: PlanReport
+
+
+class ErrorEvent(BaseModel):
+    id: str
+    type: Literal["error"] = "error"
+    code: str
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
