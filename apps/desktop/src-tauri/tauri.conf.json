@@ -23,7 +23,8 @@
   "bundle": {
     "active": true,
     "resources": {
-      "../../../sidecar/travel_planner_agent": "sidecar/travel_planner_agent"
+      "../../../sidecar/travel_planner_agent": "sidecar/travel_planner_agent",
+      "../../../ref_info/travel_guide.xlsx": "ref_info/travel_guide.xlsx"
     }
   }
 }
