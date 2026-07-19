@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { PlanReport } from "../types";
 import PlanReportView from "./PlanReportView.vue";
 import { needsVerification, totalBudgetRange, transportLabel } from "./report/reportPresentation";
@@ -132,5 +132,56 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).toContain("暂未获得住宿推荐");
     expect(wrapper.text()).toContain("暂未安排每日行程");
     expect(wrapper.text()).not.toContain("暂无信息");
+  });
+
+  test("omits accommodation and attraction location lines when location notes are empty", () => {
+    const wrapper = mount(PlanReportView, {
+      props: {
+        report: {
+          ...completeReport,
+          accommodations: [{ ...completeReport.accommodations[0], location_note: "" }],
+          attractions: [{ ...completeReport.attractions[0], location_note: "" }],
+        },
+      },
+    });
+
+    const accommodation = wrapper.findAll(".decision-grid")[1].get(".decision-card");
+    const attraction = wrapper.get(".recommendation-list__item");
+    expect(accommodation.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
+    expect(attraction.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
+    expect(attraction.text()).not.toContain("位置提示：");
+  });
+
+  test("renders duplicate and empty candidate identifiers without duplicate-key warnings", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    try {
+      const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+      await wrapper.setProps({
+        report: {
+          ...completeReport,
+          transport: [
+            { ...completeReport.transport[0], direction: "outbound", train_no: "" },
+            { ...completeReport.transport[0], direction: "outbound", train_no: "" },
+          ],
+          accommodations: [
+            { ...completeReport.accommodations[0], name: "" },
+            { ...completeReport.accommodations[0], name: "" },
+          ],
+          attractions: [
+            { ...completeReport.attractions[0], name: "" },
+            { ...completeReport.attractions[0], name: "" },
+          ],
+          budget_estimate: [
+            { ...completeReport.budget_estimate[0], category: "" },
+            { ...completeReport.budget_estimate[0], category: "" },
+          ],
+        },
+      });
+
+      expect(warn.mock.calls.filter(([message]) => String(message).includes("Duplicate keys found"))).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

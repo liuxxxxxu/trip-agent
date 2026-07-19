@@ -11,7 +11,7 @@ const total = computed(() => totalBudgetRange(props.items));
   <section class="budget-summary" aria-labelledby="budget-title">
     <h2 id="budget-title">预算估算</h2>
     <ul v-if="items.length">
-      <li v-for="item in items" :key="item.category">
+      <li v-for="(item, index) in items" :key="`budget-${item.category || 'uncategorized'}-${index}`">
         <strong>{{ item.category }}</strong>
         <span>{{ item.min_amount }}–{{ item.max_amount }} 元</span>
         <p>{{ item.note }}</p>

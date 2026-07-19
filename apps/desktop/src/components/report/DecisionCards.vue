@@ -9,7 +9,7 @@ defineProps<{ transport: TransportOption[]; accommodations: Recommendation[] }>(
   <section aria-label="交通与住宿决策">
     <h2>往返交通</h2>
     <div class="decision-grid">
-      <article v-for="item in transport" :key="`${item.direction}-${item.train_no}`" :data-testid="`transport-${item.direction}`" class="decision-card">
+      <article v-for="(item, index) in transport" :key="`transport-${item.direction || 'unknown'}-${item.train_no || 'unknown'}-${index}`" :data-testid="`transport-${item.direction}`" class="decision-card">
         <p class="card-kicker">{{ transportLabel(item.direction) }}</p>
         <h3>{{ item.departure_station }} → {{ item.arrival_station }}</h3>
         <p>{{ item.departure_time }} 出发 · {{ item.arrival_time }} 抵达</p>
@@ -25,10 +25,10 @@ defineProps<{ transport: TransportOption[]; accommodations: Recommendation[] }>(
 
     <h2>住宿建议</h2>
     <div class="decision-grid">
-      <article v-for="item in accommodations" :key="item.name" class="decision-card">
+      <article v-for="(item, index) in accommodations" :key="`accommodation-${item.name || 'unnamed'}-${index}`" class="decision-card">
         <p class="card-kicker">住宿推荐</p>
         <h3>{{ item.name }}</h3>
-        <p>{{ item.location_note }}</p>
+        <p v-if="item.location_note">{{ item.location_note }}</p>
         <p class="card-reason">{{ item.reason }}</p>
       </article>
       <p v-if="accommodations.length === 0" class="decision-card">暂未获得住宿推荐</p>

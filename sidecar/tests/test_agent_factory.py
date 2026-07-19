@@ -10,6 +10,11 @@ from travel_planner_agent.schemas import PlanReport
 def test_system_prompt_prioritizes_structured_plan_report_over_markdown_layout():
     assert "完整且可校验的 PlanReport" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "如实设置 `realtime_verified`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "至少尝试一次可用工具调用" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "收集支持性依据" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "天气、交通、地图或景点以及旅行指南" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "工具不可用时" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "诚实、可执行的降级建议" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "Markdown 语法" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "强制使用表格" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
