@@ -101,6 +101,10 @@ describe("PlanReportView", () => {
 
   test("renders decision-first cards without technical field names", () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+    expect(wrapper.get(".report-hero").text()).toContain("杭州");
+    expect(wrapper.get(".decision-grid").findAll(".decision-card").length).toBeGreaterThanOrEqual(2);
+    expect(wrapper.get(".daily-timeline").findAll(".timeline-entry")).toHaveLength(2);
+    expect(wrapper.get(".budget-summary").text()).toContain("合计");
     expect(wrapper.get("[data-testid='transport-outbound']").text()).toContain("去程");
     expect(wrapper.text()).toContain("上海虹桥");
     expect(wrapper.text()).toContain("Day 1");
