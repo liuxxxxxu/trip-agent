@@ -25,5 +25,6 @@ sidecar/local_config.json
 
 *.local.json
 *.log
+/.env
 /config.json
 /local_config.json

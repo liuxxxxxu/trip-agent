@@ -65,19 +65,22 @@ def test_loads_desktop_model_and_embedding_config_aliases(tmp_path, monkeypatch)
     assert "embedding-secret" not in str(config.as_dict())
 
 
-def test_loads_embed_dimension_from_launcher_provided_dotenv(tmp_path, monkeypatch):
+def test_launcher_dotenv_preserves_embed_dimension_source_precedence(tmp_path, monkeypatch):
     config_path = tmp_path / "config.json"
-    config_path.write_text(json.dumps({"embedding_model_name": "custom-embedding"}), encoding="utf-8")
+    config_path.write_text(json.dumps({"embed_dimension": "2048"}), encoding="utf-8")
     dotenv_path = tmp_path / "desktop.env"
     dotenv_path.write_text("EMBED_DIMENSION=4096\n", encoding="utf-8")
     monkeypatch.setenv("TRAVEL_PLANNER_CONFIG_PATH", str(config_path))
     monkeypatch.setenv("TRAVEL_PLANNER_DOTENV_PATH", str(dotenv_path))
-    monkeypatch.delenv("EMBED_DIMENSION", raising=False)
+    monkeypatch.setenv("EMBED_DIMENSION", "3072")
 
-    config = load_service_config()
+    assert load_service_config().embed_dimension == 3072
 
-    assert config.embedding_model == "custom-embedding"
-    assert config.embed_dimension == 4096
+    monkeypatch.delenv("EMBED_DIMENSION")
+    assert load_service_config().embed_dimension == 2048
+
+    config_path.write_text("{}", encoding="utf-8")
+    assert load_service_config().embed_dimension == 4096
 
 
 def test_loads_service_config_from_dotenv_with_preferred_embedding_alias(tmp_path, monkeypatch):
