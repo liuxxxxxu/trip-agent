@@ -31,6 +31,24 @@ fn resolve_dotenv_path(resource_root: &Path, executable_path: &Path) -> Option<P
         .and_then(|candidate| candidate.canonicalize().ok())
 }
 
+fn configure_sidecar_environment(
+    command: &mut Command,
+    resource_root: &Path,
+    executable_path: Option<&Path>,
+    config_path: Option<&Path>,
+) {
+    command.env("TRAVEL_PLANNER_RESOURCE_DIR", resource_root);
+    command.env_remove("TRAVEL_PLANNER_DOTENV_PATH");
+    if let Some(executable_path) = executable_path {
+        if let Some(dotenv_path) = resolve_dotenv_path(resource_root, executable_path) {
+            command.env("TRAVEL_PLANNER_DOTENV_PATH", dotenv_path);
+        }
+    }
+    if let Some(config_path) = config_path {
+        command.env("TRAVEL_PLANNER_CONFIG_PATH", config_path);
+    }
+}
+
 pub fn generate_with_python_for_app<F>(
     request: PlanRequest,
     resource_dir: Option<&Path>,
@@ -45,16 +63,14 @@ where
     let resource_root = sidecar_dir.parent().unwrap_or(&sidecar_dir);
     command
         .args(["-m", "travel_planner_agent"])
-        .current_dir(&sidecar_dir)
-        .env("TRAVEL_PLANNER_RESOURCE_DIR", resource_root);
-    if let Ok(executable_path) = std::env::current_exe() {
-        if let Some(dotenv_path) = resolve_dotenv_path(resource_root, &executable_path) {
-            command.env("TRAVEL_PLANNER_DOTENV_PATH", dotenv_path);
-        }
-    }
-    if let Some(config_path) = config_path {
-        command.env("TRAVEL_PLANNER_CONFIG_PATH", config_path);
-    }
+        .current_dir(&sidecar_dir);
+    let executable_path = std::env::current_exe().ok();
+    configure_sidecar_environment(
+        &mut command,
+        resource_root,
+        executable_path.as_deref(),
+        config_path,
+    );
     run_sidecar_command(command, request, GENERATION_TIMEOUT, on_progress)
 }
 
@@ -230,8 +246,8 @@ mod tests {
     use std::{path::Path, process::Command, time::Duration};
 
     use super::{
-        parse_result_event, resolve_dotenv_path, resolve_sidecar_directory, run_sidecar_command,
-        PYTHON_EXECUTABLE,
+        configure_sidecar_environment, parse_result_event, resolve_dotenv_path,
+        resolve_sidecar_directory, run_sidecar_command, PYTHON_EXECUTABLE,
     };
     use crate::schema::PlanRequest;
 
@@ -312,6 +328,28 @@ mod tests {
         );
         std::fs::remove_file(resource_root.join(".env")).unwrap();
         assert_eq!(resolve_dotenv_path(&resource_root, &executable), None);
+    }
+
+    #[test]
+    fn removes_stale_dotenv_path_when_discovery_finds_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("desktop")
+            .join("travel-planner-agent.exe");
+        let resource_root = directory.path().join("resources");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        let mut command = Command::new(PYTHON_EXECUTABLE);
+        command.env("TRAVEL_PLANNER_DOTENV_PATH", "relative/missing.env");
+
+        configure_sidecar_environment(&mut command, &resource_root, Some(&executable), None);
+
+        let dotenv_override = command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("TRAVEL_PLANNER_DOTENV_PATH"))
+            .map(|(_, value)| value);
+        assert_eq!(dotenv_override, Some(None));
     }
 
     #[test]
