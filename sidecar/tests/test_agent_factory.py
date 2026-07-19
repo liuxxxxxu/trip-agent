@@ -1,6 +1,17 @@
 from travel_planner_agent.config import ServiceConfig
-from travel_planner_agent.agent_factory import build_chat_model, create_travel_butler_agent
+from travel_planner_agent.agent_factory import (
+    TRAVEL_BUTLER_SYSTEM_PROMPT,
+    build_chat_model,
+    create_travel_butler_agent,
+)
 from travel_planner_agent.schemas import PlanReport
+
+
+def test_system_prompt_prioritizes_structured_plan_report_over_markdown_layout():
+    assert "完整且可校验的 PlanReport" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "如实设置 `realtime_verified`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "Markdown 语法" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "强制使用表格" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
 def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
@@ -29,7 +40,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
         "retrieve_travel_guide_context",
         "rank_accommodation_candidates",
     }
-    assert "资深的人文旅行规划师" in captured["system_prompt"]
+    assert "资深、务实且亲切的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
     assert captured["response_format"] is PlanReport
