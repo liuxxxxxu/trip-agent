@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub const PYTHON_EXECUTABLE: &str = r"D:\anaconda\envs\langchain1.2\python.exe";
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(120);
+const GENERATION_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
     generate_with_python_for_app(request, None, None, |_| {})
@@ -24,7 +24,11 @@ pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
 fn resolve_dotenv_path(resource_root: &Path, executable_path: &Path) -> Option<PathBuf> {
     let executable_dotenv = executable_path.parent().map(|parent| parent.join(".env"));
     let resource_dotenv = resource_root.join(".env");
-    [executable_dotenv, Some(resource_dotenv)]
+    let project_root_dotenv = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .map(|project_root| project_root.join(".env"));
+    [executable_dotenv, Some(resource_dotenv), project_root_dotenv]
         .into_iter()
         .flatten()
         .find(|candidate| candidate.is_file())
@@ -247,7 +251,7 @@ mod tests {
 
     use super::{
         configure_sidecar_environment, parse_result_event, resolve_dotenv_path,
-        resolve_sidecar_directory, run_sidecar_command, PYTHON_EXECUTABLE,
+        resolve_sidecar_directory, run_sidecar_command, GENERATION_TIMEOUT, PYTHON_EXECUTABLE,
     };
     use crate::schema::PlanRequest;
 
@@ -327,11 +331,39 @@ mod tests {
             Some(resource_root.join(".env").canonicalize().unwrap()),
         );
         std::fs::remove_file(resource_root.join(".env")).unwrap();
-        assert_eq!(resolve_dotenv_path(&resource_root, &executable), None);
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(project_root.join(".env").canonicalize().unwrap()),
+        );
     }
 
     #[test]
-    fn removes_stale_dotenv_path_when_discovery_finds_nothing() {
+    fn falls_back_to_project_root_dotenv_for_development_release_resources() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("target")
+            .join("release")
+            .join("travel-planner-agent.exe");
+        let resource_root = executable.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(project_root.join(".env").canonicalize().unwrap()),
+        );
+    }
+
+    #[test]
+    fn replaces_a_stale_dotenv_path_with_the_discovered_project_dotenv() {
         let directory = tempfile::tempdir().unwrap();
         let executable = directory
             .path()
@@ -349,7 +381,14 @@ mod tests {
             .get_envs()
             .find(|(key, _)| *key == std::ffi::OsStr::new("TRAVEL_PLANNER_DOTENV_PATH"))
             .map(|(_, value)| value);
-        assert_eq!(dotenv_override, Some(None));
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        assert_eq!(
+            dotenv_override,
+            Some(Some(project_root.join(".env").canonicalize().unwrap().as_os_str())),
+        );
     }
 
     #[test]
@@ -369,5 +408,10 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn allows_the_observed_agent_generation_budget_after_sidecar_startup() {
+        assert!(GENERATION_TIMEOUT >= Duration::from_secs(180));
     }
 }
