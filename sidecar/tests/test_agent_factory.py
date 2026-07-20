@@ -27,6 +27,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: fake_model)
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ("limits",))
     monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: "memory")
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
 
     def fake_create_agent(**kwargs):
         captured.update(kwargs)
@@ -50,6 +51,42 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
     assert captured["checkpointer"] == "memory"
     assert captured["response_format"] is PlanReport
     assert captured["name"] == "travel_butler_agent"
+
+
+def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch):
+    captured = {}
+    remote_tool = type("Tool", (), {"name": "12306_query-tickets"})()
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [remote_tool])
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.create_agent",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+
+    create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
+
+    assert remote_tool in captured["tools"]
+    assert {tool.name for tool in captured["tools"]} >= {"get_transport_context", "12306_query-tickets"}
+
+
+def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_empty(monkeypatch):
+    captured = {}
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.create_agent",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+
+    create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
+
+    assert "get_transport_context" in {tool.name for tool in captured["tools"]}
 
 
 def test_build_chat_model_uses_configured_langchain_model(monkeypatch):

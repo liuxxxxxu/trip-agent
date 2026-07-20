@@ -2,12 +2,30 @@ import json
 from dataclasses import asdict
 
 from travel_planner_agent.config import (
+    DEFAULT_MCP_12306_URL,
     ServiceConfig,
     has_real_api_configuration,
     load_app_config,
     load_service_config,
     split_provider_model,
 )
+
+
+def test_loads_12306_mcp_url_with_environment_override(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_text("MCP_12306_URL=http://dotenv.example/mcp\n", encoding="utf-8")
+    monkeypatch.setenv("MCP_12306_URL", "http://environment.example/mcp")
+
+    assert load_service_config(env_path).mcp_12306_url == "http://environment.example/mcp"
+
+    monkeypatch.delenv("MCP_12306_URL")
+    assert load_service_config(env_path).mcp_12306_url == "http://dotenv.example/mcp"
+
+
+def test_loads_default_12306_mcp_url_when_unconfigured(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_12306_URL", raising=False)
+
+    assert load_service_config(tmp_path / "missing.env").mcp_12306_url == DEFAULT_MCP_12306_URL
 
 
 def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatch):

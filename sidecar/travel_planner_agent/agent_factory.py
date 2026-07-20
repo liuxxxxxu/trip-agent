@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
@@ -7,6 +9,7 @@ from langchain.agents.middleware import (
     ToolRetryMiddleware,
 )
 from langchain.chat_models import init_chat_model
+from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
@@ -50,11 +53,28 @@ def build_travel_butler_middleware() -> tuple[object, ...]:
     )
 
 
+async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
+    client = MultiServerMCPClient(
+        {"12306": {"url": mcp_url, "transport": "http"}},
+        tool_name_prefix=True,
+    )
+    return await client.get_tools(server_name="12306")
+
+
+def load_12306_mcp_tools(mcp_url: str) -> list[object]:
+    """Load optional 12306 tools, falling back to local tools when unavailable."""
+    try:
+        return asyncio.run(_load_12306_mcp_tools(mcp_url))
+    except Exception:
+        return []
+
+
 def create_travel_butler_agent(config: ServiceConfig | None = None):
     loaded_config = config or load_service_config()
+    tools = [*travel_butler_tools(), *load_12306_mcp_tools(loaded_config.mcp_12306_url)]
     return create_agent(
         model=build_chat_model(loaded_config),
-        tools=travel_butler_tools(),
+        tools=tools,
         system_prompt=TRAVEL_BUTLER_SYSTEM_PROMPT,
         middleware=build_travel_butler_middleware(),
         checkpointer=MemorySaver(),

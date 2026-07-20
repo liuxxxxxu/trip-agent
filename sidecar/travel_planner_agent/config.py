@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 DEFAULT_MILVUS_URI = "http://localhost:19530"
+DEFAULT_MCP_12306_URL = "http://127.0.0.1:8000/mcp"
 DEFAULT_DOTENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -34,6 +35,7 @@ class ServiceConfig:
     embedding_model: str | None = None
     embed_dimension: int | None = None
     milvus_uri: str = DEFAULT_MILVUS_URI
+    mcp_12306_url: str = DEFAULT_MCP_12306_URL
 
     def __post_init__(self) -> None:
         for field_name in ("hefeng_key", "baidu_ak", "llm_api_key", "embedding_api_key"):
@@ -53,6 +55,7 @@ class ServiceConfig:
             "embedding_model": self.embedding_model,
             "embed_dimension": self.embed_dimension,
             "milvus_uri": self.milvus_uri,
+            "mcp_12306_url": self.mcp_12306_url,
         }
 
 
@@ -115,6 +118,7 @@ def load_service_config(path: Path | None = None) -> ServiceConfig:
         embedding_model=embedding_model,
         embed_dimension=embed_dimension,
         milvus_uri=config_value("MILVUS_URI", "milvus_uri") or DEFAULT_MILVUS_URI,
+        mcp_12306_url=config_value("MCP_12306_URL", "mcp_12306_url") or DEFAULT_MCP_12306_URL,
     )
 
 
