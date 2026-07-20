@@ -3,9 +3,25 @@ import type { PlanRequest } from "../types";
 
 export const requiredFieldsMessage = "请填写出发城市、目的地和日期";
 
+export const invalidTimeRangeMessage = "请填写去程和返程的出发时段，且开始时间必须早于结束时间。";
+
+export function hasValidTimeRanges(request: PlanRequest): boolean {
+  return Boolean(
+    request.outbound_departure_time_start
+    && request.outbound_departure_time_end
+    && request.return_departure_time_start
+    && request.return_departure_time_end
+    && request.outbound_departure_time_start < request.outbound_departure_time_end
+    && request.return_departure_time_start < request.return_departure_time_end,
+  );
+}
+
 export function submitPlanRequest(request: PlanRequest, emit: (request: PlanRequest) => void): string {
   if (!request.departure_city.trim() || !request.destination_city.trim() || !request.departure_date || !request.return_date) {
     return requiredFieldsMessage;
+  }
+  if (!hasValidTimeRanges(request)) {
+    return invalidTimeRangeMessage;
   }
   emit(request);
   return "";
@@ -51,16 +67,28 @@ function submitPlan() {
     <label>出发城市<input v-model.trim="form.departure_city" autocomplete="address-level2" placeholder="例如：上海" /></label>
     <label>目的地<input v-model.trim="form.destination_city" autocomplete="address-level2" placeholder="例如：杭州" /></label>
     <div class="form-grid">
-      <label>
-        出发日期
-        <span class="field-hint">YYYY-MM-DD</span>
-        <input v-model="form.departure_date" lang="en-CA" inputmode="numeric" type="date" />
-      </label>
-      <label>
-        返程日期
-        <span class="field-hint">YYYY-MM-DD</span>
-        <input v-model="form.return_date" lang="en-CA" inputmode="numeric" type="date" />
-      </label>
+      <div>
+        <label>
+          出发日期
+          <span class="field-hint">YYYY-MM-DD</span>
+          <input v-model="form.departure_date" lang="en-CA" inputmode="numeric" type="date" />
+        </label>
+        <span>
+          <label>最早出发<input v-model="form.outbound_departure_time_start" type="time" required /></label>
+          <label>最晚出发<input v-model="form.outbound_departure_time_end" type="time" required /></label>
+        </span>
+      </div>
+      <div>
+        <label>
+          返程日期
+          <span class="field-hint">YYYY-MM-DD</span>
+          <input v-model="form.return_date" lang="en-CA" inputmode="numeric" type="date" />
+        </label>
+        <span>
+          <label>最早出发<input v-model="form.return_departure_time_start" type="time" required /></label>
+          <label>最晚出发<input v-model="form.return_departure_time_end" type="time" required /></label>
+        </span>
+      </div>
     </div>
     <div class="form-grid">
       <label>预算下限<input v-model.number="form.budget_min" type="number" min="0" placeholder="0" /></label>

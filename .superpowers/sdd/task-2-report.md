@@ -1,37 +1,25 @@
-# Task 2 Report: Python Schemas And Stdio Server
+# Task 2 Report: Required Ticket Departure Time Ranges
 
-## Status
+## Delivered
 
-DONE
+- Added four required, accessible time inputs below the outbound and return date controls.
+- Added `invalidTimeRangeMessage` and pure `hasValidTimeRanges(request)` validation.
+- Prevented `submit-plan` emission for missing boundaries or ranges where start is not earlier than end.
+- Added frontend coverage for rendering, missing boundaries, reversed ranges, and the emitted valid request payload.
 
-## Implemented
+## TDD evidence
 
-- Added the Pydantic v2 request, report, protocol, progress, result, and error schemas.
-- Added date-range and budget-range validation to `PlanRequest`.
-- Added newline-delimited JSON request handling with progress, result, invalid JSON, invalid request, and generation failure events.
-- Added the stdio `main()` loop and lazy default generator integration.
-- Added focused schema and stdio tests.
-- Normalized corrupted fixture strings to valid UTF-8 Chinese while preserving the specified field names, behavior, and assertions.
+1. Focused test RED: expected four time inputs, received zero.
+2. Added time inputs; focused test GREEN (3 tests).
+3. Added validation tests; focused test RED: expected validation alert for missing/reversed time ranges, none rendered.
+4. Added validation; focused test GREEN (6 tests).
 
-## TDD Evidence
+## Verification
 
-- Schema red phase: failed during collection with `ModuleNotFoundError: No module named 'travel_planner_agent.schemas'`.
-- Stdio red phase: failed during collection because the required production modules were missing.
-- Green phase: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_stdio_server.py sidecar/tests/test_schemas.py -q` -> `4 passed`.
-- Post-commit verification: same focused command -> `4 passed`.
+- `npm.cmd --prefix apps/desktop run build` — passed.
+- `npm.cmd --prefix apps/desktop test` — passed, 12 tests.
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q --basetemp sidecar/.pytest-tmp` — passed, 67 tests.
 
-## Commit
+## Scope and concern
 
-- `93890cb feat: add sidecar protocol schemas`
-
-## Review Notes
-
-- Only the four Task 2 implementation/test files were committed.
-- Existing unrelated untracked files were not modified or reverted.
-- No concerns identified.
-
-## Review Fix: JSON-Safe Invalid Request Details
-
-- Changed invalid-request validation details to use `exc.errors(include_context=False)` so Pydantic validator context cannot include non-JSON-serializable exception objects.
-- Added a regression test covering a request whose `return_date` precedes its `departure_date`; `handle_line` now returns an `INVALID_REQUEST` error event as NDJSON.
-- Covering tests: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_stdio_server.py sidecar/tests/test_schemas.py -q` -> `5 passed`.
+Only the two Task 2 component files were changed, plus this required task report. Time inputs use browser-native `type="time"` controls; their exact visual picker UI remains browser/platform dependent.
