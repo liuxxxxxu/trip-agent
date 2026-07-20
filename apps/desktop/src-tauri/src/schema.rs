@@ -1,6 +1,53 @@
 #[cfg(test)]
 mod tests {
-    use super::{PlanReport, WeatherSection};
+    use super::{PlanReport, PlanRequest, TransportOption, WeatherSection};
+    use serde_json::json;
+
+    #[test]
+    fn plan_request_deserializes_requested_departure_time_boundaries() {
+        let request: PlanRequest = serde_json::from_value(json!({
+            "departure_city": "Beijing",
+            "destination_city": "Shanghai",
+            "departure_date": "2026-08-01",
+            "return_date": "2026-08-03",
+            "budget_min": 1000,
+            "budget_max": 2000,
+            "preference_tags": ["high-speed rail"],
+            "freeform_requirements": "window seat",
+            "outbound_departure_time_start": "08:00",
+            "outbound_departure_time_end": "12:00",
+            "return_departure_time_start": "14:00",
+            "return_departure_time_end": "18:00"
+        }))
+        .expect("plan request should deserialize");
+
+        assert_eq!(request.outbound_departure_time_start, "08:00");
+        assert_eq!(request.outbound_departure_time_end, "12:00");
+        assert_eq!(request.return_departure_time_start, "14:00");
+        assert_eq!(request.return_departure_time_end, "18:00");
+    }
+
+    #[test]
+    fn transport_option_round_trip_preserves_outside_requested_time_window() {
+        let option: TransportOption = serde_json::from_value(json!({
+            "direction": "outbound",
+            "train_no": "G1",
+            "departure_station": "Beijing South",
+            "arrival_station": "Shanghai Hongqiao",
+            "departure_time": "12:30",
+            "arrival_time": "17:00",
+            "duration": "04:30",
+            "seat_summary": "Second class available",
+            "price_summary": "553 CNY",
+            "reason": "Closest available departure",
+            "realtime_verified": true,
+            "outside_requested_time_window": true
+        }))
+        .expect("transport option should deserialize");
+
+        let serialized = serde_json::to_value(option).expect("transport option should serialize");
+        assert_eq!(serialized["outside_requested_time_window"], true);
+    }
 
     #[test]
     fn report_has_concrete_section_contracts() {
@@ -36,6 +83,10 @@ pub struct PlanRequest {
     pub destination_city: String,
     pub departure_date: String,
     pub return_date: String,
+    pub outbound_departure_time_start: String,
+    pub outbound_departure_time_end: String,
+    pub return_departure_time_start: String,
+    pub return_departure_time_end: String,
     pub budget_min: i64,
     pub budget_max: i64,
     pub preference_tags: Vec<String>,
@@ -64,6 +115,7 @@ pub struct TransportOption {
     pub price_summary: String,
     pub reason: String,
     pub realtime_verified: bool,
+    pub outside_requested_time_window: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
