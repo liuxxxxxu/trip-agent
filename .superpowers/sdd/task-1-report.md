@@ -1,39 +1,27 @@
-# Task 1 Report: README Runtime Prerequisite
+# Task 1 Report: Define time-range and candidate contracts
 
-## What you implemented
+## Delivered
 
-Verified that `README.md` contains the required `Runtime prerequisites` section immediately after the frontend build command and before `Credentials and protocol`. The section documents the exact Milvus RAG indexing command and states that runtime plan generation must use only the prepared collection without reading source documents or rebuilding the index.
+- Added four required `PlanRequest` time-window fields immediately after the date fields.
+- Added reusable strict 24-hour `TimeOfDay` validation using
+  `^(?:[01]\\d|2[0-3]):[0-5]\\d$`.
+- Added lexical start-before-end validation for outbound and return windows with the required error messages.
+- Added `outside_requested_time_window`, defaulting to `False`, to Python `TransportOption` and as a required boolean in TypeScript.
+- Updated affected `sidecar/tests` request payloads and the desktop app test fixture with `08:00`, `12:00`, `14:00`, `19:00` in field order.
+- Added schema coverage for valid windows, malformed times, reversed outbound windows, and the candidate-flag default.
 
-The required README content was already present in the working tree, so no additional README wording changes were necessary.
+## TDD evidence
 
-## What you tested and test results
+Before production changes, `python -m pytest sidecar/tests/test_schemas.py` failed as expected: 5 failures for the missing time-window fields and missing transport candidate flag.
 
-Ran the focused check from the brief:
+After the minimal schema implementation, the same focused suite passed: 11 passed.
 
-```powershell
-Select-String -Path 'README.md' -Pattern 'Runtime prerequisites','required precondition','index_travel_guide','automatically rebuild'
-```
+## Verification
 
-Result: PASS. All four patterns were found in `README.md`.
+- `python -m pytest sidecar/tests/test_schemas.py sidecar/tests/test_agent_runtime.py sidecar/tests/test_stdio_server.py` — 28 passed.
+- `npm.cmd --prefix apps/desktop run test -- --run src/App.test.ts` — 1 test passed.
+- `git diff --check` — passed.
 
-## TDD Evidence (if any)
+## Full Python suite limitation
 
-Not applicable. This task changes documentation only and has no runtime behavior to test.
-
-## Files changed
-
-- `README.md`
-- `.superpowers/sdd/task-1-report.md`
-
-Only `README.md` was staged for the task commit. Other existing working-tree changes were left untouched and unstaged.
-
-## Self-review findings
-
-- The section heading and placement match the brief.
-- The Python command matches the required value verbatim.
-- The prerequisite and runtime-only Milvus behavior are stated clearly.
-- No runtime code, design specification, or unrelated file was changed.
-
-## Any issues or concerns
-
-None.
+The required `python -m pytest sidecar/tests` command was executed but stopped during collection with 4 errors because this environment does not have `langchain` or `langchain_core` installed. The affected modules are `test_agent_factory.py`, `test_orchestrator.py`, `test_rag.py`, and `test_tools.py`; this is an environment dependency issue, not a Task 1 test assertion failure.

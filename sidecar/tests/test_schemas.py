@@ -1,7 +1,70 @@
 import pytest
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import PlanRequest, PlanReport
+from travel_planner_agent.schemas import PlanRequest, PlanReport, TransportOption
+
+
+def valid_plan_request_payload(**overrides):
+    return {
+        "departure_city": "Shanghai",
+        "destination_city": "Hangzhou",
+        "departure_date": "2026-08-10",
+        "return_date": "2026-08-12",
+        "outbound_departure_time_start": "08:00",
+        "outbound_departure_time_end": "12:00",
+        "return_departure_time_start": "14:00",
+        "return_departure_time_end": "19:00",
+        "budget_min": 1500,
+        "budget_max": 3000,
+        "preference_tags": ["food"],
+        "freeform_requirements": "",
+        **overrides,
+    }
+
+
+def test_plan_request_accepts_valid_time_windows():
+    request = PlanRequest(**valid_plan_request_payload())
+
+    assert request.outbound_departure_time_start == "08:00"
+    assert request.outbound_departure_time_end == "12:00"
+    assert request.return_departure_time_start == "14:00"
+    assert request.return_departure_time_end == "19:00"
+
+
+@pytest.mark.parametrize("invalid_time", ["8:00", "24:00"])
+def test_plan_request_rejects_malformed_departure_times(invalid_time):
+    with pytest.raises(ValidationError):
+        PlanRequest(**valid_plan_request_payload(outbound_departure_time_start=invalid_time))
+
+
+def test_plan_request_rejects_reversed_outbound_time_window():
+    with pytest.raises(ValidationError) as exc:
+        PlanRequest(
+            **valid_plan_request_payload(
+                outbound_departure_time_start="12:00",
+                outbound_departure_time_end="08:00",
+            )
+        )
+
+    assert "outbound departure time start must be earlier than end" in str(exc.value)
+
+
+def test_transport_option_defaults_to_within_requested_time_window():
+    option = TransportOption(
+        direction="outbound",
+        train_no="G123",
+        departure_station="Shanghai Hongqiao",
+        arrival_station="Hangzhou East",
+        departure_time="08:30",
+        arrival_time="09:15",
+        duration="45m",
+        seat_summary="Second class available",
+        price_summary="CNY 73",
+        reason="Fastest option",
+        realtime_verified=True,
+    )
+
+    assert option.outside_requested_time_window is False
 
 
 def test_plan_request_requires_return_date_after_departure_date():
@@ -11,6 +74,10 @@ def test_plan_request_requires_return_date_after_departure_date():
             destination_city="杭州",
             departure_date="2026-08-12",
             return_date="2026-08-10",
+            outbound_departure_time_start="08:00",
+            outbound_departure_time_end="12:00",
+            return_departure_time_start="14:00",
+            return_departure_time_end="19:00",
             budget_min=1500,
             budget_max=3000,
             preference_tags=["美食"],
@@ -62,6 +129,10 @@ def test_plan_request_enforces_mvp_size_limits(overrides, expected_message):
         "destination_city": "杭州",
         "departure_date": "2026-08-10",
         "return_date": "2026-08-12",
+        "outbound_departure_time_start": "08:00",
+        "outbound_departure_time_end": "12:00",
+        "return_departure_time_start": "14:00",
+        "return_departure_time_end": "19:00",
         "budget_min": 1500,
         "budget_max": 3000,
         "preference_tags": ["美食"],

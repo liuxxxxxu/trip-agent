@@ -3,6 +3,10 @@ export interface PlanRequest {
   destination_city: string;
   departure_date: string;
   return_date: string;
+  outbound_departure_time_start: string;
+  outbound_departure_time_end: string;
+  return_departure_time_start: string;
+  return_departure_time_end: string;
   budget_min: number;
   budget_max: number;
   preference_tags: string[];
@@ -40,6 +44,7 @@ export interface TransportOption {
   price_summary: string;
   reason: string;
   realtime_verified: boolean;
+  outside_requested_time_window: boolean;
 }
 
 export interface WeatherSection {

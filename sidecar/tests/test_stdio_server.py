@@ -45,6 +45,10 @@ def test_handle_line_emits_progress_and_result():
                 "destination_city": "杭州",
                 "departure_date": "2026-08-10",
                 "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
                 "budget_min": 1500,
                 "budget_max": 3000,
                 "preference_tags": ["轻松"],
@@ -81,6 +85,10 @@ def test_handle_line_returns_error_for_invalid_semantic_request():
                 "destination_city": "杭州",
                 "departure_date": "2026-08-12",
                 "return_date": "2026-08-10",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
                 "budget_min": 1500,
                 "budget_max": 3000,
             },
@@ -108,6 +116,10 @@ def test_handle_line_returns_generation_failed_when_agent_runtime_fails():
                 "destination_city": "Hangzhou",
                 "departure_date": "2026-08-10",
                 "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
                 "budget_min": 1500,
                 "budget_max": 3000,
             },
@@ -136,6 +148,10 @@ def test_handle_line_returns_authentication_failed_for_401_errors():
                 "destination_city": "Hangzhou",
                 "departure_date": "2026-08-10",
                 "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
                 "budget_min": 1500,
                 "budget_max": 3000,
             },
@@ -166,6 +182,10 @@ def test_process_line_emits_progress_before_generation_returns():
             "destination_city": "杭州",
             "departure_date": "2026-08-10",
             "return_date": "2026-08-12",
+            "outbound_departure_time_start": "08:00",
+            "outbound_departure_time_end": "12:00",
+            "return_departure_time_start": "14:00",
+            "return_departure_time_end": "19:00",
             "budget_min": 1500,
             "budget_max": 3000,
         },
@@ -191,7 +211,7 @@ def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):
         "travel_planner_agent.stdio_server.process_line",
         lambda line, generate, emit: calls.append(("process", line)),
     )
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"id":"req_001","type":"generate_plan","payload":{"departure_city":"上海","destination_city":"杭州","departure_date":"2026-08-10","return_date":"2026-08-12","budget_min":1500,"budget_max":3000}}\\n'))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"id":"req_001","type":"generate_plan","payload":{"departure_city":"上海","destination_city":"杭州","departure_date":"2026-08-10","return_date":"2026-08-12","outbound_departure_time_start":"08:00","outbound_departure_time_end":"12:00","return_departure_time_start":"14:00","return_departure_time_end":"19:00","budget_min":1500,"budget_max":3000}}\\n'))
 
     assert main() == 0
     assert calls[:2] == ["streams", "index"]

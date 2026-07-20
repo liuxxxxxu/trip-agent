@@ -11,12 +11,21 @@ PreferenceTag = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=30),
 ]
 
+TimeOfDay = Annotated[
+    str,
+    StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$"),
+]
+
 
 class PlanRequest(BaseModel):
     departure_city: str = Field(min_length=1, max_length=50)
     destination_city: str = Field(min_length=1, max_length=50)
     departure_date: date
     return_date: date
+    outbound_departure_time_start: TimeOfDay
+    outbound_departure_time_end: TimeOfDay
+    return_departure_time_start: TimeOfDay
+    return_departure_time_end: TimeOfDay
     budget_min: int = Field(ge=0)
     budget_max: int = Field(ge=0)
     preference_tags: list[PreferenceTag] = Field(default_factory=list, max_length=10)
@@ -38,6 +47,10 @@ class PlanRequest(BaseModel):
             raise ValueError("trip duration must not exceed 30 days")
         if self.budget_max < self.budget_min:
             raise ValueError("budget_max must be greater than or equal to budget_min")
+        if self.outbound_departure_time_start >= self.outbound_departure_time_end:
+            raise ValueError("outbound departure time start must be earlier than end")
+        if self.return_departure_time_start >= self.return_departure_time_end:
+            raise ValueError("return departure time start must be earlier than end")
         return self
 
 
@@ -61,6 +74,7 @@ class TransportOption(BaseModel):
     price_summary: str
     reason: str
     realtime_verified: bool
+    outside_requested_time_window: bool = False
 
 
 class WeatherSection(BaseModel):
