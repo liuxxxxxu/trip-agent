@@ -64,6 +64,10 @@ def test_build_agent_user_message_contains_structured_request_fields():
     assert "budget_min: 1500" in message
     assert "preference_tags: food, relaxed" in message
     assert "near subway" in message
+    assert "outbound_departure_time_start: 08:00" in message
+    assert "outbound_departure_time_end: 12:00" in message
+    assert "return_departure_time_start: 14:00" in message
+    assert "return_departure_time_end: 19:00" in message
 
 
 def test_extract_plan_report_accepts_langchain_structured_response():
@@ -78,6 +82,19 @@ def test_validate_required_evidence_accepts_required_tool_calls():
         "messages": [
             {"type": "tool_call", "name": "get_weather_context"},
             {"type": "tool_call", "name": "get_transport_context"},
+            {"type": "tool_call", "name": "search_baidu_places"},
+            {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+        ]
+    }
+
+    validate_required_evidence(output)
+
+
+def test_validate_required_evidence_accepts_direct_12306_ticket_call_for_transport():
+    output = {
+        "messages": [
+            {"type": "tool_call", "name": "get_weather_context"},
+            {"type": "tool_call", "name": "12306_query-tickets"},
             {"type": "tool_call", "name": "search_baidu_places"},
             {"type": "tool_call", "name": "retrieve_travel_guide_context"},
         ]

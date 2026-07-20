@@ -23,6 +23,19 @@ def test_system_prompt_prioritizes_structured_plan_report_over_markdown_layout()
     assert "强制使用表格" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
+    assert "12306_query-tickets" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "12306_query-ticket-price" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "时段外备选" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "每程最多 3 个" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
+def test_middleware_allows_ticket_and_price_evidence_calls():
+    from travel_planner_agent.agent_factory import build_travel_butler_middleware
+
+    assert build_travel_butler_middleware()[0].run_limit == 16
+
+
 def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
     captured = {}
     fake_model = object()

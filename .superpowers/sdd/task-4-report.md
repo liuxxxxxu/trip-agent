@@ -61,3 +61,25 @@ Review findings addressed:
 
 Concerns:
 - The Tauri configuration still has no committed branded icon asset. The build script embeds a transparent fallback icon so debug/test builds and the desktop executable remain usable until one is added by the owning frontend/config task.
+
+---
+
+# Task 4: Require Direct 12306 Evidence
+
+## Status
+
+Completed: the agent now requires direct 12306 ticket evidence for each travel direction before presenting transport recommendations.
+
+## Implementation
+
+- Added the four requested departure-time-window values to the agent user message.
+- Added system-prompt requirements to query `12306_query-tickets` once for both outbound and return directions, keep at most three purchasable candidates per direction, rank in-window options before high-speed/EMU, duration, and time-window closeness, and label nearest out-of-window fills as “时段外备选”.
+- Required `12306_query-ticket-price` for every selected train and restricted `realtime_verified=true` to successfully returned live 12306 data.
+- Raised `ToolCallLimitMiddleware` from 12 to 16.
+- Accepted either direct `12306_query-tickets` evidence or retained `get_transport_context` fallback as runtime transport evidence.
+
+## TDD and verification
+
+- RED: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_agent_factory.py tests/test_agent_runtime.py -q --basetemp .pytest-tmp` — 4 expected failures (new prompt requirements, tool limit, time fields, and direct MCP evidence fallback).
+- GREEN: same focused command — 23 passed.
+- Full sidecar suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests -q --basetemp .pytest-tmp` — 79 passed.

@@ -9,7 +9,7 @@ from travel_planner_agent.schemas import PlanReport, PlanRequest
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
-    "transport": {"get_transport_context"},
+    "transport": {"12306_query-tickets", "get_transport_context"},
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }
@@ -25,6 +25,10 @@ def build_agent_user_message(request: PlanRequest) -> str:
             f"destination_city: {request.destination_city}",
             f"departure_date: {request.departure_date}",
             f"return_date: {request.return_date}",
+            f"outbound_departure_time_start: {request.outbound_departure_time_start}",
+            f"outbound_departure_time_end: {request.outbound_departure_time_end}",
+            f"return_departure_time_start: {request.return_departure_time_start}",
+            f"return_departure_time_end: {request.return_departure_time_end}",
             f"budget_min: {request.budget_min}",
             f"budget_max: {request.budget_max}",
             f"preference_tags: {preferences}",

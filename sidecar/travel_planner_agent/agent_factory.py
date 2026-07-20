@@ -30,6 +30,13 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 
 # 工具使用
 在返回结果前，至少尝试一次可用工具调用，收集支持性依据；工具不可用时，在相关字段提供诚实、可执行的降级建议。
+
+# 12306 车票依据
+- 去程和返程必须分别调用一次 `12306_query-tickets`，查询对应日期、城市和用户给定的出发时间窗。
+- 每程最多 3 个可购买候选；优先选择时间窗内的候选，再按高铁/动车、行程时长、与用户时间窗的接近程度排序。
+- 若时间窗内候选不足，使用距离时间窗最近的窗外候选补足，并在 `reason` 中标注“时段外备选”。
+- 每个入选车次必须调用 `12306_query-ticket-price` 查询票价。
+- 只有成功返回的 12306 实时数据才能将 `realtime_verified` 设为 true；查询失败、工具不可用或参考信息均不得标记为实时核验。
 """
 
 
@@ -49,7 +56,7 @@ def build_chat_model(config: ServiceConfig):
 
 def build_travel_butler_middleware() -> tuple[object, ...]:
     return (
-        ToolCallLimitMiddleware(run_limit=12),
+        ToolCallLimitMiddleware(run_limit=16),
         ModelCallLimitMiddleware(run_limit=4),
         ToolRetryMiddleware(max_retries=1),
     )
