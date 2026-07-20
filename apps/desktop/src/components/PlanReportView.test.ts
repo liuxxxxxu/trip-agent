@@ -175,7 +175,7 @@ describe("PlanReportView", () => {
       },
     });
 
-    const accommodation = wrapper.findAll(".decision-grid")[1].get(".decision-card");
+    const accommodation = wrapper.findAll(".decision-grid")[2].get(".decision-card");
     const attraction = wrapper.get(".recommendation-list__item");
     expect(accommodation.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
     expect(attraction.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);

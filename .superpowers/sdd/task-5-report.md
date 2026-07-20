@@ -23,3 +23,8 @@
 ## Scope
 
 Only the desktop report component and its test were changed; no schema, sidecar, or backend work was included.
+
+## Review follow-up
+
+- Corrected the accommodation-preservation test after the two transport grids shifted the accommodation grid from index 1 to index 2.
+- Re-ran the focused report test (6 passed), full frontend suite (14 passed), and production build (passed).
