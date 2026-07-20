@@ -71,9 +71,17 @@ def load_app_config(path: Path | None = None) -> dict[str, str]:
     return {str(key): str(value) for key, value in raw.items() if value is not None}
 
 
+def _configured_dotenv_path(path: Path | None) -> Path:
+    if path is not None:
+        return path
+    if configured_path := os.getenv("TRAVEL_PLANNER_DOTENV_PATH"):
+        return Path(configured_path)
+    return DEFAULT_DOTENV_PATH
+
+
 def load_service_config(path: Path | None = None) -> ServiceConfig:
     app_config = load_app_config()
-    dotenv_path = path or DEFAULT_DOTENV_PATH
+    dotenv_path = _configured_dotenv_path(path)
     dotenv_config = {
         str(key): str(value)
         for key, value in dotenv_values(dotenv_path).items()

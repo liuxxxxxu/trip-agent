@@ -26,8 +26,22 @@ textarea { resize: vertical; min-height: 88px; }
 fieldset { border: 0; margin: 0 0 12px; padding: 0; } legend { margin-bottom: 8px; color: #354550; font-size: 13px; font-weight: 600; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }.tag-option { display: inline-flex !important; align-items: center; gap: 5px; border: 1px solid #c9d2d7; border-radius: 5px; padding: 5px 7px; margin: 0 !important; font-size: 12px !important; font-weight: 500 !important; }.tag-option input { width: 14px; min-height: 14px; margin: 0; }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border: 1px solid #1c665e; border-radius: 5px; background: #23766d; color: #fff; padding: 0 13px; font-weight: 700; }.primary-button:disabled { cursor: wait; opacity: .65; }
-.report-panel { min-width: 0; min-height: 660px; }.report-view, .report-section, .report-rows, .report-row { min-width: 0; }.report-view { padding: 18px; }.report-header { border-bottom: 1px solid #dce3e6; margin-bottom: 14px; }.report-section { border-bottom: 1px solid #e5eaec; padding: 13px 0; }.report-section:last-child { border-bottom: 0; }.report-section h3 { color: #28424a; }.report-rows { display: grid; gap: 6px; }.report-row { display: flex; align-items: start; justify-content: space-between; gap: 12px; border-left: 3px solid #d8e8e5; background: #f8faf9; padding: 8px 9px; font-size: 13px; line-height: 1.45; }.report-value { min-width: 0; overflow-wrap: anywhere; white-space: normal; word-break: break-word; }.report-row small { flex: 0 0 auto; color: #a15b1b; font-size: 11px; }
+.report-panel { min-width: 0; min-height: 660px; }
+.report-view { display: grid; gap: 18px; padding: 20px; }
+.report-hero { border-radius: 12px; background: linear-gradient(135deg, #174e48, #23766d); color: #fff; padding: 22px; }
+.report-hero p { margin-bottom: 0; color: #d8f0ec; }
+.decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.decision-card, .recommendation-list, .budget-summary, .verification-notice { border: 1px solid #dce7e5; border-radius: 10px; background: #fbfdfc; padding: 14px; }
+.decision-card h3, .card-kicker { color: #174e48; }
+.card-kicker { margin-bottom: 5px; font-size: 12px; font-weight: 700; }
+.decision-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.decision-card dt { color: #687783; font-size: 12px; }
+.decision-card dd { margin: 2px 0 0; font-weight: 700; }
+.daily-timeline { display: grid; gap: 12px; }
+.timeline-entry { border-left: 3px solid #75b7ad; padding: 4px 0 4px 14px; }
+.timeline-entry ul { margin-bottom: 0; padding-left: 18px; }
+.verification-notice { border-color: #ead39a; background: #fffaf0; color: #6a4c0a; }
 .generation-progress, .report-placeholder { display: grid; place-items: center; min-height: 300px; color: #59707b; text-align: center; }.generation-progress { grid-template-columns: auto auto; gap: 11px; align-content: center; }.generation-progress p { margin: 4px 0 0; font-size: 13px; }.spin { animation: spin 1s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
 .page-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; border-bottom: 1px solid #dce3e6; margin-bottom: 16px; }.settings-page { max-width: 760px; }.settings-page section { border-bottom: 1px solid #e3e8ea; margin-bottom: 16px; padding-bottom: 4px; }.settings-page section:last-of-type { border-bottom: 0; }.icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid #bfcbd0; border-radius: 5px; background: #fff; color: #38515b; }.icon-button:hover { background: #f1f6f5; }
 .history-list { list-style: none; margin: 0; padding: 0; }.history-list li { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 1px solid #e4e9eb; padding: 12px 0; }.history-list strong, .history-list span { display: block; }.history-list span { color: #71808a; font-size: 12px; margin-top: 3px; }.history-actions { display: flex; gap: 6px; }
-@media (max-width: 1050px) { .planner-workspace { grid-template-columns: 320px minmax(0, 1fr); } }.form-message { margin-bottom: 12px; }
+@media (max-width: 1050px) { .planner-workspace { grid-template-columns: 320px minmax(0, 1fr); } .decision-grid { grid-template-columns: 1fr; } }.form-message { margin-bottom: 12px; }

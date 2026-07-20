@@ -15,10 +15,42 @@ use crate::{
 };
 
 pub const PYTHON_EXECUTABLE: &str = r"D:\anaconda\envs\langchain1.2\python.exe";
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(120);
+const GENERATION_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
     generate_with_python_for_app(request, None, None, |_| {})
+}
+
+fn resolve_dotenv_path(resource_root: &Path, executable_path: &Path) -> Option<PathBuf> {
+    let executable_dotenv = executable_path.parent().map(|parent| parent.join(".env"));
+    let resource_dotenv = resource_root.join(".env");
+    let project_root_dotenv = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .map(|project_root| project_root.join(".env"));
+    [executable_dotenv, Some(resource_dotenv), project_root_dotenv]
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate.is_file())
+        .and_then(|candidate| candidate.canonicalize().ok())
+}
+
+fn configure_sidecar_environment(
+    command: &mut Command,
+    resource_root: &Path,
+    executable_path: Option<&Path>,
+    config_path: Option<&Path>,
+) {
+    command.env("TRAVEL_PLANNER_RESOURCE_DIR", resource_root);
+    command.env_remove("TRAVEL_PLANNER_DOTENV_PATH");
+    if let Some(executable_path) = executable_path {
+        if let Some(dotenv_path) = resolve_dotenv_path(resource_root, executable_path) {
+            command.env("TRAVEL_PLANNER_DOTENV_PATH", dotenv_path);
+        }
+    }
+    if let Some(config_path) = config_path {
+        command.env("TRAVEL_PLANNER_CONFIG_PATH", config_path);
+    }
 }
 
 pub fn generate_with_python_for_app<F>(
@@ -32,16 +64,17 @@ where
 {
     let sidecar_dir = resolve_sidecar_directory(resource_dir)?;
     let mut command = Command::new(PYTHON_EXECUTABLE);
+    let resource_root = sidecar_dir.parent().unwrap_or(&sidecar_dir);
     command
         .args(["-m", "travel_planner_agent"])
-        .current_dir(&sidecar_dir)
-        .env(
-            "TRAVEL_PLANNER_RESOURCE_DIR",
-            sidecar_dir.parent().unwrap_or(&sidecar_dir),
-        );
-    if let Some(config_path) = config_path {
-        command.env("TRAVEL_PLANNER_CONFIG_PATH", config_path);
-    }
+        .current_dir(&sidecar_dir);
+    let executable_path = std::env::current_exe().ok();
+    configure_sidecar_environment(
+        &mut command,
+        resource_root,
+        executable_path.as_deref(),
+        config_path,
+    );
     run_sidecar_command(command, request, GENERATION_TIMEOUT, on_progress)
 }
 
@@ -217,7 +250,8 @@ mod tests {
     use std::{path::Path, process::Command, time::Duration};
 
     use super::{
-        parse_result_event, resolve_sidecar_directory, run_sidecar_command, PYTHON_EXECUTABLE,
+        configure_sidecar_environment, parse_result_event, resolve_dotenv_path,
+        resolve_sidecar_directory, run_sidecar_command, GENERATION_TIMEOUT, PYTHON_EXECUTABLE,
     };
     use crate::schema::PlanRequest;
 
@@ -251,6 +285,113 @@ mod tests {
     }
 
     #[test]
+    fn prefers_dotenv_beside_the_executable_over_resource_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("desktop")
+            .join("travel-planner-agent.exe");
+        let resource_root = directory.path().join("resources");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        std::fs::write(
+            executable.parent().unwrap().join(".env"),
+            "EMBED_DIMENSION=4096\n",
+        )
+        .unwrap();
+        std::fs::write(resource_root.join(".env"), "EMBED_DIMENSION=1536\n").unwrap();
+
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(
+                executable
+                    .parent()
+                    .unwrap()
+                    .join(".env")
+                    .canonicalize()
+                    .unwrap()
+            ),
+        );
+    }
+
+    #[test]
+    fn falls_back_to_dotenv_in_the_resource_root_and_ignores_missing_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("desktop")
+            .join("travel-planner-agent.exe");
+        let resource_root = directory.path().join("resources");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        std::fs::write(resource_root.join(".env"), "EMBED_DIMENSION=4096\n").unwrap();
+
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(resource_root.join(".env").canonicalize().unwrap()),
+        );
+        std::fs::remove_file(resource_root.join(".env")).unwrap();
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(project_root.join(".env").canonicalize().unwrap()),
+        );
+    }
+
+    #[test]
+    fn falls_back_to_project_root_dotenv_for_development_release_resources() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("target")
+            .join("release")
+            .join("travel-planner-agent.exe");
+        let resource_root = executable.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+
+        assert_eq!(
+            resolve_dotenv_path(&resource_root, &executable),
+            Some(project_root.join(".env").canonicalize().unwrap()),
+        );
+    }
+
+    #[test]
+    fn replaces_a_stale_dotenv_path_with_the_discovered_project_dotenv() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory
+            .path()
+            .join("desktop")
+            .join("travel-planner-agent.exe");
+        let resource_root = directory.path().join("resources");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&resource_root).unwrap();
+        let mut command = Command::new(PYTHON_EXECUTABLE);
+        command.env("TRAVEL_PLANNER_DOTENV_PATH", "relative/missing.env");
+
+        configure_sidecar_environment(&mut command, &resource_root, Some(&executable), None);
+
+        let dotenv_override = command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("TRAVEL_PLANNER_DOTENV_PATH"))
+            .map(|(_, value)| value);
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        assert_eq!(
+            dotenv_override,
+            Some(Some(project_root.join(".env").canonicalize().unwrap().as_os_str())),
+        );
+    }
+
+    #[test]
     fn kills_a_sidecar_that_exceeds_the_generation_timeout() {
         let mut command = Command::new(PYTHON_EXECUTABLE);
         command.args([
@@ -267,5 +408,10 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn allows_the_observed_agent_generation_budget_after_sidecar_startup() {
+        assert!(GENERATION_TIMEOUT >= Duration::from_secs(180));
     }
 }

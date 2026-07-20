@@ -65,6 +65,10 @@ system's Tauri app-config directory. The UI receives redacted values after load
 and save; unchanged redacted placeholders preserve the existing local secret.
 Never commit credentials or keys copied into chat logs.
 
+桌面端 API 密钥仍仅保存在本机 Tauri 应用配置目录的 `config.json` 中。项目根目录
+或可执行文件同目录可选放置 `.env`，但其中只能包含 `EMBED_DIMENSION=4096` 等非敏感
+运行配置；项目已忽略 `.env`，请勿在其中保存任何 API 密钥。
+
 The desktop process sends one JSON request per line to the Python sidecar's
 stdin. The sidecar writes only JSON protocol event lines to stdout; diagnostics,
 logs, and tracebacks belong on stderr. A valid smoke-test request is available
