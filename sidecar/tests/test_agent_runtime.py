@@ -7,9 +7,10 @@ from travel_planner_agent.agent_runtime import (
     extract_plan_report,
     run_agent_with_repair,
     tool_attempts_from_output,
+    validate_live_transport_evidence,
     validate_required_evidence,
 )
-from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.schemas import PlanReport, PlanRequest, TransportOption
 
 
 def sample_request() -> PlanRequest:
@@ -195,6 +196,161 @@ def test_validate_required_evidence_extracts_every_langchain_tool_call_shape():
     }
 
     validate_required_evidence(output)
+
+
+def verified_transport_option(direction: str, train_no: str) -> TransportOption:
+    return TransportOption(
+        direction=direction,
+        train_no=train_no,
+        departure_station="Shanghai Hongqiao" if direction == "outbound" else "Hangzhou East",
+        arrival_station="Hangzhou East" if direction == "outbound" else "Shanghai Hongqiao",
+        departure_time="09:00",
+        arrival_time="10:00",
+        duration="01:00",
+        seat_summary="Second class available",
+        price_summary="CNY 73",
+        reason="Live option",
+        realtime_verified=True,
+    )
+
+
+def live_ticket_messages(*, include_return: bool = True, ticket_status: str = "success", ticket_content=None):
+    request = sample_request()
+    ticket_content = {"trains": [{"train_no": "G123"}]} if ticket_content is None else ticket_content
+    messages = [
+        {
+            "tool_calls": [
+                {
+                    "id": "outbound-ticket",
+                    "name": "12306_query-tickets",
+                    "args": {
+                        "from_station": request.departure_city,
+                        "to_station": request.destination_city,
+                        "date": request.departure_date.isoformat(),
+                    },
+                }
+            ]
+        },
+        {
+            "type": "tool",
+            "name": "12306_query-tickets",
+            "tool_call_id": "outbound-ticket",
+            "status": ticket_status,
+            "content": ticket_content,
+        },
+    ]
+    if include_return:
+        messages.extend(
+            [
+                {
+                    "tool_calls": [
+                        {
+                            "id": "return-ticket",
+                            "name": "12306_query-tickets",
+                            "args": {
+                                "from_station": request.destination_city,
+                                "to_station": request.departure_city,
+                                "date": request.return_date.isoformat(),
+                            },
+                        }
+                    ]
+                },
+                {
+                    "type": "tool",
+                    "name": "12306_query-tickets",
+                    "tool_call_id": "return-ticket",
+                    "status": ticket_status,
+                    "content": ticket_content,
+                },
+            ]
+        )
+    return messages
+
+
+def successful_price_messages(*train_numbers: str):
+    messages = []
+    for index, train_no in enumerate(train_numbers):
+        call_id = f"price-{index}"
+        messages.extend(
+            [
+                {
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "name": "12306_query-ticket-price",
+                            "args": {"train_no": train_no},
+                        }
+                    ]
+                },
+                {
+                    "type": "tool",
+                    "name": "12306_query-ticket-price",
+                    "tool_call_id": call_id,
+                    "status": "success",
+                    "content": {"prices": [{"seat": "second", "price": 73}]},
+                },
+            ]
+        )
+    return messages
+
+
+def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages() + successful_price_messages("G123", "G456")
+    }
+
+    validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_one_direction_only():
+    report = sample_report()
+    report.transport = [verified_transport_option("outbound", "G123")]
+    output = {"messages": live_ticket_messages(include_return=False) + successful_price_messages("G123")}
+
+    with pytest.raises(RuntimeError, match="both outbound and return"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+@pytest.mark.parametrize(
+    ("ticket_status", "ticket_content"),
+    [("error", {"error": "unavailable"}), ("success", [])],
+)
+def test_live_transport_evidence_rejects_failed_or_empty_ticket_results(ticket_status, ticket_content):
+    report = sample_report()
+    report.transport = [verified_transport_option("outbound", "G123")]
+    output = {
+        "messages": live_ticket_messages(
+            ticket_status=ticket_status, ticket_content=ticket_content
+        )
+        + successful_price_messages("G123")
+    }
+
+    with pytest.raises(RuntimeError, match="successful 12306 ticket evidence"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_verified_candidate_without_matching_price_lookup():
+    report = sample_report()
+    report.transport = [verified_transport_option("outbound", "G123")]
+
+    with pytest.raises(RuntimeError, match="G123"):
+        validate_live_transport_evidence(
+            {"messages": live_ticket_messages()}, sample_request(), report
+        )
+
+
+def test_live_transport_evidence_accepts_non_verified_transport_fallback():
+    report = sample_report()
+    fallback = verified_transport_option("outbound", "G123")
+    fallback.realtime_verified = False
+    report.transport = [fallback]
+
+    validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():

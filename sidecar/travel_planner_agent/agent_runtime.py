@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -13,6 +14,20 @@ REQUIRED_TOOL_NAMES = {
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }
+
+
+@dataclass(frozen=True)
+class ToolCallEvidence:
+    name: str
+    call_id: str
+    args: dict[str, object]
+
+
+@dataclass(frozen=True)
+class ToolResultEvidence:
+    name: str | None
+    call_id: str
+    successful: bool
 
 
 def build_agent_user_message(request: PlanRequest) -> str:
@@ -61,6 +76,164 @@ def _tool_call_names(tool_calls: object) -> set[str]:
         if isinstance(function, dict) and isinstance(function.get("name"), str):
             names.add(function["name"])
     return names
+
+
+def _message_value(message: object, key: str) -> object:
+    if isinstance(message, dict):
+        return message.get(key)
+    return getattr(message, key, None)
+
+
+def _tool_call_evidence(tool_calls: object) -> list[ToolCallEvidence]:
+    if not isinstance(tool_calls, list):
+        return []
+
+    calls = []
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            continue
+        name = call.get("name")
+        args = call.get("args", call.get("arguments"))
+        call_id = call.get("id")
+        function = call.get("function")
+        if isinstance(function, dict):
+            name = function.get("name", name)
+            args = function.get("arguments", args)
+        if not isinstance(name, str) or not isinstance(call_id, str) or not isinstance(args, dict):
+            continue
+        calls.append(ToolCallEvidence(name=name, call_id=call_id, args=args))
+    return calls
+
+
+def _structured_tool_calls_from_message(message: object) -> list[ToolCallEvidence]:
+    calls = _tool_call_evidence(_message_value(message, "tool_calls"))
+    additional_kwargs = _message_value(message, "additional_kwargs")
+    if isinstance(additional_kwargs, dict):
+        calls.extend(_tool_call_evidence(additional_kwargs.get("tool_calls")))
+    return calls
+
+
+def _has_nonempty_tool_result_payload(message: object) -> bool:
+    for key in ("artifact", "content"):
+        payload = _message_value(message, key)
+        if isinstance(payload, str) and payload.strip():
+            return True
+        if isinstance(payload, (dict, list)) and payload:
+            return True
+    return False
+
+
+def _tool_result_evidence(message: object) -> ToolResultEvidence | None:
+    call_id = _message_value(message, "tool_call_id")
+    if not isinstance(call_id, str):
+        return None
+    name = _message_value(message, "name")
+    if not isinstance(name, str):
+        name = None
+    return ToolResultEvidence(
+        name=name,
+        call_id=call_id,
+        successful=(
+            _message_value(message, "status") == "success"
+            and _has_nonempty_tool_result_payload(message)
+        ),
+    )
+
+
+def _successful_tool_calls(agent_output: object, tool_name: str) -> list[ToolCallEvidence]:
+    messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
+    calls = [
+        call
+        for message in messages
+        for call in _structured_tool_calls_from_message(message)
+        if call.name == tool_name
+    ]
+    results = {
+        result.call_id: result
+        for message in messages
+        if (result := _tool_result_evidence(message)) is not None
+    }
+    return [
+        call
+        for call in calls
+        if (result := results.get(call.call_id)) is not None
+        and result.successful
+        and (result.name is None or result.name == call.name)
+    ]
+
+
+def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _ticket_call_matches_direction(
+    call: ToolCallEvidence,
+    departure_city: str,
+    destination_city: str,
+    travel_date: str,
+) -> bool:
+    return (
+        _argument_value(
+            call.args, ("from_station", "from_city", "departure_city", "from")
+        )
+        == departure_city
+        and _argument_value(
+            call.args, ("to_station", "to_city", "destination_city", "to")
+        )
+        == destination_city
+        and _argument_value(call.args, ("date", "departure_date", "travel_date"))
+        == travel_date
+    )
+
+
+def validate_live_transport_evidence(
+    agent_output: object, request: PlanRequest, report: PlanReport
+) -> None:
+    verified_options = [option for option in report.transport if option.realtime_verified]
+    if not verified_options:
+        return
+
+    ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
+    has_outbound = any(
+        _ticket_call_matches_direction(
+            call,
+            request.departure_city,
+            request.destination_city,
+            request.departure_date.isoformat(),
+        )
+        for call in ticket_calls
+    )
+    has_return = any(
+        _ticket_call_matches_direction(
+            call,
+            request.destination_city,
+            request.departure_city,
+            request.return_date.isoformat(),
+        )
+        for call in ticket_calls
+    )
+    if not (has_outbound and has_return):
+        raise RuntimeError(
+            "realtime_verified transport requires successful 12306 ticket evidence "
+            "for both outbound and return directions"
+        )
+
+    priced_train_numbers = {
+        _argument_value(call.args, ("train_no", "train_number", "train_code"))
+        for call in _successful_tool_calls(agent_output, "12306_query-ticket-price")
+    }
+    missing_prices = sorted(
+        {option.train_no for option in verified_options if option.train_no not in priced_train_numbers}
+    )
+    if missing_prices:
+        raise RuntimeError(
+            "realtime_verified transport requires successful 12306 fare evidence for: "
+            + ", ".join(missing_prices)
+        )
 
 
 def _message_tool_names(message: object) -> set[str]:
@@ -123,7 +296,9 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         validate_required_evidence(first_output)
-        return extract_plan_report(first_output)
+        report = extract_plan_report(first_output)
+        validate_live_transport_evidence(first_output, request, report)
+        return report
     except (RuntimeError, ValidationError, ValueError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
@@ -134,7 +309,9 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             validate_required_evidence(repaired_output)
-            return extract_plan_report(repaired_output)
+            report = extract_plan_report(repaired_output)
+            validate_live_transport_evidence(repaired_output, request, report)
+            return report
         except (RuntimeError, ValidationError, ValueError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt."
