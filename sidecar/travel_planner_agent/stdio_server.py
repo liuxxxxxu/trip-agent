@@ -126,13 +126,14 @@ def _is_authentication_error(exc: Exception) -> bool:
 
 
 def prepare_travel_guide_index(resource_dir: Path | None = None) -> None:
-    from travel_planner_agent.config import load_service_config
-    from travel_planner_agent.rag.index_travel_guide import index_travel_guide
-
     resource_root = resource_dir or Path(os.getenv("TRAVEL_PLANNER_RESOURCE_DIR", str(Path.cwd())))
     guide_path = resource_root / "ref_info" / "travel_guide.xlsx"
     if not guide_path.is_file():
         return
+
+    from travel_planner_agent.config import load_service_config
+    from travel_planner_agent.rag.index_travel_guide import index_travel_guide
+
     index_travel_guide(guide_path, load_service_config())
 
 

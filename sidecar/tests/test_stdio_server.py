@@ -1,8 +1,14 @@
 import io
 import json
+import builtins
 
 from travel_planner_agent.schemas import PlanReport
-from travel_planner_agent.stdio_server import handle_line, main, process_line
+from travel_planner_agent.stdio_server import (
+    handle_line,
+    main,
+    prepare_travel_guide_index,
+    process_line,
+)
 
 
 def sample_report() -> PlanReport:
@@ -216,3 +222,16 @@ def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):
     assert main() == 0
     assert calls[:2] == ["streams", "index"]
     assert calls[2][0] == "process"
+
+
+def test_prepare_travel_guide_index_skips_heavy_import_when_guide_is_missing(tmp_path, monkeypatch):
+    real_import = builtins.__import__
+
+    def fail_on_index_import(name, *args, **kwargs):
+        if name == "travel_planner_agent.rag.index_travel_guide":
+            raise AssertionError("index module should not be imported without a guide file")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_on_index_import)
+
+    prepare_travel_guide_index(tmp_path)

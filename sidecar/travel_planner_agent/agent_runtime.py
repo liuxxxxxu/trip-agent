@@ -15,6 +15,28 @@ REQUIRED_TOOL_NAMES = {
     "rag": {"retrieve_travel_guide_context"},
 }
 
+_LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
+
+
+def mark_live_transport_required(agent: object, required: bool) -> None:
+    agent_id = id(agent)
+    try:
+        setattr(agent, "requires_live_transport_evidence", required)
+    except AttributeError:
+        if required:
+            _LIVE_TRANSPORT_AGENT_IDS.add(agent_id)
+        else:
+            _LIVE_TRANSPORT_AGENT_IDS.discard(agent_id)
+    else:
+        _LIVE_TRANSPORT_AGENT_IDS.discard(agent_id)
+
+
+def agent_requires_live_transport(agent: object) -> bool:
+    return bool(
+        getattr(agent, "requires_live_transport_evidence", False)
+        or id(agent) in _LIVE_TRANSPORT_AGENT_IDS
+    )
+
 
 @dataclass(frozen=True)
 class ToolCallEvidence:
@@ -191,10 +213,14 @@ def _ticket_call_matches_direction(
 
 
 def validate_live_transport_evidence(
-    agent_output: object, request: PlanRequest, report: PlanReport
+    agent_output: object,
+    request: PlanRequest,
+    report: PlanReport,
+    *,
+    require_live_transport: bool = False,
 ) -> None:
     verified_options = [option for option in report.transport if option.realtime_verified]
-    if not verified_options:
+    if not verified_options and not require_live_transport:
         return
 
     ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
@@ -221,6 +247,9 @@ def validate_live_transport_evidence(
             "realtime_verified transport requires successful 12306 ticket evidence "
             "for both outbound and return directions"
         )
+
+    if not verified_options:
+        return
 
     priced_train_numbers = {
         _argument_value(call.args, ("train_no", "train_number", "train_code"))
@@ -290,6 +319,7 @@ def run_agent_with_repair(
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request)
     thread_id = uuid4().hex
+    require_live_transport = agent_requires_live_transport(agent)
     progress("agent_generation", "Gathering evidence and generating structured report.")
     first_output = _invoke_agent(agent, message, thread_id)
 
@@ -297,7 +327,12 @@ def run_agent_with_repair(
         progress("validation", "Validating structured PlanReport output.")
         validate_required_evidence(first_output)
         report = extract_plan_report(first_output)
-        validate_live_transport_evidence(first_output, request, report)
+        validate_live_transport_evidence(
+            first_output,
+            request,
+            report,
+            require_live_transport=require_live_transport,
+        )
         return report
     except (RuntimeError, ValidationError, ValueError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
@@ -310,7 +345,12 @@ def run_agent_with_repair(
             progress("validation", "Validating repaired PlanReport output.")
             validate_required_evidence(repaired_output)
             report = extract_plan_report(repaired_output)
-            validate_live_transport_evidence(repaired_output, request, report)
+            validate_live_transport_evidence(
+                repaired_output,
+                request,
+                report,
+                require_live_transport=require_live_transport,
+            )
             return report
         except (RuntimeError, ValidationError, ValueError) as repair_error:
             raise RuntimeError(

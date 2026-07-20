@@ -353,6 +353,30 @@ def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
+def test_run_agent_with_repair_rejects_fallback_transport_when_live_12306_is_required():
+    report = sample_report()
+    fallback = verified_transport_option("outbound", "G123")
+    fallback.realtime_verified = False
+    report.transport = [fallback]
+
+    class FakeAgent:
+        requires_live_transport_evidence = True
+
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "get_transport_context"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+            }
+
+    with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():
     calls = []
     report = sample_report()

@@ -32,12 +32,24 @@ def init_embeddings(config: ServiceConfig):
     return build_embedding_model(config)
 
 
+def _collection_exists(client: MilvusClient) -> bool:
+    return (
+        client.has_collection(collection_name=COLLECTION_NAME)
+        if hasattr(client, "has_collection")
+        else COLLECTION_NAME in client.list_collections()
+    )
+
+
 def index_travel_guide(
     path: Path,
     config: ServiceConfig,
     force_rebuild: bool = False,
 ) -> IndexResult:
-    del force_rebuild
+    sql_client = MilvusClient(uri=config.milvus_uri)
+    collection_exists = _collection_exists(sql_client)
+    if collection_exists and not force_rebuild:
+        sql_client.load_collection(collection_name=COLLECTION_NAME)
+        return IndexResult(indexed=False, reason="existing")
 
     source_metadata = source_fingerprint(path)
     loader_data = [
@@ -70,12 +82,6 @@ def index_travel_guide(
             }
         )
 
-    sql_client = MilvusClient(uri=config.milvus_uri)
-    collection_exists = (
-        sql_client.has_collection(collection_name=COLLECTION_NAME)
-        if hasattr(sql_client, "has_collection")
-        else COLLECTION_NAME in sql_client.list_collections()
-    )
     if collection_exists:
         sql_client.drop_collection(collection_name=COLLECTION_NAME)
         collection_exists = False

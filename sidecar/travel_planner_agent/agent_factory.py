@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from mcp.shared.exceptions import McpError
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
+from travel_planner_agent.agent_runtime import mark_live_transport_required
 from travel_planner_agent.schemas import PlanReport
 from travel_planner_agent.tools import travel_butler_tools
 
@@ -89,8 +90,17 @@ def load_12306_mcp_tools(mcp_url: str) -> list[object]:
 
 def create_travel_butler_agent(config: ServiceConfig | None = None):
     loaded_config = config or load_service_config()
-    tools = [*travel_butler_tools(), *load_12306_mcp_tools(loaded_config.mcp_12306_url)]
-    return create_agent(
+    mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    requires_live_transport_evidence = any(
+        getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
+    )
+    tools = [
+        *travel_butler_tools(
+            include_transport_fallback=not requires_live_transport_evidence
+        ),
+        *mcp_tools,
+    ]
+    agent = create_agent(
         model=build_chat_model(loaded_config),
         tools=tools,
         system_prompt=TRAVEL_BUTLER_SYSTEM_PROMPT,
@@ -99,3 +109,5 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         response_format=PlanReport,
         name="travel_butler_agent",
     )
+    mark_live_transport_required(agent, requires_live_transport_evidence)
+    return agent

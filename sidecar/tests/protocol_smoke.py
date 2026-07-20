@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -43,14 +45,16 @@ def main() -> int:
     fixture = (sidecar_directory / "tests" / "fixtures" / "generate_plan.request.json").read_text(
         encoding="utf-8"
     )
-    completed = subprocess.run(
-        [sys.executable, "-c", FAKE_SIDECAR],
-        cwd=sidecar_directory,
-        input=(fixture + "\n").encode("utf-8"),
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory() as resource_dir:
+        completed = subprocess.run(
+            [sys.executable, "-c", FAKE_SIDECAR],
+            cwd=sidecar_directory,
+            env={**os.environ, "TRAVEL_PLANNER_RESOURCE_DIR": resource_dir},
+            input=(fixture + "\n").encode("utf-8"),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
     stdout = completed.stdout.decode("utf-8")
     stderr = completed.stderr.decode("utf-8", errors="replace")
     lines = [line for line in stdout.splitlines() if line.strip()]

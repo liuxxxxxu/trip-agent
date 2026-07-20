@@ -73,6 +73,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch):
     captured = {}
     remote_tool = type("Tool", (), {"name": "12306_query-tickets"})()
+    fake_agent = type("Agent", (), {})()
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ())
@@ -80,13 +81,15 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [remote_tool])
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",
-        lambda **kwargs: captured.update(kwargs) or object(),
+        lambda **kwargs: captured.update(kwargs) or fake_agent,
     )
 
-    create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
+    agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
     assert remote_tool in captured["tools"]
-    assert {tool.name for tool in captured["tools"]} >= {"get_transport_context", "12306_query-tickets"}
+    assert "12306_query-tickets" in {tool.name for tool in captured["tools"]}
+    assert "get_transport_context" not in {tool.name for tool in captured["tools"]}
+    assert agent.requires_live_transport_evidence is True
 
 
 def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_empty(monkeypatch):

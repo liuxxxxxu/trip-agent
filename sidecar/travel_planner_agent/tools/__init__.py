@@ -9,11 +9,13 @@ from travel_planner_agent.tools.trains import get_transport_context
 from travel_planner_agent.tools.weather import get_weather_context
 
 
-def travel_butler_tools() -> list[BaseTool]:
-    return [
+def travel_butler_tools(*, include_transport_fallback: bool = True) -> list[BaseTool]:
+    tools = [
         get_weather_context,
-        get_transport_context,
         search_baidu_places,
         retrieve_travel_guide_context,
         rank_accommodation_candidates,
     ]
+    if include_transport_fallback:
+        tools.insert(1, get_transport_context)
+    return tools

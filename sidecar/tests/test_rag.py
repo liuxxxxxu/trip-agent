@@ -282,6 +282,46 @@ def test_index_travel_guide_loads_splits_embeds_upserts_and_flushes(tmp_path, mo
     assert calls["load_collection"] == "travel_guide"
 
 
+def test_index_travel_guide_skips_rebuild_when_collection_already_exists(tmp_path, monkeypatch):
+    guide_path = tmp_path / "travel_guide.xlsx"
+    guide_path.write_text("fake xlsx bytes", encoding="utf-8")
+    calls = []
+
+    class FakeMilvusClient:
+        def __init__(self, uri):
+            calls.append(("client", uri))
+
+        def has_collection(self, collection_name):
+            calls.append(("has_collection", collection_name))
+            return True
+
+        def load_collection(self, collection_name):
+            calls.append(("load_collection", collection_name))
+
+    monkeypatch.setattr(
+        "travel_planner_agent.rag.index_travel_guide.load_travel_guide_rows",
+        lambda path: pytest.fail("existing index should not reload the spreadsheet"),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.rag.index_travel_guide.init_embeddings",
+        lambda config: pytest.fail("existing index should not request embeddings"),
+    )
+    monkeypatch.setattr("travel_planner_agent.rag.index_travel_guide.MilvusClient", FakeMilvusClient)
+
+    result = index_travel_guide(
+        guide_path,
+        ServiceConfig(embed_dimension=2, milvus_uri="http://milvus.example:19530"),
+    )
+
+    assert result.indexed is False
+    assert result.reason == "existing"
+    assert calls == [
+        ("client", "http://milvus.example:19530"),
+        ("has_collection", "travel_guide"),
+        ("load_collection", "travel_guide"),
+    ]
+
+
 def test_runtime_retrieve_guide_snippets_only_runs_similarity_search(monkeypatch):
     calls = []
 

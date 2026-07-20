@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub const PYTHON_EXECUTABLE: &str = r"D:\anaconda\envs\langchain1.2\python.exe";
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(180);
+const GENERATION_TIMEOUT: Duration = Duration::from_secs(420);
 
 pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
     generate_with_python_for_app(request, None, None, |_| {})
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn allows_the_observed_agent_generation_budget_after_sidecar_startup() {
-        assert!(GENERATION_TIMEOUT >= Duration::from_secs(180));
+    fn allows_live_mcp_generation_budget_after_sidecar_startup() {
+        assert!(GENERATION_TIMEOUT >= Duration::from_secs(420));
     }
 }
