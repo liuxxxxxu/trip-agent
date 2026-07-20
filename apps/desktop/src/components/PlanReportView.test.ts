@@ -104,7 +104,7 @@ describe("PlanReportView", () => {
   test("renders decision-first cards without technical field names", () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
     expect(wrapper.get(".report-hero").text()).toContain("杭州");
-    expect(wrapper.get(".decision-grid").findAll(".decision-card").length).toBeGreaterThanOrEqual(2);
+    expect(wrapper.findAll("[data-testid^='transport-']")).toHaveLength(2);
     expect(wrapper.get(".daily-timeline").findAll(".timeline-entry")).toHaveLength(2);
     expect(wrapper.get(".budget-summary").text()).toContain("合计");
     expect(wrapper.get("[data-testid='transport-outbound']").text()).toContain("去程");
@@ -115,6 +115,33 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("realtime_verified");
     expect(wrapper.text()).not.toMatch(/\bdirection:\s/);
     expect(wrapper.findAll("[data-testid='verification-notice']")).toHaveLength(1);
+  });
+
+  test("groups ticket candidates by direction with seat and out-of-window details", () => {
+    const wrapper = mount(PlanReportView, {
+      props: {
+        report: {
+          ...completeReport,
+          transport: [
+            { ...completeReport.transport[0], train_no: "G7331", seat_summary: "二等座有票" },
+            { ...completeReport.transport[0], train_no: "G7333", seat_summary: "一等座有票" },
+            {
+              ...completeReport.transport[1],
+              seat_summary: "二等座少量",
+              outside_requested_time_window: true,
+            },
+          ],
+        },
+      },
+    });
+
+    expect(wrapper.findAll("[data-testid='transport-outbound']")).toHaveLength(2);
+    expect(wrapper.findAll("[data-testid='transport-return']")).toHaveLength(1);
+    expect(wrapper.text()).toContain("去程");
+    expect(wrapper.text()).toContain("返程");
+    expect(wrapper.text()).toContain("二等座有票");
+    expect(wrapper.text()).toContain("一等座有票");
+    expect(wrapper.text()).toContain("时段外备选");
   });
 
   test("uses natural empty states when recommendations or itinerary are absent", () => {
@@ -130,7 +157,8 @@ describe("PlanReportView", () => {
         },
       },
     });
-    expect(wrapper.text()).toContain("暂未获得可用车次，建议在 12306 查询");
+    expect(wrapper.text()).toContain("暂未获得去程车次");
+    expect(wrapper.text()).toContain("暂未获得返程车次");
     expect(wrapper.text()).toContain("暂未获得住宿推荐");
     expect(wrapper.text()).toContain("暂未安排每日行程");
     expect(wrapper.text()).not.toContain("暂无信息");

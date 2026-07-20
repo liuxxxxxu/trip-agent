@@ -1,26 +1,25 @@
-# Task 5 Report: Rust Sidecar Lifecycle And Generation Command
+# Task 5 Report: Ticket candidates by direction
 
-Status: DONE
+## Delivered
 
-Commit hash(es):
-- `55f7fbcce38e6d09ebf2283e33614b9c93c9d45a` - `feat: connect desktop to python sidecar`
+- Split transport candidates into fixed outbound and return sections.
+- Limit each direction to three cards.
+- Show each candidate's seat summary and the `时段外备选` label when applicable.
+- Replace the combined transport empty state with `暂未获得去程车次` and `暂未获得返程车次`.
+- Leave the accommodation section unchanged.
 
-Files changed:
-- `apps/desktop/src-tauri/src/sidecar_manager.rs`
-- `apps/desktop/src-tauri/src/plan_command.rs`
-- `apps/desktop/src-tauri/src/lib.rs`
+## TDD evidence
 
-TDD evidence:
-- RED: `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml sidecar_manager::tests::parses_result_event_into_a_plan_report` failed as expected with unresolved import `super::parse_result_event`.
-- GREEN: `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml sidecar_manager::tests` passed: 2 passed, 0 failed.
-- Added coverage for parsing a `result` event into `PlanReport` and rejecting a result event with no payload.
+1. Added the grouping, seat-summary, out-of-window-label, and direction-empty-state assertions.
+2. Ran `npm.cmd test -- PlanReportView.test.ts` before implementation: it failed because the prior view omitted seat summaries and used a single combined empty state.
+3. Implemented the smallest presentation-only change, then reran the focused test successfully.
 
-Verification commands and results:
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`
-  Result: PASS - 14 passed, 0 failed; no warnings.
-- Manual protocol check, run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe -m travel_planner_agent` and JSONL compacted from `shared/protocol/examples/generate_plan.request.json` as UTF-8 stdin:
-  Result: exit code 0; 6 event lines; stdout JSON-only: true; final event type: `result`; stderr empty.
+## Verification
 
-Self-review and concerns:
-- The Rust manager writes one UTF-8 JSONL request, consumes progress events until a result/error terminal event, drains stderr, and waits for the child process.
-- No concerns. The required relative `.current_dir("sidecar")` and fixed Python executable path are preserved exactly as specified.
+- `npm.cmd test -- PlanReportView.test.ts` — 1 file, 6 tests passed.
+- `npm.cmd test` — 3 files, 14 tests passed.
+- `npm.cmd run build` — `vue-tsc --noEmit` and Vite production build passed.
+
+## Scope
+
+Only the desktop report component and its test were changed; no schema, sidecar, or backend work was included.
