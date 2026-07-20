@@ -45,3 +45,23 @@ Self-review and concerns:
 - Added tablist/tab ARIA semantics and overflow-safe report value styling for long, JSON-like content.
 - PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
 - PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.
+
+## Live 12306 MCP documentation and final verification
+
+Status: PASS
+
+Files changed:
+- README.md
+
+Documentation:
+- Added the `Live 12306 ticket candidates` setup section after Runtime prerequisites.
+- Documented the Docker pull/run commands for `drfccv/mcp-server-12306:latest`,
+  the default `http://127.0.0.1:8000/mcp` endpoint, the non-secret
+  `MCP_12306_URL` / `mcp_12306_url` overrides, and truthful non-real-time
+  guidance when the container transport is unavailable.
+
+Verification:
+- PASS: `npm.cmd run test` — 79 Python tests, all Rust tests, 14 frontend
+  tests, the frontend production build, and the protocol smoke test passed.
+- PASS: `Invoke-RestMethod http://127.0.0.1:8000/schema/tools` — the local MCP
+  schema exposed both `query-tickets` and `query-ticket-price`.

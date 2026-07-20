@@ -58,6 +58,29 @@ generation. Runtime trip generation may query only the prepared Milvus
 collection. It must not read `ref_info/travel_guide.xlsx`, chunk source
 documents, upsert document vectors, or automatically rebuild the RAG index.
 
+## Live 12306 ticket candidates
+
+The planner can query live 12306 ticket candidates through the local MCP
+server. Pull and run the server before generating a plan that needs live ticket
+data:
+
+```powershell
+docker pull drfccv/mcp-server-12306:latest
+docker run -d --name mcp-server-12306 -p 8000:8000 drfccv/mcp-server-12306:latest
+```
+
+The default MCP endpoint is `http://127.0.0.1:8000/mcp`. To use another
+non-secret endpoint, set `MCP_12306_URL` in the environment or `.env`, or set
+`mcp_12306_url` in the desktop configuration. For example:
+
+```text
+MCP_12306_URL=http://127.0.0.1:8000/mcp
+```
+
+If the container is stopped or the MCP transport cannot be reached, the planner
+continues with honest non-real-time transport guidance; it does not claim live
+ticket availability or prices.
+
 ## Credentials and protocol
 
 Keep real API keys only in the plaintext configuration file under the operating
