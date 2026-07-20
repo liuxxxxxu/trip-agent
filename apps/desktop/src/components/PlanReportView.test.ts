@@ -25,6 +25,7 @@ const completeReport: PlanReport = {
       price_summary: "73 元起",
       reason: "早间抵达，能完整利用第一天。",
       realtime_verified: false,
+      outside_requested_time_window: false,
     },
     {
       direction: "return",
@@ -38,6 +39,7 @@ const completeReport: PlanReport = {
       price_summary: "73 元起",
       reason: "返程时间从容，不压缩白天行程。",
       realtime_verified: true,
+      outside_requested_time_window: false,
     },
   ],
   weather: {
@@ -93,7 +95,7 @@ describe("PlanReportView", () => {
     expect(totalBudgetRange([{ category: "交通", min_amount: 73, max_amount: 117, note: "高铁" }]))
       .toEqual({ min: 73, max: 117 });
     expect(needsVerification(
-      [{ direction: "outbound", train_no: "G1", departure_station: "上海虹桥", arrival_station: "杭州东", departure_time: "08:00", arrival_time: "09:00", duration: "1小时", seat_summary: "充足", price_summary: "73元", reason: "快捷", realtime_verified: false }],
+      [{ direction: "outbound", train_no: "G1", departure_station: "上海虹桥", arrival_station: "杭州东", departure_time: "08:00", arrival_time: "09:00", duration: "1小时", seat_summary: "充足", price_summary: "73元", reason: "快捷", realtime_verified: false, outside_requested_time_window: false }],
       [],
       [],
     )).toBe(true);

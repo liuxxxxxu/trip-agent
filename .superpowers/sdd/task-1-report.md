@@ -25,3 +25,18 @@ After the minimal schema implementation, the same focused suite passed: 11 passe
 ## Full Python suite limitation
 
 The required `python -m pytest sidecar/tests` command was executed but stopped during collection with 4 errors because this environment does not have `langchain` or `langchain_core` installed. The affected modules are `test_agent_factory.py`, `test_orchestrator.py`, `test_rag.py`, and `test_tools.py`; this is an environment dependency issue, not a Task 1 test assertion failure.
+
+## Contract consumer follow-up
+
+Review identified two TypeScript consumers that needed to satisfy the newly required contracts.
+
+- Initialized the four `PlanRequest` time-window fields to empty strings in `PlannerForm.vue`.
+- Added `outside_requested_time_window: false` to every `TransportOption` fixture in `PlanReportView.test.ts`.
+
+### Follow-up TDD and verification
+
+Before these fixes, `npm.cmd --prefix apps/desktop run build` failed with the expected TypeScript errors for the missing `PlanRequest` fields and the three missing `TransportOption` flags. After the minimal updates:
+
+- `npm.cmd --prefix apps/desktop run build` — passed.
+- `npm.cmd --prefix apps/desktop run test -- --run src/components/PlanReportView.test.ts src/App.test.ts` — 6 tests passed.
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q --basetemp sidecar/.pytest-tmp` — 67 passed.
