@@ -335,9 +335,12 @@ mod tests {
             .ancestors()
             .nth(3)
             .unwrap();
+        let project_dotenv = project_root.join(".env");
         assert_eq!(
             resolve_dotenv_path(&resource_root, &executable),
-            Some(project_root.join(".env").canonicalize().unwrap()),
+            project_dotenv
+                .is_file()
+                .then(|| project_dotenv.canonicalize().unwrap()),
         );
     }
 
@@ -355,10 +358,13 @@ mod tests {
             .ancestors()
             .nth(3)
             .unwrap();
+        let project_dotenv = project_root.join(".env");
 
         assert_eq!(
             resolve_dotenv_path(&resource_root, &executable),
-            Some(project_root.join(".env").canonicalize().unwrap()),
+            project_dotenv
+                .is_file()
+                .then(|| project_dotenv.canonicalize().unwrap()),
         );
     }
 
@@ -385,9 +391,17 @@ mod tests {
             .ancestors()
             .nth(3)
             .unwrap();
+        let project_dotenv = project_root.join(".env");
+        let expected_dotenv = project_dotenv
+            .is_file()
+            .then(|| project_dotenv.canonicalize().unwrap());
         assert_eq!(
             dotenv_override,
-            Some(Some(project_root.join(".env").canonicalize().unwrap().as_os_str())),
+            Some(
+                expected_dotenv
+                    .as_deref()
+                    .map(|dotenv_path| dotenv_path.as_os_str()),
+            ),
         );
     }
 
