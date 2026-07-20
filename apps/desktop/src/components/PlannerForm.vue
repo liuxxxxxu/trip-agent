@@ -4,6 +4,7 @@ import type { PlanRequest } from "../types";
 export const requiredFieldsMessage = "请填写出发城市、目的地和日期";
 
 export const invalidTimeRangeMessage = "请填写去程和返程的出发时段，且开始时间必须早于结束时间。";
+const strictTimePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function hasValidTimeRanges(request: PlanRequest): boolean {
   return Boolean(
@@ -11,6 +12,10 @@ export function hasValidTimeRanges(request: PlanRequest): boolean {
     && request.outbound_departure_time_end
     && request.return_departure_time_start
     && request.return_departure_time_end
+    && strictTimePattern.test(request.outbound_departure_time_start)
+    && strictTimePattern.test(request.outbound_departure_time_end)
+    && strictTimePattern.test(request.return_departure_time_start)
+    && strictTimePattern.test(request.return_departure_time_end)
     && request.outbound_departure_time_start < request.outbound_departure_time_end
     && request.return_departure_time_start < request.return_departure_time_end,
   );

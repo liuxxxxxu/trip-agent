@@ -23,3 +23,10 @@
 ## Scope and concern
 
 Only the two Task 2 component files were changed, plus this required task report. Time inputs use browser-native `type="time"` controls; their exact visual picker UI remains browser/platform dependent.
+
+## Follow-up: strict time-format validation
+
+- Updated `hasValidTimeRanges` to require every boundary to match the backend-compatible 24-hour format: `^(?:[01]\d|2[0-3]):[0-5]\d$` before range ordering is evaluated.
+- Added a regression test proving malformed nonempty values (`abc`/`def`) return `invalidTimeRangeMessage` and never submit.
+- TDD evidence: the focused test first failed because malformed lexical values were accepted, then passed after the strict format check.
+- Verification: focused PlannerForm tests passed (7); desktop build passed; full frontend tests passed (13).
