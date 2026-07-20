@@ -28,6 +28,26 @@ def test_loads_default_12306_mcp_url_when_unconfigured(tmp_path, monkeypatch):
     assert load_service_config(tmp_path / "missing.env").mcp_12306_url == DEFAULT_MCP_12306_URL
 
 
+def test_12306_mcp_url_uses_environment_then_app_config_then_dotenv(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps({"mcp_12306_url": "http://app-config.example/mcp"}),
+        encoding="utf-8",
+    )
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("MCP_12306_URL=http://dotenv.example/mcp\n", encoding="utf-8")
+    monkeypatch.setenv("TRAVEL_PLANNER_CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("MCP_12306_URL", "http://environment.example/mcp")
+
+    assert load_service_config(dotenv_path).mcp_12306_url == "http://environment.example/mcp"
+
+    monkeypatch.delenv("MCP_12306_URL")
+    assert load_service_config(dotenv_path).mcp_12306_url == "http://app-config.example/mcp"
+
+    config_path.write_text("{}", encoding="utf-8")
+    assert load_service_config(dotenv_path).mcp_12306_url == "http://dotenv.example/mcp"
+
+
 def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatch):
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps({"llm_api_key": "local-secret"}), encoding="utf-8")
