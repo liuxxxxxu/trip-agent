@@ -21,3 +21,13 @@ Both pytest invocations emitted a non-fatal Windows temporary-directory cleanup 
 ## Concern
 
 The synchronous loader uses `asyncio.run`, so agent construction must remain outside an already-running event loop. This matches the current synchronous agent factory usage.
+
+## Hardening follow-up
+
+- The synchronous loader now rejects calls from a running event loop before it creates a coroutine, eliminating the un-awaited-coroutine path.
+- Only `httpx` transport errors, MCP protocol errors, and OS-level transport errors trigger the optional remote-tool fallback; programming and library-contract errors surface normally.
+- Added isolated tests for MCP client construction, remote connection fallback, unexpected-error propagation, and the synchronous event-loop contract.
+- Follow-up focused tests: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_config.py tests/test_agent_factory.py -q` — 21 passed.
+- Follow-up full suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest -q` — 75 passed.
+
+The same non-fatal Windows temporary-directory cleanup `PermissionError` was emitted after each successful pytest run.

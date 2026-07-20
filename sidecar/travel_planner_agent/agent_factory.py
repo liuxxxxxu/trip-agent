@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
@@ -11,6 +12,7 @@ from langchain.agents.middleware import (
 from langchain.chat_models import init_chat_model
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
+from mcp.shared.exceptions import McpError
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
 from travel_planner_agent.schemas import PlanReport
@@ -62,10 +64,19 @@ async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
 
 
 def load_12306_mcp_tools(mcp_url: str) -> list[object]:
-    """Load optional 12306 tools, falling back to local tools when unavailable."""
+    """Synchronously load optional 12306 tools outside a running event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError(
+            "load_12306_mcp_tools cannot be called from a running event loop."
+        )
+
     try:
         return asyncio.run(_load_12306_mcp_tools(mcp_url))
-    except Exception:
+    except (httpx.HTTPError, McpError, OSError):
         return []
 
 

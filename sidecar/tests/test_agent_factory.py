@@ -1,8 +1,12 @@
+import httpx
+import pytest
+
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
     TRAVEL_BUTLER_SYSTEM_PROMPT,
     build_chat_model,
     create_travel_butler_agent,
+    load_12306_mcp_tools,
 )
 from travel_planner_agent.schemas import PlanReport
 
@@ -87,6 +91,62 @@ def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_e
     create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
     assert "get_transport_context" in {tool.name for tool in captured["tools"]}
+
+
+def test_load_12306_mcp_tools_uses_prefixed_http_12306_client(monkeypatch):
+    captured = {}
+    remote_tool = object()
+
+    class FakeMCPClient:
+        def __init__(self, connections, *, tool_name_prefix):
+            captured["connections"] = connections
+            captured["tool_name_prefix"] = tool_name_prefix
+
+        async def get_tools(self, *, server_name):
+            captured["server_name"] = server_name
+            return [remote_tool]
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FakeMCPClient)
+
+    assert load_12306_mcp_tools("http://12306.example/mcp") == [remote_tool]
+    assert captured == {
+        "connections": {"12306": {"url": "http://12306.example/mcp", "transport": "http"}},
+        "tool_name_prefix": True,
+        "server_name": "12306",
+    }
+
+
+def test_load_12306_mcp_tools_returns_empty_for_remote_connection_failure(monkeypatch):
+    class FailingMCPClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def get_tools(self, *, server_name):
+            raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FailingMCPClient)
+
+    assert load_12306_mcp_tools("http://12306.example/mcp") == []
+
+
+def test_load_12306_mcp_tools_surfaces_programming_errors(monkeypatch):
+    class BrokenMCPClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def get_tools(self, *, server_name):
+            raise TypeError("unexpected library contract")
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", BrokenMCPClient)
+
+    with pytest.raises(TypeError, match="unexpected library contract"):
+        load_12306_mcp_tools("http://12306.example/mcp")
+
+
+@pytest.mark.asyncio
+async def test_load_12306_mcp_tools_rejects_running_event_loop_before_creating_coroutine():
+    with pytest.raises(RuntimeError, match="running event loop"):
+        load_12306_mcp_tools("http://12306.example/mcp")
 
 
 def test_build_chat_model_uses_configured_langchain_model(monkeypatch):
