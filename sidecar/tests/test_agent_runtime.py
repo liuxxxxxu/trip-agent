@@ -316,14 +316,20 @@ def successful_hotel_messages(
     args: dict[str, object],
     payload: object,
     call_id: str = "hotel-evidence",
+    bind_search_to_request: bool = True,
 ):
+    message_args = dict(args)
+    if tool_name == "hotel_searchHotels" and bind_search_to_request:
+        message_args.setdefault("city", "Hangzhou")
+        message_args.setdefault("checkInDate", "2026-08-10")
+        message_args.setdefault("stayNights", 2)
     return [
         {
             "tool_calls": [
                 {
                     "id": call_id,
                     "name": tool_name,
-                    "args": args,
+                    "args": message_args,
                 }
             ]
         },
@@ -337,11 +343,21 @@ def successful_hotel_messages(
     ]
 
 
+def matching_hotel_search_args(**overrides: object) -> dict[str, object]:
+    args: dict[str, object] = {
+        "city": "Hangzhou",
+        "checkInDate": "2026-08-10",
+        "stayNights": 2,
+    }
+    args.update(overrides)
+    return args
+
+
 def matching_hotel_evidence_messages() -> list[dict[str, object]]:
     return [
         *successful_hotel_messages(
             "hotel_searchHotels",
-            args={"city": "Hangzhou"},
+            args=matching_hotel_search_args(),
             payload={"results": [{"hotelName": "West Lake Hotel"}]},
             call_id="hotel-search",
         ),
@@ -374,7 +390,7 @@ def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
             "messages": [
                 *successful_hotel_messages(
                     "hotel_searchHotels",
-                    args={"city": "Hangzhou"},
+                    args=matching_hotel_search_args(),
                     payload={"hotels": [{"name": "West Lake Hotel"}]},
                     call_id="hotel-search",
                 ),
@@ -407,7 +423,7 @@ def test_live_hotel_evidence_accepts_json_text_content_blocks():
             "messages": [
                 *successful_hotel_messages(
                     "hotel_searchHotels",
-                    args={"city": "Hangzhou"},
+                    args=matching_hotel_search_args(),
                     payload=[
                         {
                             "type": "text",
@@ -490,6 +506,47 @@ def test_live_hotel_evidence_rejects_search_evidence_for_a_different_request(sea
                         args=search_args,
                         payload={"hotels": [{"name": "West Lake Hotel"}]},
                         call_id="hotel-search",
+                        bind_search_to_request=False,
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+@pytest.mark.parametrize(
+    "search_args",
+    [
+        {"checkInDate": "2026-08-10", "stayNights": 2},
+        {"city": "Hangzhou", "stayNights": 2},
+        {"city": "Hangzhou", "checkInDate": "2026-08-10"},
+        {},
+    ],
+    ids=("omitted-place", "omitted-check-in", "omitted-stay-nights", "empty-args"),
+)
+def test_live_hotel_evidence_rejects_search_evidence_with_required_request_args_omitted(
+    search_args,
+):
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args=search_args,
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                        bind_search_to_request=False,
                     ),
                     *successful_hotel_messages(
                         "hotel_getHotelDetail",

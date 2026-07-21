@@ -440,22 +440,19 @@ def _hotel_search_call_matches_request(
         call.args,
         ("place", "city", "destination", "destination_city"),
     )
-    if place is not None and not _hotel_place_matches_request(place, request):
+    if place is None or not _hotel_place_matches_request(place, request):
         return False
 
     check_in_date = _argument_value(
         call.args, ("checkInDate", "check_in_date", "checkIn", "check_in")
     )
-    if (
-        check_in_date is not None
-        and check_in_date != request.departure_date.isoformat()
-    ):
+    if check_in_date != request.departure_date.isoformat():
         return False
 
     stay_nights = _integer_argument_value(
         call.args, ("stayNights", "stay_nights")
     )
-    return stay_nights is None or stay_nights == max(1, trip_days - 1)
+    return stay_nights == max(1, trip_days - 1)
 
 
 def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:

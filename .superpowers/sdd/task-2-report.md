@@ -308,3 +308,29 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 5 focused regressions passed; 52 runtime tests passed; full sidecar
 suite passed with 147 tests.
+
+## Latest Review P1 Required Search-Argument Fix
+
+- Tightened hotel search evidence binding: a successful `hotel_searchHotels`
+  call now qualifies only when it contains a recognized non-empty destination
+  argument that matches the request, a recognized check-in argument matching
+  `departure_date`, and a recognized stay-night argument matching
+  `max(1, trip_days - 1)`.
+- Added regression coverage for omitted place, omitted check-in date, omitted
+  stay nights, and an empty argument object. Each case rejects
+  `realtime_verified=true` hotel evidence.
+- Updated successful hotel-message fixtures to include the required request
+  arguments while retaining the existing hotel identity/detail and 12306 tests.
+
+## Latest Review P1 Required Search-Argument Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_search_evidence_with_required_request_args_omitted -v
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -v
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -v
+```
+
+Results: 4 required-argument regressions passed; 56 runtime tests passed; full
+sidecar suite passed with 151 tests.
