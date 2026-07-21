@@ -434,6 +434,121 @@ def test_live_hotel_evidence_accepts_json_text_content_blocks():
     )
 
 
+def test_live_hotel_evidence_rejects_identity_only_detail_for_claimed_room_and_price():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 900 per night",
+            room_summary="Deluxe room available",
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"place": "Hangzhou"},
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"hotelName": "West Lake Hotel"},
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+@pytest.mark.parametrize(
+    "search_args",
+    [
+        {"place": "Nanjing"},
+        {"place": "Hangzhou", "checkInDate": "2026-08-11"},
+        {"place": "Hangzhou", "stayNights": 1},
+    ],
+)
+def test_live_hotel_evidence_rejects_search_evidence_for_a_different_request(search_args):
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args=search_args,
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            room_summary="Deluxe room available",
+        )
+    ]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"place": "Hangzhou"},
+                    payload=[
+                        {"type": "text", "text": "search metadata"},
+                        {
+                            "type": "text",
+                            "text": '{"results": [{"hotelName": "West Lake Hotel"}]}',
+                        },
+                    ],
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelName": "West Lake Hotel"},
+                    payload=[
+                        {"type": "text", "text": "detail metadata"},
+                        {
+                            "type": "text",
+                            "text": '{"rooms": [{"name": "Deluxe room"}]}',
+                        },
+                    ],
+                    call_id="hotel-detail",
+                ),
+            ]
+        },
+        sample_request(),
+        report,
+    )
+
+
 def test_live_hotel_evidence_rejects_search_only_evidence():
     report = sample_report()
     report.accommodations = [verified_accommodation()]

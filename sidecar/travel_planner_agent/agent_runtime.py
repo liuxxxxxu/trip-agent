@@ -191,17 +191,25 @@ def _has_nonempty_tool_result_payload(message: object) -> bool:
 
 
 def _decode_tool_result_payload(payload: object) -> object:
-    if (
-        isinstance(payload, list)
-        and len(payload) == 1
-        and isinstance(payload[0], dict)
-        and payload[0].get("type") == "text"
-        and isinstance(payload[0].get("text"), str)
-    ):
-        try:
-            return json.loads(payload[0]["text"])
-        except json.JSONDecodeError:
-            pass
+    if isinstance(payload, list):
+        decoded_payloads = []
+        for block in payload:
+            if not (
+                isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            ):
+                continue
+            try:
+                decoded_payloads.append(json.loads(block["text"]))
+            except json.JSONDecodeError:
+                continue
+        if decoded_payloads:
+            return (
+                decoded_payloads[0]
+                if len(decoded_payloads) == 1
+                else decoded_payloads
+            )
     return payload
 
 
@@ -361,14 +369,21 @@ def validate_live_hotel_evidence(
     request: PlanRequest,
     report: PlanReport,
 ) -> None:
-    del request
     verified_accommodations = [
         option for option in report.accommodations if option.realtime_verified
     ]
     if not verified_accommodations:
         return
 
-    search_results = _successful_tool_call_results(agent_output, "hotel_searchHotels")
+    search_results = [
+        (call, result)
+        for call, result in _successful_tool_call_results(
+            agent_output, "hotel_searchHotels"
+        )
+        if _hotel_search_call_matches_request(
+            call, request, report.overview.trip_days
+        )
+    ]
     detail_results = _successful_tool_call_results(
         agent_output, "hotel_getHotelDetail"
     )
@@ -416,6 +431,54 @@ def _normalized_hotel_value(value: object) -> str | None:
         return None
     normalized = "".join(str(value).split()).casefold()
     return normalized or None
+
+
+def _hotel_search_call_matches_request(
+    call: ToolCallEvidence, request: PlanRequest, trip_days: int
+) -> bool:
+    place = _argument_value(
+        call.args,
+        ("place", "city", "destination", "destination_city"),
+    )
+    if place is not None and not _hotel_place_matches_request(place, request):
+        return False
+
+    check_in_date = _argument_value(
+        call.args, ("checkInDate", "check_in_date", "checkIn", "check_in")
+    )
+    if (
+        check_in_date is not None
+        and check_in_date != request.departure_date.isoformat()
+    ):
+        return False
+
+    stay_nights = _integer_argument_value(
+        call.args, ("stayNights", "stay_nights")
+    )
+    return stay_nights is None or stay_nights == max(1, trip_days - 1)
+
+
+def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
+    normalized_place = _normalize_station_or_city(place).casefold()
+    normalized_destination = _normalize_station_or_city(
+        request.destination_city
+    ).casefold()
+    if normalized_place == normalized_destination:
+        return True
+    normalized_freeform = "".join(request.freeform_requirements.split()).casefold()
+    return bool(normalized_freeform) and normalized_place in normalized_freeform
+
+
+def _integer_argument_value(
+    args: dict[str, object], keys: tuple[str, ...]
+) -> int | None:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+    return None
 
 
 _HOTEL_IDENTITY_ID_KEYS = ("hotelId", "hotel_id", "id")
@@ -498,12 +561,19 @@ def _hotel_search_candidate_records(payload: object) -> list[dict[str, object]]:
         except json.JSONDecodeError:
             return []
     if isinstance(payload, list):
-        return [record for record in payload if isinstance(record, dict)]
+        records = []
+        for item in payload:
+            records.extend(_hotel_search_candidate_records(item))
+        return records
     if isinstance(payload, dict):
         for key in ("hotels", "results", "data"):
             records = payload.get(key)
             if isinstance(records, list):
-                return [record for record in records if isinstance(record, dict)]
+                return _hotel_search_candidate_records(records)
+        if _hotel_identity_values(
+            payload, (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
+        ):
+            return [payload]
     return []
 
 
@@ -560,33 +630,117 @@ def _hotel_detail_matches_candidate(
         )
     ]
     if canonical_hotel_id is not None:
-        return _hotel_id_matches(
-            canonical_hotel_id, detail_args
-        ) and _hotel_name_matches_or_is_missing(
-            accommodation.name, detail_args
-        ) and bool(identity_records) and (
-            all(
-                _hotel_identity_aliases_are_consistent(record)
-                and (
-                    not _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
-                    or _hotel_id_matches(canonical_hotel_id, record)
-                )
-                and _hotel_name_matches_or_is_missing(accommodation.name, record)
-                for record in identity_records
+        return (
+            _hotel_detail_payload_supports_report(
+                accommodation, detail_result.payload
             )
-            and any(
-                _hotel_id_matches(canonical_hotel_id, record)
-                for record in identity_records
+            and _hotel_id_matches(canonical_hotel_id, detail_args)
+            and _hotel_name_matches_or_is_missing(accommodation.name, detail_args)
+            and bool(identity_records)
+            and (
+                all(
+                    _hotel_identity_aliases_are_consistent(record)
+                    and (
+                        not _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
+                        or _hotel_id_matches(canonical_hotel_id, record)
+                    )
+                    and _hotel_name_matches_or_is_missing(accommodation.name, record)
+                    for record in identity_records
+                )
+                and any(
+                    _hotel_id_matches(canonical_hotel_id, record)
+                    for record in identity_records
+                )
             )
         )
 
     if not _hotel_name_matches(accommodation.name, detail_args):
         return False
-    return not identity_records or all(
-        _hotel_identity_aliases_are_consistent(record)
-        and _hotel_name_matches_or_is_missing(accommodation.name, record)
-        for record in identity_records
+    return _hotel_detail_payload_supports_report(
+        accommodation, detail_result.payload
+    ) and (
+        not identity_records
+        or all(
+            _hotel_identity_aliases_are_consistent(record)
+            and _hotel_name_matches_or_is_missing(accommodation.name, record)
+            for record in identity_records
+        )
     )
+
+
+def _hotel_detail_payload_supports_report(
+    accommodation, payload: object
+) -> bool:
+    required_categories = {
+        category
+        for category, value in (
+            ("price", accommodation.price_summary),
+            ("room", accommodation.room_summary),
+            ("cancellation", accommodation.cancellation_note),
+        )
+        if value.strip()
+    }
+    if not required_categories:
+        return True
+    return required_categories.issubset(
+        _hotel_detail_data_categories(payload)
+    )
+
+
+def _hotel_detail_data_categories(payload: object) -> set[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return set()
+
+    categories = set()
+    pending = [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                category = _hotel_detail_category_for_key(key)
+                if category is not None and _has_structured_value(child):
+                    categories.add(category)
+                pending.append(child)
+        elif isinstance(value, list):
+            pending.extend(value)
+    return categories
+
+
+def _hotel_detail_category_for_key(key: object) -> str | None:
+    if not isinstance(key, str):
+        return None
+    normalized = key.casefold()
+    if any(
+        token in normalized
+        for token in (
+            "price", "rate", "fare", "cost", "amount", "fee", "tax", "价", "费", "税"
+        )
+    ):
+        return "price"
+    if any(
+        token in normalized
+        for token in (
+            "room", "bed", "availability", "available", "inventory", "房", "可售", "库存"
+        )
+    ):
+        return "room"
+    if any(
+        token in normalized
+        for token in ("cancel", "refund", "policy", "取消", "退", "改")
+    ):
+        return "cancellation"
+    return None
+
+
+def _has_structured_value(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (dict, list)):
+        return bool(value)
+    return value is not None
 
 
 def _message_tool_names(message: object) -> set[str]:

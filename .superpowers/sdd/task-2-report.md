@@ -279,3 +279,32 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 3 focused regressions passed; 47 runtime tests passed; full sidecar
 suite passed with 142 tests.
+
+## Latest Review Follow-up Fixes
+
+- Verified accommodations that report non-empty `price_summary`, `room_summary`,
+  or `cancellation_note` now require corresponding non-empty structured detail
+  payload fields. Identity-only detail payloads cannot support fabricated room,
+  price, or cancellation claims.
+- Successful `hotel_searchHotels` evidence is now request-bound when the tool
+  supplies location, check-in, or stay-night arguments. It rejects a mismatched
+  place, date, or night count while continuing to accept omitted optional args
+  and obvious lodging-area hints from the request.
+- MCP content decoding now scans every text block and retains every valid JSON
+  candidate, allowing metadata text plus structured JSON responses to validate.
+- Added regression coverage for identity-only detail payloads, mismatched search
+  request arguments, and multi-block metadata/JSON content. Existing identity,
+  order, and 12306 tests remain intact.
+
+## Latest Review Follow-up Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_identity_only_detail_for_claimed_room_and_price tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_search_evidence_for_a_different_request tests/test_agent_runtime.py::test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 5 focused regressions passed; 52 runtime tests passed; full sidecar
+suite passed with 147 tests.
