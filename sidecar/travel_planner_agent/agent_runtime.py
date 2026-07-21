@@ -668,8 +668,8 @@ def _hotel_detail_payload_supports_report(
 ) -> bool:
     payload_values = _hotel_detail_scalar_payload_values(payload)
     return all(
-        (normalized_summary := _normalized_hotel_value(summary)) is None
-        or any(normalized_summary in value for value in payload_values)
+        (normalized_summary := _normalized_hotel_value(summary)) is not None
+        and normalized_summary in payload_values
         for summary in (
             accommodation.price_summary,
             accommodation.room_summary,
@@ -701,62 +701,6 @@ def _hotel_detail_scalar_payload_values(payload: object) -> list[str]:
 
     normalized = _normalized_hotel_value(payload)
     return [normalized] if normalized is not None else []
-
-
-def _hotel_detail_data_categories(payload: object) -> set[str]:
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except json.JSONDecodeError:
-            return set()
-
-    categories = set()
-    pending = [payload]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, dict):
-            for key, child in value.items():
-                category = _hotel_detail_category_for_key(key)
-                if category is not None and _has_structured_value(child):
-                    categories.add(category)
-                pending.append(child)
-        elif isinstance(value, list):
-            pending.extend(value)
-    return categories
-
-
-def _hotel_detail_category_for_key(key: object) -> str | None:
-    if not isinstance(key, str):
-        return None
-    normalized = key.casefold()
-    if any(
-        token in normalized
-        for token in (
-            "price", "rate", "fare", "cost", "amount", "fee", "tax", "价", "费", "税"
-        )
-    ):
-        return "price"
-    if any(
-        token in normalized
-        for token in (
-            "room", "bed", "availability", "available", "inventory", "房", "可售", "库存"
-        )
-    ):
-        return "room"
-    if any(
-        token in normalized
-        for token in ("cancel", "refund", "policy", "取消", "退", "改")
-    ):
-        return "cancellation"
-    return None
-
-
-def _has_structured_value(value: object) -> bool:
-    if isinstance(value, str):
-        return bool(value.strip())
-    if isinstance(value, (dict, list)):
-        return bool(value)
-    return value is not None
 
 
 def _message_tool_names(message: object) -> set[str]:

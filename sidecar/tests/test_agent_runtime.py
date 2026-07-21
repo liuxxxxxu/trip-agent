@@ -307,6 +307,9 @@ def verified_accommodation() -> AccommodationOption:
         name="West Lake Hotel",
         reason="Live option",
         realtime_verified=True,
+        price_summary="CNY 350 including tax",
+        room_summary="Deluxe room available",
+        cancellation_note="Free cancellation before 18:00",
     )
 
 
@@ -364,7 +367,11 @@ def matching_hotel_evidence_messages() -> list[dict[str, object]]:
         *successful_hotel_messages(
             "hotel_getHotelDetail",
             args={"hotelName": "West Lake Hotel"},
-            payload={"rooms": [{"name": "Deluxe room"}]},
+            payload={
+                "price": "CNY 350 including tax",
+                "rooms": ["Deluxe room available"],
+                "cancellationPolicy": "Free cancellation before 18:00",
+            },
             call_id="hotel-detail",
         ),
     ]
@@ -401,7 +408,9 @@ def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
                         "data": {
                             "hotel": {
                                 "hotelName": "West Lake Hotel",
-                                "rooms": [{"name": "Deluxe room"}],
+                                "price": "CNY 350 including tax",
+                                "rooms": ["Deluxe room available"],
+                                "cancellationPolicy": "Free cancellation before 18:00",
                             }
                         }
                     },
@@ -438,7 +447,7 @@ def test_live_hotel_evidence_accepts_json_text_content_blocks():
                     payload=[
                         {
                             "type": "text",
-                            "text": '{"rooms": [{"name": "Deluxe room"}]}',
+                            "text": '{"price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
                         }
                     ],
                     call_id="hotel-detail",
@@ -503,7 +512,11 @@ def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
                 *successful_hotel_messages(
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
-                    payload={"rooms": [{"name": "Deluxe room"}]},
+                    payload={
+                        "price": "CNY 350 including tax",
+                        "rooms": ["Deluxe room available"],
+                        "cancellationPolicy": "Free cancellation before 18:00",
+                    },
                     call_id="hotel-detail",
                 ),
             ]
@@ -511,6 +524,55 @@ def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
         request,
         report,
     )
+
+
+@pytest.mark.parametrize(
+    "summary_field", ("price_summary", "room_summary", "cancellation_note")
+)
+def test_live_hotel_evidence_rejects_verified_accommodation_with_empty_detail_summary(
+    summary_field,
+):
+    report = sample_report()
+    summaries = {
+        "price_summary": "CNY 350 including tax",
+        "room_summary": "Deluxe room available",
+        "cancellation_note": "Free cancellation before 18:00",
+    }
+    summaries[summary_field] = ""
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            **summaries,
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args=matching_hotel_search_args(),
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
 
 
 @pytest.mark.parametrize(
@@ -596,6 +658,64 @@ def test_live_hotel_evidence_rejects_detail_summaries_found_only_in_property_nam
                         "hotel_getHotelDetail",
                         args={"hotelName": "West Lake Hotel"},
                         payload=detail_payload,
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+@pytest.mark.parametrize(
+    ("summary_field", "summary", "detail_payload"),
+    [
+        ("price_summary", "CNY 350", {"price": "CNY 3500"}),
+        (
+            "cancellation_note",
+            "Refundable",
+            {"cancellationPolicy": "Non-refundable"},
+        ),
+    ],
+)
+def test_live_hotel_evidence_rejects_detail_summary_substring_matches(
+    summary_field, summary, detail_payload
+):
+    report = sample_report()
+    summaries = {
+        "price_summary": "CNY 350 including tax",
+        "room_summary": "Deluxe room available",
+        "cancellation_note": "Free cancellation before 18:00",
+    }
+    summaries[summary_field] = summary
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            **summaries,
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args=matching_hotel_search_args(),
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                            **detail_payload,
+                        },
                         call_id="hotel-detail",
                     ),
                 ]
@@ -710,7 +830,11 @@ def test_live_hotel_evidence_rejects_search_evidence_with_required_request_args_
                     *successful_hotel_messages(
                         "hotel_getHotelDetail",
                         args={"hotelName": "West Lake Hotel"},
-                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                        },
                         call_id="hotel-detail",
                     ),
                 ]
@@ -727,7 +851,9 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
             name="West Lake Hotel",
             reason="Live option",
             realtime_verified=True,
+            price_summary="CNY 350 including tax",
             room_summary="Deluxe room",
+            cancellation_note="Free cancellation before 18:00",
         )
     ]
 
@@ -753,7 +879,11 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
                         {"type": "text", "text": "detail metadata"},
                         {
                             "type": "text",
-                            "text": '{"rooms": [{"name": "Deluxe room"}]}',
+                            "text": (
+                                '{"price": "CNY 350 including tax", '
+                                '"rooms": ["Deluxe room"], '
+                                '"cancellationPolicy": "Free cancellation before 18:00"}'
+                            ),
                         },
                     ],
                     call_id="hotel-detail",
@@ -871,6 +1001,9 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
             hotel_id="hotel-123",
             reason="Live option",
             realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
         )
     ]
 
@@ -888,7 +1021,9 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
                     args={"hotelId": "hotel-123"},
                     payload={
                         "hotelId": "hotel-123",
-                        "rooms": [{"name": "Deluxe room"}],
+                        "price": "CNY 350 including tax",
+                        "rooms": ["Deluxe room available"],
+                        "cancellationPolicy": "Free cancellation before 18:00",
                     },
                     call_id="hotel-detail",
                 ),

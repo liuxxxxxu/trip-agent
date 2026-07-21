@@ -250,6 +250,32 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 45 runtime tests passed; full sidecar suite passed with 139 tests.
 
+## Summary Evidence Hardening Fix
+
+- `realtime_verified=true` accommodations now require non-empty
+  `price_summary`, `room_summary`, and `cancellation_note`; each must exactly
+  equal a decoded detail-payload scalar after whitespace/case normalization.
+- Replaced substring containment so `Refundable` cannot match
+  `Non-refundable`, and `CNY 350` cannot match `CNY 3500`.
+- Added regressions for each empty summary field, both false positives, and
+  retained the positive copied-value case. Updated existing verified fixtures
+  with matching detail values to preserve the prior hotel-evidence coverage.
+- Removed unused `_hotel_detail_data_categories`,
+  `_hotel_detail_category_for_key`, and `_has_structured_value` helpers.
+- Updated the hotel prompt to require all three exact detail values for a
+  verified accommodation. 12306 behavior is unchanged.
+
+## Summary Evidence Hardening Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 69 runtime tests passed; full sidecar suite passed with 165 tests.
+
 ## Latest Review P1 Fixes
 
 - Updated the hotel prompt contract: `realtime_verified=true` now requires
