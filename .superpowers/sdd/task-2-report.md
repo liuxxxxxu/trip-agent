@@ -224,3 +224,28 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 44 runtime tests passed; full sidecar suite passed with 138 tests.
+
+## Deep Detail Identity and Specification Clarification Fix
+
+- Detail payload identity traversal now walks the full nested JSON structure.
+  It validates identity-bearing hotel records at every depth while excluding
+  unrelated nested objects such as room records that only use a generic `name`
+  field.
+- Added a regression proving that a detail payload of
+  `{hotelId: "selected-1", data: {hotel: {hotelName: "Other Hotel"}}}` is
+  rejected when the report claims `West Lake Hotel`.
+- Clarified the design specification: `realtime_verified=true` requires both
+  matching `hotel_searchHotels` and subsequent matching `hotel_getHotelDetail`
+  evidence. Search-only evidence may remain only as non-real-time or partial
+  guidance.
+
+## Deep Detail Identity Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 45 runtime tests passed; full sidecar suite passed with 139 tests.

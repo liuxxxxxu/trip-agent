@@ -815,6 +815,50 @@ def test_live_hotel_evidence_rejects_nested_wrong_detail_name_for_canonical_hote
         )
 
 
+def test_live_hotel_evidence_rejects_deeply_nested_wrong_detail_name():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            hotel_id="selected-1",
+            reason="Live option",
+            realtime_verified=True,
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload={
+                            "hotels": [
+                                {
+                                    "hotelId": "selected-1",
+                                    "name": "West Lake Hotel",
+                                }
+                            ]
+                        },
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelId": "selected-1"},
+                        payload={
+                            "hotelId": "selected-1",
+                            "data": {"hotel": {"hotelName": "Other Hotel"}},
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
 def test_live_hotel_evidence_rejects_verified_accommodation_without_successful_hotel_evidence():
     report = sample_report()
     report.accommodations = [verified_accommodation()]

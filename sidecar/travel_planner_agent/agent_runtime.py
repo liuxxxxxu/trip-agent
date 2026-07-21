@@ -498,18 +498,35 @@ def _hotel_detail_identity_records(payload: object) -> list[dict[str, object]]:
             payload = json.loads(payload)
         except json.JSONDecodeError:
             return []
-    if isinstance(payload, list):
-        return [record for record in payload if isinstance(record, dict)]
-    if not isinstance(payload, dict):
-        return []
 
-    records = [payload]
-    data = payload.get("data")
-    if isinstance(data, dict):
-        records.append(data)
-    elif isinstance(data, list):
-        records.extend(record for record in data if isinstance(record, dict))
+    records: list[dict[str, object]] = []
+    pending: list[tuple[object, tuple[str, ...]]] = [(payload, ())]
+    while pending:
+        value, path = pending.pop()
+        if isinstance(value, dict):
+            if _hotel_detail_record_has_identity(value, path):
+                records.append(value)
+            pending.extend(
+                (child, (*path, key))
+                for key, child in value.items()
+            )
+        elif isinstance(value, list):
+            pending.extend((child, path) for child in value)
     return records
+
+
+def _hotel_detail_record_has_identity(
+    record: dict[str, object], path: tuple[str, ...]
+) -> bool:
+    return (
+        not path
+        or path == ("data",)
+        or any(
+            key in record
+            for key in ("hotelId", "hotel_id", "hotelName", "hotel_name")
+        )
+        or any("hotel" in key.casefold() for key in path)
+    )
 
 
 def _hotel_detail_matches_candidate(

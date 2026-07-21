@@ -119,8 +119,10 @@ The system prompt adds a hotel evidence section:
    available.
 5. Fill `price_summary`, `room_summary`, and `cancellation_note` from real MCP
    search/detail evidence.
-6. Set `realtime_verified=true` only when the hotel recommendation is grounded
-   in successful hotel MCP search or detail data.
+6. Set `realtime_verified=true` only when the hotel recommendation has matching
+   successful `hotel_searchHotels` evidence followed by matching successful
+   `hotel_getHotelDetail` evidence. Search-only results may be retained only as
+   non-real-time or partial guidance.
 
 The model must not invent hotel names, prices, room names, cancellation rules,
 or availability. If only area-level fallback is available, the report should
@@ -183,9 +185,9 @@ report page. No app-level route or Tauri navigation change is needed.
 - Hotel MCP connection failure: continue plan generation with fallback lodging
   guidance.
 - Hotel search empty: return area-level lodging advice rather than fake hotels.
-- Hotel detail failure after successful search: keep the searched hotel only if
-  search supplied enough real-time information to be useful; otherwise downgrade
-  the item to non-real-time guidance.
+- Hotel detail failure after successful search: retain the searched hotel only
+  as non-real-time or partial guidance; it must not be marked
+  `realtime_verified=true`.
 - Partial room data: show available fields and leave unavailable summaries empty
   or explicitly described as unavailable. Do not convert missing details into
   invented prose.
