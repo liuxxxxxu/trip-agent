@@ -79,6 +79,143 @@ def test_fetch_hefeng_forecast_uses_requests_and_parses_daily_forecast(monkeypat
     ]
 
 
+def test_fetch_hefeng_forecast_adds_https_scheme_when_host_is_bare_domain(monkeypatch):
+    captured = {}
+
+    def fake_get(url, params=None, timeout=None):
+        captured["url"] = url
+        return _FakeResponse({"daily": []})
+
+    monkeypatch.setattr("travel_planner_agent.tools.weather.requests.get", fake_get)
+
+    fetch_hefeng_forecast(
+        "Nanjing",
+        ServiceConfig(hefeng_key="secret", hefeng_host="n663yycj3p.re.qweatherapi.com"),
+    )
+
+    assert captured["url"] == "https://n663yycj3p.re.qweatherapi.com/v7/weather/3d"
+
+
+def test_fetch_hefeng_forecast_falls_back_to_baidu_coordinates(monkeypatch):
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append((url, params))
+        if "geocoding/v3" in url:
+            return _FakeResponse(
+                {
+                    "status": 0,
+                    "result": {"location": {"lng": 118.8024, "lat": 32.0646}},
+                }
+            )
+        if params["location"] == "Nanjing":
+            return _FakeResponse({"error": {"invalidParams": ["location"]}})
+        return _FakeResponse(
+            {
+                "daily": [
+                    {
+                        "fxDate": "2026-07-21",
+                        "textDay": "Cloudy",
+                        "tempMax": "31",
+                        "tempMin": "25",
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr("travel_planner_agent.tools.weather.requests.get", fake_get)
+
+    forecast = fetch_hefeng_forecast(
+        "Nanjing",
+        ServiceConfig(
+            hefeng_key="weather-secret",
+            hefeng_host="weather.example",
+            baidu_ak="baidu-secret",
+        ),
+    )
+
+    assert calls[0][1]["location"] == "Nanjing"
+    assert calls[1][0] == "https://api.map.baidu.com/geocoding/v3/"
+    assert calls[1][1]["address"] == "Nanjing"
+    assert calls[2][1]["location"] == "118.8024,32.0646"
+    assert forecast == [
+        {
+            "date": "2026-07-21",
+            "text": "Cloudy",
+            "temp_max": "31",
+            "temp_min": "25",
+        }
+    ]
+
+
+def test_fetch_hefeng_forecast_selects_forecast_days_from_trip_dates(monkeypatch):
+    captured_urls = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_urls.append(url)
+        return _FakeResponse(
+            {
+                "daily": [
+                    {"fxDate": "2026-07-21", "textDay": "Cloudy"},
+                    {"fxDate": "2026-07-22", "textDay": "Rain"},
+                    {"fxDate": "2026-07-23", "textDay": "Sunny"},
+                    {"fxDate": "2026-07-24", "textDay": "Cloudy"},
+                    {"fxDate": "2026-07-25", "textDay": "Rain"},
+                    {"fxDate": "2026-07-26", "textDay": "Sunny"},
+                ]
+            }
+        )
+
+    monkeypatch.setattr("travel_planner_agent.tools.weather.requests.get", fake_get)
+
+    fetch_hefeng_forecast(
+        "Nanjing",
+        ServiceConfig(hefeng_key="secret", hefeng_host="weather.example"),
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 26),
+        today=date(2026, 7, 21),
+    )
+
+    assert captured_urls[0] == "https://weather.example/v7/weather/7d"
+
+
+def test_fetch_hefeng_forecast_uses_15_day_endpoint_for_longer_forecast_window(monkeypatch):
+    captured_urls = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_urls.append(url)
+        return _FakeResponse({"daily": []})
+
+    monkeypatch.setattr("travel_planner_agent.tools.weather.requests.get", fake_get)
+
+    fetch_hefeng_forecast(
+        "Nanjing",
+        ServiceConfig(hefeng_key="secret", hefeng_host="weather.example"),
+        departure_date=date(2026, 7, 30),
+        return_date=date(2026, 8, 2),
+        today=date(2026, 7, 21),
+    )
+
+    assert captured_urls[0] == "https://weather.example/v7/weather/15d"
+
+
+def test_fetch_hefeng_forecast_skips_provider_when_trip_exceeds_15_day_window(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.weather.requests.get",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not call requests.get")),
+    )
+
+    forecast = fetch_hefeng_forecast(
+        "Nanjing",
+        ServiceConfig(hefeng_key="secret", hefeng_host="weather.example"),
+        departure_date=date(2026, 8, 10),
+        return_date=date(2026, 8, 12),
+        today=date(2026, 7, 21),
+    )
+
+    assert forecast == []
+
+
 def test_fetch_hefeng_forecast_returns_empty_list_when_config_missing(monkeypatch):
     monkeypatch.setattr(
         "travel_planner_agent.tools.weather.requests.get",
@@ -168,9 +305,11 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fail
 def test_weather_tool_wrapper_delegates_and_returns_section(monkeypatch):
     called = {}
 
-    def fake_fetch(destination_city, config):
+    def fake_fetch(destination_city, config, *, departure_date=None, return_date=None):
         called["destination_city"] = destination_city
         called["config"] = config
+        called["departure_date"] = departure_date
+        called["return_date"] = return_date
         return [{"date": "2026-08-10", "text": "Sunny"}]
 
     monkeypatch.setattr("travel_planner_agent.tools.weather.fetch_hefeng_forecast", fake_fetch)
@@ -189,6 +328,8 @@ def test_weather_tool_wrapper_delegates_and_returns_section(monkeypatch):
 
     assert called["destination_city"] == "Hangzhou"
     assert isinstance(called["config"], ServiceConfig)
+    assert called["departure_date"] == date(2026, 8, 10)
+    assert called["return_date"] == date(2026, 8, 12)
     assert isinstance(section, WeatherSection)
     assert section.mode == "seasonal_guidance"
 

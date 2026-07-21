@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from typing import Any
+
+from travel_planner_agent.agent_factory import _load_12306_mcp_tools
+from travel_planner_agent.config import ServiceConfig
+from travel_planner_agent.schemas import PlanRequest, TransportOption
+
+
+def _mcp_text_payload(result: object) -> dict[str, Any] | None:
+    if not isinstance(result, list) or not result:
+        return None
+    first = result[0]
+    if not isinstance(first, dict):
+        return None
+    text = first.get("text")
+    if not isinstance(text, str):
+        return None
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _has_available_seat(train: dict[str, Any]) -> bool:
+    seats = train.get("seats")
+    if not isinstance(seats, dict):
+        return False
+    return any(str(value).strip() not in {"", "无", "--"} for value in seats.values())
+
+
+def _duration_minutes(duration: str) -> int:
+    hours, _, minutes = duration.partition(":")
+    if hours.isdigit() and minutes.isdigit():
+        return int(hours) * 60 + int(minutes)
+    return 24 * 60
+
+
+def _window_distance(start_time: str, start: str, end: str) -> int:
+    if start <= start_time <= end:
+        return 0
+    hour, minute = (int(part) for part in start_time.split(":", 1))
+    value = hour * 60 + minute
+    start_hour, start_minute = (int(part) for part in start.split(":", 1))
+    end_hour, end_minute = (int(part) for part in end.split(":", 1))
+    return min(abs(value - (start_hour * 60 + start_minute)), abs(value - (end_hour * 60 + end_minute)))
+
+
+def _select_trains(
+    trains: list[dict[str, Any]],
+    *,
+    window_start: str,
+    window_end: str,
+) -> list[tuple[dict[str, Any], bool]]:
+    candidates = [
+        train
+        for train in trains
+        if isinstance(train.get("train_no"), str)
+        and isinstance(train.get("start_time"), str)
+        and isinstance(train.get("arrive_time"), str)
+        and isinstance(train.get("duration"), str)
+        and _has_available_seat(train)
+    ]
+    ranked = sorted(
+        candidates,
+        key=lambda train: (
+            _window_distance(str(train["start_time"]), window_start, window_end),
+            0 if str(train["train_no"]).startswith(("G", "D", "C")) else 1,
+            _duration_minutes(str(train["duration"])),
+        ),
+    )
+    return [
+        (train, not (window_start <= str(train["start_time"]) <= window_end))
+        for train in ranked[:3]
+    ]
+
+
+def _seat_summary(seats: object) -> str:
+    if not isinstance(seats, dict) or not seats:
+        return "余票信息可用，席别详情请以12306为准"
+    available = [
+        f"{seat}: {count}"
+        for seat, count in seats.items()
+        if str(count).strip() not in {"", "无", "--"}
+    ]
+    return "；".join(available[:4]) or "当前席别暂无可售余票"
+
+
+def _price_summary(price_payload: dict[str, Any] | None, train_code: str) -> str:
+    rows = price_payload.get("data") if isinstance(price_payload, dict) else None
+    if not isinstance(rows, list):
+        return "实时票价未返回，请以12306为准"
+    for row in rows:
+        if not isinstance(row, dict) or row.get("train_code") != train_code:
+            continue
+        prices = row.get("prices")
+        if isinstance(prices, dict) and prices:
+            return "；".join(f"{seat}: {price}元" for seat, price in list(prices.items())[:3])
+    return "实时票价未返回，请以12306为准"
+
+
+async def _fetch_direction(
+    tools: dict[str, object],
+    *,
+    direction: str,
+    from_city: str,
+    to_city: str,
+    travel_date: str,
+    window_start: str,
+    window_end: str,
+) -> list[TransportOption]:
+    ticket_tool = tools.get("12306_query-tickets")
+    price_tool = tools.get("12306_query-ticket-price")
+    if ticket_tool is None or price_tool is None:
+        return []
+    ticket_result = await ticket_tool.ainvoke(
+        {"from_station": from_city, "to_station": to_city, "train_date": travel_date}
+    )
+    ticket_payload = _mcp_text_payload(ticket_result)
+    trains = ticket_payload.get("trains") if isinstance(ticket_payload, dict) else None
+    if not isinstance(trains, list):
+        return []
+
+    options = []
+    for train, outside_window in _select_trains(
+        trains,
+        window_start=window_start,
+        window_end=window_end,
+    ):
+        train_code = str(train["train_no"])
+        ticket_from_station = str(train.get("from_station") or from_city)
+        ticket_to_station = str(train.get("to_station") or to_city)
+        price_payload = _mcp_text_payload(
+            await price_tool.ainvoke(
+                {
+                    "from_station": ticket_from_station,
+                    "to_station": ticket_to_station,
+                    "train_date": travel_date,
+                    "train_code": train_code,
+                }
+            )
+        )
+        options.append(
+            TransportOption(
+                direction=direction,
+                train_no=train_code,
+                departure_station=ticket_from_station,
+                arrival_station=ticket_to_station,
+                departure_time=str(train["start_time"]),
+                arrival_time=str(train["arrive_time"]),
+                duration=str(train["duration"]),
+                seat_summary=_seat_summary(train.get("seats")),
+                price_summary=_price_summary(price_payload, train_code),
+                reason=(
+                    f"12306实时返回车次，出发时间{train['start_time']}"
+                    f"{'为时段外备选，' if outside_window else '在请求窗口内，'}"
+                    "按可售席别、车次类型和耗时排序。"
+                ),
+                realtime_verified=True,
+                outside_requested_time_window=outside_window,
+            )
+        )
+    return options
+
+
+async def _fetch_live_transport_options_async(
+    request: PlanRequest,
+    config: ServiceConfig,
+) -> list[TransportOption]:
+    tools = {
+        tool.name: tool
+        for tool in await _load_12306_mcp_tools(config.mcp_12306_url)
+        if isinstance(getattr(tool, "name", None), str)
+    }
+    outbound = await _fetch_direction(
+        tools,
+        direction="outbound",
+        from_city=request.departure_city,
+        to_city=request.destination_city,
+        travel_date=request.departure_date.isoformat(),
+        window_start=request.outbound_departure_time_start,
+        window_end=request.outbound_departure_time_end,
+    )
+    returning = await _fetch_direction(
+        tools,
+        direction="return",
+        from_city=request.destination_city,
+        to_city=request.departure_city,
+        travel_date=request.return_date.isoformat(),
+        window_start=request.return_departure_time_start,
+        window_end=request.return_departure_time_end,
+    )
+    return outbound + returning
+
+
+def fetch_live_transport_options(
+    request: PlanRequest,
+    config: ServiceConfig,
+    progress: Callable[[str, str], None] | None = None,
+) -> list[TransportOption]:
+    if progress is not None:
+        progress("transport", "Querying live 12306 ticket and fare candidates.")
+    try:
+        return asyncio.run(_fetch_live_transport_options_async(request, config))
+    except Exception as exc:
+        if progress is not None:
+            progress("transport", f"Live 12306 transport query unavailable: {exc}")
+        return []

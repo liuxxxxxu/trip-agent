@@ -5,6 +5,7 @@ from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
     TRAVEL_BUTLER_SYSTEM_PROMPT,
     build_chat_model,
+    build_plan_report_checkpointer,
     create_travel_butler_agent,
     load_12306_mcp_tools,
 )
@@ -36,6 +37,20 @@ def test_middleware_allows_ticket_and_price_evidence_calls():
     assert build_travel_butler_middleware()[0].run_limit == 16
 
 
+def test_plan_report_checkpointer_allows_plan_report_msgpack_deserialization(monkeypatch):
+    captured = {}
+
+    class FakeMemorySaver:
+        def with_allowlist(self, allowlist):
+            captured["allowlist"] = allowlist
+            return "checkpointer"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", FakeMemorySaver)
+
+    assert build_plan_report_checkpointer() == "checkpointer"
+    assert captured["allowlist"] == [PlanReport]
+
+
 def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
     captured = {}
     fake_model = object()
@@ -43,7 +58,10 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: fake_model)
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ("limits",))
-    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: "memory")
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.build_plan_report_checkpointer",
+        lambda: "memory",
+    )
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
 
     def fake_create_agent(**kwargs):
@@ -77,7 +95,10 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ())
-    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.build_plan_report_checkpointer",
+        lambda: object(),
+    )
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [remote_tool])
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",
@@ -97,7 +118,10 @@ def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_e
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_travel_butler_middleware", lambda: ())
-    monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", lambda: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.build_plan_report_checkpointer",
+        lambda: object(),
+    )
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",

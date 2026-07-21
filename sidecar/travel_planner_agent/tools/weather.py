@@ -61,21 +61,89 @@ def _is_iso_date(value: str) -> bool:
     return True
 
 
-def fetch_hefeng_forecast(destination_city: str, config: ServiceConfig) -> list[dict[str, str]]:
+def fetch_hefeng_forecast(
+    destination_city: str,
+    config: ServiceConfig,
+    *,
+    departure_date: date | None = None,
+    return_date: date | None = None,
+    today: date | None = None,
+) -> list[dict[str, str]]:
     if not config.hefeng_key or not config.hefeng_host:
         return []
 
+    host = config.hefeng_host.rstrip("/")
+    if not host.startswith(("http://", "https://")):
+        host = f"https://{host}"
+    forecast_days = _forecast_days_for_trip(departure_date, return_date, today or date.today())
+    if forecast_days is None:
+        return []
+
+    payload = _fetch_hefeng_payload(host, destination_city, config.hefeng_key, forecast_days)
+    if not _daily_items(payload) and config.baidu_ak:
+        if coordinates := _fetch_baidu_coordinates(destination_city, config.baidu_ak):
+            payload = _fetch_hefeng_payload(host, coordinates, config.hefeng_key, forecast_days)
+
+    daily_items = _daily_items(payload)
+    return _parse_daily_forecasts(daily_items)
+
+
+def _forecast_days_for_trip(
+    departure_date: date | None,
+    return_date: date | None,
+    today: date,
+) -> int | None:
+    if departure_date is None or return_date is None:
+        return 3
+    days_until_return = (return_date - today).days + 1
+    if days_until_return <= 3:
+        return 3
+    if days_until_return <= 7:
+        return 7
+    if days_until_return <= 15:
+        return 15
+    return None
+
+
+def _fetch_hefeng_payload(host: str, location: str, key: str, forecast_days: int) -> dict[str, object] | None:
     try:
         response = requests.get(
-            f"{config.hefeng_host.rstrip('/')}/v7/weather/3d",
-            params={"location": destination_city, "key": config.hefeng_key},
+            f"{host}/v7/weather/{forecast_days}d",
+            params={"location": location, "key": key},
             timeout=20,
         )
         response.raise_for_status()
         payload = response.json()
     except Exception:
-        return []
+        return None
+    return payload if isinstance(payload, dict) else None
 
+
+def _fetch_baidu_coordinates(destination_city: str, ak: str) -> str | None:
+    try:
+        response = requests.get(
+            "https://api.map.baidu.com/geocoding/v3/",
+            params={"address": destination_city, "output": "json", "ak": ak},
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("status") != 0:
+        return None
+    result = payload.get("result")
+    location = result.get("location") if isinstance(result, dict) else None
+    if not isinstance(location, dict):
+        return None
+    lng = location.get("lng")
+    lat = location.get("lat")
+    if lng is None or lat is None:
+        return None
+    return f"{lng},{lat}"
+
+
+def _daily_items(payload: dict[str, object] | None) -> list[dict[str, object]]:
     daily_items: list[dict[str, object]] = []
     if isinstance(payload, dict):
         daily = payload.get("daily")
@@ -87,7 +155,10 @@ def fetch_hefeng_forecast(destination_city: str, config: ServiceConfig) -> list[
                 nested_daily = data.get("daily")
                 if isinstance(nested_daily, list):
                     daily_items = [item for item in nested_daily if isinstance(item, dict)]
+    return daily_items
 
+
+def _parse_daily_forecasts(daily_items: list[dict[str, object]]) -> list[dict[str, str]]:
     forecasts: list[dict[str, str]] = []
     for item in daily_items:
         summary: dict[str, str] = {
@@ -112,7 +183,12 @@ def get_weather_context(
     return_date: date,
 ) -> WeatherSection:
     """Return normalized weather context for a destination and travel window."""
-    forecast_days = fetch_hefeng_forecast(destination_city, load_service_config())
+    forecast_days = fetch_hefeng_forecast(
+        destination_city,
+        load_service_config(),
+        departure_date=departure_date,
+        return_date=return_date,
+    )
     return build_weather_section(
         destination_city=destination_city,
         departure_date=departure_date,

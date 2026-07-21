@@ -22,6 +22,9 @@
   },
   "bundle": {
     "active": true,
+    "icon": [
+      "icons/icon.ico"
+    ],
     "resources": {
       "../../../sidecar/travel_planner_agent": "sidecar/travel_planner_agent",
       "../../../ref_info/travel_guide.xlsx": "ref_info/travel_guide.xlsx"

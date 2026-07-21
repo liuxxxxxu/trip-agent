@@ -12,24 +12,30 @@ const returnTransport = computed(() => props.transport.filter((item) => item.dir
 <template>
   <section aria-label="交通与住宿决策">
     <h2>往返交通</h2>
-    <div v-for="([direction, items]) in [['outbound', outboundTransport], ['return', returnTransport]] as const" :key="direction">
-      <h3>{{ transportLabel(direction) }}车次</h3>
-      <div class="decision-grid">
-        <article v-for="(item, index) in items" :key="`transport-${direction}-${item.train_no || 'unknown'}-${index}`" :data-testid="`transport-${direction}`" class="decision-card">
-          <p class="card-kicker">{{ transportLabel(direction) }}</p>
-          <h3>{{ item.departure_station }} → {{ item.arrival_station }}</h3>
-          <p>{{ item.departure_time }} 出发 · {{ item.arrival_time }} 抵达</p>
-          <dl>
-            <div><dt>耗时</dt><dd>{{ item.duration }}</dd></div>
-            <div><dt>座席</dt><dd>{{ item.seat_summary }}</dd></div>
-            <div><dt>参考票价</dt><dd>{{ item.price_summary }}</dd></div>
-          </dl>
-          <p v-if="item.train_no">参考车次：{{ item.train_no }}</p>
-          <p v-if="item.outside_requested_time_window">时段外备选</p>
-          <p class="card-reason">{{ item.reason }}</p>
-        </article>
-        <p v-if="items.length === 0" class="decision-card">暂未获得{{ transportLabel(direction) }}车次</p>
-      </div>
+    <div class="decision-grid">
+      <article
+        v-for="([direction, items]) in [['outbound', outboundTransport], ['return', returnTransport]] as const"
+        :key="direction"
+        :data-testid="`transport-${direction}`"
+        class="decision-card"
+      >
+        <p class="card-kicker">{{ transportLabel(direction) }}</p>
+        <h3>{{ transportLabel(direction) }}车票候选</h3>
+        <ol v-if="items.length" class="ticket-list">
+          <li v-for="(item, index) in items" :key="`transport-${direction}-${item.train_no || 'unknown'}-${index}`" class="ticket-row">
+            <div class="ticket-route">
+              <strong>{{ item.departure_station }} → {{ item.arrival_station }}</strong>
+              <span>{{ item.train_no }}</span>
+            </div>
+            <dl class="ticket-meta">
+              <div><dt>时间</dt><dd>{{ item.departure_time }} → {{ item.arrival_time }}</dd></div>
+              <div><dt>耗时</dt><dd>{{ item.duration }}</dd></div>
+              <div><dt>票价</dt><dd>{{ item.price_summary }}</dd></div>
+            </dl>
+          </li>
+        </ol>
+        <p v-else>暂未获得{{ transportLabel(direction) }}车次</p>
+      </article>
     </div>
 
     <h2>住宿建议</h2>

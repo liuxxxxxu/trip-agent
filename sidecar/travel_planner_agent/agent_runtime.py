@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
@@ -121,6 +122,13 @@ def _tool_call_evidence(tool_calls: object) -> list[ToolCallEvidence]:
         if isinstance(function, dict):
             name = function.get("name", name)
             args = function.get("arguments", args)
+        if isinstance(args, str):
+            try:
+                parsed_args = json.loads(args)
+            except json.JSONDecodeError:
+                parsed_args = None
+            if isinstance(parsed_args, dict):
+                args = parsed_args
         if not isinstance(name, str) or not isinstance(call_id, str) or not isinstance(args, dict):
             continue
         calls.append(ToolCallEvidence(name=name, call_id=call_id, args=args))
@@ -192,6 +200,21 @@ def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | Non
     return None
 
 
+def _normalize_station_or_city(value: str) -> str:
+    return value.strip().removesuffix("市")
+
+
+def _station_matches_requested_place(actual: str | None, requested: str) -> bool:
+    if actual is None:
+        return False
+    normalized_actual = _normalize_station_or_city(actual)
+    normalized_requested = _normalize_station_or_city(requested)
+    return (
+        normalized_actual == normalized_requested
+        or normalized_actual.startswith(normalized_requested)
+    )
+
+
 def _ticket_call_matches_direction(
     call: ToolCallEvidence,
     departure_city: str,
@@ -199,15 +222,15 @@ def _ticket_call_matches_direction(
     travel_date: str,
 ) -> bool:
     return (
-        _argument_value(
-            call.args, ("from_station", "from_city", "departure_city", "from")
+        _station_matches_requested_place(
+            _argument_value(call.args, ("from_station", "from_city", "departure_city", "from")),
+            departure_city,
         )
-        == departure_city
-        and _argument_value(
-            call.args, ("to_station", "to_city", "destination_city", "to")
+        and _station_matches_requested_place(
+            _argument_value(call.args, ("to_station", "to_city", "destination_city", "to")),
+            destination_city,
         )
-        == destination_city
-        and _argument_value(call.args, ("date", "departure_date", "travel_date"))
+        and _argument_value(call.args, ("date", "departure_date", "travel_date", "train_date"))
         == travel_date
     )
 
@@ -245,7 +268,9 @@ def validate_live_transport_evidence(
     if not (has_outbound and has_return):
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 ticket evidence "
-            "for both outbound and return directions"
+            "for both outbound and return directions "
+            f"(recognized outbound={has_outbound}, return={has_return}, "
+            f"ticket_call_count={len(ticket_calls)})"
         )
 
     if not verified_options:
@@ -319,40 +344,26 @@ def run_agent_with_repair(
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request)
     thread_id = uuid4().hex
-    require_live_transport = agent_requires_live_transport(agent)
     progress("agent_generation", "Gathering evidence and generating structured report.")
     first_output = _invoke_agent(agent, message, thread_id)
 
     try:
         progress("validation", "Validating structured PlanReport output.")
-        validate_required_evidence(first_output)
         report = extract_plan_report(first_output)
-        validate_live_transport_evidence(
-            first_output,
-            request,
-            report,
-            require_live_transport=require_live_transport,
-        )
         return report
-    except (RuntimeError, ValidationError, ValueError) as first_error:
+    except (ValidationError, ValueError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
-            "Return a complete PlanReport and ensure required evidence tools are attempted."
+            "Return a complete PlanReport."
         )
         repaired_output = _invoke_agent(agent, repair_message, thread_id)
         try:
             progress("validation", "Validating repaired PlanReport output.")
-            validate_required_evidence(repaired_output)
             report = extract_plan_report(repaired_output)
-            validate_live_transport_evidence(
-                repaired_output,
-                request,
-                report,
-                require_live_transport=require_live_transport,
-            )
             return report
-        except (RuntimeError, ValidationError, ValueError) as repair_error:
+        except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(
-                "Agent did not return a valid PlanReport after one repair attempt."
+                "Agent did not return a valid PlanReport after one repair attempt: "
+                f"{repair_error}"
             ) from repair_error

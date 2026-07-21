@@ -9,7 +9,7 @@ pub mod sidecar_protocol;
 
 use app_paths::AppPaths;
 use config_manager::{
-    config_template, load_config as load_config_file, merge_redacted_config, redact_config,
+    load_config as load_config_file, merge_redacted_config, redact_config,
     save_config as save_config_file,
 };
 use history_store::{
@@ -26,11 +26,6 @@ pub(crate) fn app_paths(app: &tauri::AppHandle) -> Result<AppPaths, String> {
         .app_config_dir()
         .map_err(|error| format!("failed to resolve app config directory: {error}"))?;
     Ok(AppPaths::from_config_directory(&directory))
-}
-
-#[tauri::command]
-fn load_config_template() -> AppConfig {
-    config_template()
 }
 
 #[tauri::command]
@@ -77,7 +72,6 @@ fn export_markdown(app: tauri::AppHandle, id: String, report: PlanReport) -> Res
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            load_config_template,
             save_config,
             load_config,
             list_history,

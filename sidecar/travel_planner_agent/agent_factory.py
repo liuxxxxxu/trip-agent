@@ -63,6 +63,10 @@ def build_travel_butler_middleware() -> tuple[object, ...]:
     )
 
 
+def build_plan_report_checkpointer():
+    return MemorySaver().with_allowlist([PlanReport])
+
+
 async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
     client = MultiServerMCPClient(
         {"12306": {"url": mcp_url, "transport": "http"}},
@@ -105,7 +109,7 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         tools=tools,
         system_prompt=TRAVEL_BUTLER_SYSTEM_PROMPT,
         middleware=build_travel_butler_middleware(),
-        checkpointer=MemorySaver(),
+        checkpointer=build_plan_report_checkpointer(),
         response_format=PlanReport,
         name="travel_butler_agent",
     )

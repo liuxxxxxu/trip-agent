@@ -117,7 +117,7 @@ describe("PlanReportView", () => {
     expect(wrapper.findAll("[data-testid='verification-notice']")).toHaveLength(1);
   });
 
-  test("groups ticket candidates by direction with seat and out-of-window details", () => {
+  test("groups ticket candidates into one card per direction without seat details", () => {
     const wrapper = mount(PlanReportView, {
       props: {
         report: {
@@ -135,13 +135,17 @@ describe("PlanReportView", () => {
       },
     });
 
-    expect(wrapper.findAll("[data-testid='transport-outbound']")).toHaveLength(2);
+    expect(wrapper.findAll("[data-testid='transport-outbound']")).toHaveLength(1);
     expect(wrapper.findAll("[data-testid='transport-return']")).toHaveLength(1);
-    expect(wrapper.text()).toContain("去程");
-    expect(wrapper.text()).toContain("返程");
-    expect(wrapper.text()).toContain("二等座有票");
-    expect(wrapper.text()).toContain("一等座有票");
-    expect(wrapper.text()).toContain("时段外备选");
+    const outboundText = wrapper.get("[data-testid='transport-outbound']").text();
+    expect(outboundText).toContain("去程");
+    expect(outboundText).toContain("G7331");
+    expect(outboundText).toContain("G7333");
+    expect(outboundText).toContain("73 元起");
+    expect(wrapper.get("[data-testid='transport-return']").text()).toContain("返程");
+    expect(wrapper.text()).not.toContain("二等座有票");
+    expect(wrapper.text()).not.toContain("一等座有票");
+    expect(wrapper.text()).not.toContain("时段外备选");
   });
 
   test("uses natural empty states when recommendations or itinerary are absent", () => {
@@ -175,7 +179,7 @@ describe("PlanReportView", () => {
       },
     });
 
-    const accommodation = wrapper.findAll(".decision-grid")[2].get(".decision-card");
+    const accommodation = wrapper.findAll(".decision-grid")[1].get(".decision-card");
     const attraction = wrapper.get(".recommendation-list__item");
     expect(accommodation.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
     expect(attraction.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
@@ -213,5 +217,60 @@ describe("PlanReportView", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test("renders live 12306 ticket candidates with route times train numbers and fares", () => {
+    const wrapper = mount(PlanReportView, {
+      props: {
+        report: {
+          ...completeReport,
+          overview: {
+            ...completeReport.overview,
+            destination: "天津",
+          },
+          transport: [
+            {
+              direction: "outbound",
+              train_no: "G1252",
+              departure_station: "上海虹桥",
+              arrival_station: "天津西",
+              departure_time: "11:10",
+              arrival_time: "16:57",
+              duration: "05:47",
+              seat_summary: "business: 1；first_class: 3；second_class: 有；no_seat: 有",
+              price_summary: "二等座: 764.0元；一等座: 1222.0元；商务座: 2672.0元",
+              reason: "12306实时返回车次，出发时间11:10在请求窗口内。",
+              realtime_verified: true,
+              outside_requested_time_window: false,
+            },
+            {
+              direction: "return",
+              train_no: "G657",
+              departure_station: "天津南",
+              arrival_station: "上海虹桥",
+              departure_time: "11:31",
+              arrival_time: "16:52",
+              duration: "05:21",
+              seat_summary: "business: 3；first_class: 8；second_class: 有",
+              price_summary: "二等座: 730.0元；一等座: 1169.0元；商务座: 2557.0元",
+              reason: "12306实时返回车次，出发时间11:31在请求窗口内。",
+              realtime_verified: true,
+              outside_requested_time_window: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const text = wrapper.text();
+    expect(text).toContain("G1252");
+    expect(text).toContain("上海虹桥");
+    expect(text).toContain("天津西");
+    expect(text).toContain("二等座: 764.0元");
+    expect(text).toContain("G657");
+    expect(text).toContain("天津南");
+    expect(text).toContain("二等座: 730.0元");
+    expect(text).not.toContain("second_class: 有");
+    expect(text).not.toContain("12306实时返回车次");
   });
 });

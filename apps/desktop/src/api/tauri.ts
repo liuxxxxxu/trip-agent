@@ -5,8 +5,6 @@ import type { AppConfig, HistoryEntry, PlanReport, PlanRequest, ProgressUpdate }
 export const generatePlan = (request: PlanRequest) =>
   invoke<PlanReport>("generate_plan", { request });
 
-export const loadConfigTemplate = () => invoke<AppConfig>("load_config_template");
-
 export const saveConfig = (config: AppConfig) =>
   invoke<AppConfig>("save_config", { config });
 

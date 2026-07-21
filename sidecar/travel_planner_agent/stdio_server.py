@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 from collections.abc import Callable
 
@@ -22,7 +23,7 @@ EmitFn = Callable[[str], None]
 
 
 def configure_standard_streams() -> None:
-    for stream_name in ("stdout", "stderr"):
+    for stream_name in ("stdin", "stdout", "stderr"):
         stream = getattr(sys, stream_name)
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
@@ -58,7 +59,7 @@ def process_line(line: str, generate: GenerateFn, emit: EmitFn) -> None:
                     id=str(raw.get("id", "unknown")) if isinstance(raw, dict) else "unknown",
                     code="INVALID_REQUEST",
                     message="Request does not match generate_plan protocol.",
-                    details={"errors": exc.errors(include_context=False)},
+                    details={"errors": exc.errors(include_context=False, include_input=False)},
                 )
             )
         )
@@ -72,6 +73,7 @@ def process_line(line: str, generate: GenerateFn, emit: EmitFn) -> None:
     except Exception as exc:
         error_code, error_message = classify_generation_error(exc)
         print(f"generation failed: {exc}", file=sys.stderr)
+        traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
         emit(
             encode_event(
                 ErrorEvent(

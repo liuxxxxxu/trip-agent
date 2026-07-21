@@ -106,13 +106,6 @@ def _embedding_url(base_url: str) -> str:
     return normalized if normalized.endswith("/embeddings") else f"{normalized}/embeddings"
 
 
-def _extract_embedding(payload: object) -> list[float]:
-    embeddings = _extract_embeddings(payload)
-    if not embeddings:
-        raise RuntimeError("Embedding response does not contain an embedding vector.")
-    return embeddings[0]
-
-
 def _extract_embeddings(payload: object) -> list[list[float]]:
     if isinstance(payload, dict):
         data = payload.get("data")
@@ -131,20 +124,6 @@ def _extract_embeddings(payload: object) -> list[list[float]]:
 
 def build_embedding_model(config: ServiceConfig) -> Embeddings:
     return RequestsEmbedding(config)
-
-
-def build_milvus_vector_store(config: ServiceConfig, recreate: bool = False):
-    from langchain_milvus import Milvus
-    from pymilvus import connections
-
-    connections.connect(uri=config.milvus_uri)
-
-    return Milvus(
-        embedding_function=build_embedding_model(config),
-        collection_name=COLLECTION_NAME,
-        connection_args={"uri": config.milvus_uri},
-        drop_old=recreate,
-    )
 
 
 def source_fingerprint(path: Path) -> dict[str, str]:

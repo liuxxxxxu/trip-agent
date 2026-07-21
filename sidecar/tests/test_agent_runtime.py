@@ -307,12 +307,190 @@ def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_direct
     validate_live_transport_evidence(output, sample_request(), report)
 
 
+def test_live_transport_evidence_accepts_mcp_train_date_argument():
+    request = sample_request()
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": [
+            {
+                "tool_calls": [
+                    {
+                        "id": "outbound-ticket",
+                        "name": "12306_query-tickets",
+                        "args": {
+                            "from_station": request.departure_city,
+                            "to_station": request.destination_city,
+                            "train_date": request.departure_date.isoformat(),
+                        },
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "outbound-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "return-ticket",
+                        "name": "12306_query-tickets",
+                        "args": {
+                            "from_station": request.destination_city,
+                            "to_station": request.departure_city,
+                            "train_date": request.return_date.isoformat(),
+                        },
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "return-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            *successful_price_messages("G123", "G456"),
+        ]
+    }
+
+    validate_live_transport_evidence(output, request, report)
+
+
+def test_live_transport_evidence_accepts_city_station_mcp_arguments():
+    request = sample_request()
+    request.departure_city = "上海"
+    request.destination_city = "杭州"
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": [
+            {
+                "tool_calls": [
+                    {
+                        "id": "outbound-ticket",
+                        "name": "12306_query-tickets",
+                        "args": {
+                            "from_station": "上海虹桥",
+                            "to_station": "杭州东",
+                            "train_date": request.departure_date.isoformat(),
+                        },
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "outbound-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            {
+                "tool_calls": [
+                    {
+                        "id": "return-ticket",
+                        "name": "12306_query-tickets",
+                        "args": {
+                            "from_station": "杭州东",
+                            "to_station": "上海虹桥",
+                            "train_date": request.return_date.isoformat(),
+                        },
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "return-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            *successful_price_messages("G123", "G456"),
+        ]
+    }
+
+    validate_live_transport_evidence(output, request, report)
+
+
+def test_live_transport_evidence_accepts_json_string_tool_arguments():
+    request = sample_request()
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": [
+            {
+                "additional_kwargs": {
+                    "tool_calls": [
+                        {
+                            "id": "outbound-ticket",
+                            "function": {
+                                "name": "12306_query-tickets",
+                                "arguments": (
+                                    f'{{"from_station":"{request.departure_city}",'
+                                    f'"to_station":"{request.destination_city}",'
+                                    f'"train_date":"{request.departure_date.isoformat()}"}}'
+                                ),
+                            },
+                        }
+                    ]
+                }
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "outbound-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            {
+                "additional_kwargs": {
+                    "tool_calls": [
+                        {
+                            "id": "return-ticket",
+                            "function": {
+                                "name": "12306_query-tickets",
+                                "arguments": (
+                                    f'{{"from_station":"{request.destination_city}",'
+                                    f'"to_station":"{request.departure_city}",'
+                                    f'"train_date":"{request.return_date.isoformat()}"}}'
+                                ),
+                            },
+                        }
+                    ]
+                }
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-tickets",
+                "tool_call_id": "return-ticket",
+                "status": "success",
+                "content": [{"type": "text", "text": "{\"success\": true}"}],
+            },
+            *successful_price_messages("G123", "G456"),
+        ]
+    }
+
+    validate_live_transport_evidence(output, request, report)
+
+
 def test_live_transport_evidence_rejects_one_direction_only():
     report = sample_report()
     report.transport = [verified_transport_option("outbound", "G123")]
     output = {"messages": live_ticket_messages(include_return=False) + successful_price_messages("G123")}
 
-    with pytest.raises(RuntimeError, match="both outbound and return"):
+    with pytest.raises(RuntimeError, match="outbound=True, return=False"):
         validate_live_transport_evidence(output, sample_request(), report)
 
 
@@ -353,10 +531,10 @@ def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
-def test_run_agent_with_repair_rejects_fallback_transport_when_live_12306_is_required():
+def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
     report = sample_report()
     fallback = verified_transport_option("outbound", "G123")
-    fallback.realtime_verified = False
+    fallback.realtime_verified = True
     report.transport = [fallback]
 
     class FakeAgent:
@@ -373,8 +551,30 @@ def test_run_agent_with_repair_rejects_fallback_transport_when_live_12306_is_req
                 ],
             }
 
-    with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
-        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned is report
+    assert returned.transport[0].realtime_verified is True
+
+
+def test_run_agent_with_repair_returns_valid_report_when_evidence_is_incomplete():
+    report = sample_report()
+    calls = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload)
+            return {
+                "structured_response": report,
+                "messages": [{"type": "tool_call", "name": "get_weather_context"}],
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert returned is report
+    assert len(calls) == 1
 
 
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():
@@ -417,3 +617,14 @@ def test_run_agent_with_repair_raises_clear_error_after_repair_failure():
 
     with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
         run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+
+def test_run_agent_with_repair_error_includes_repair_failure_reason_for_invalid_structure():
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
+
+    with pytest.raises(RuntimeError) as exc_info:
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert "Field required" in str(exc_info.value)

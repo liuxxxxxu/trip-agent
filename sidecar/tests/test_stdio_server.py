@@ -4,6 +4,7 @@ import builtins
 
 from travel_planner_agent.schemas import PlanReport
 from travel_planner_agent.stdio_server import (
+    configure_standard_streams,
     handle_line,
     main,
     prepare_travel_guide_index,
@@ -100,6 +101,57 @@ def test_handle_line_returns_error_for_invalid_semantic_request():
             },
         },
         ensure_ascii=False,
+    )
+
+    output_lines = handle_line(line, lambda request, progress: sample_report())
+    event = json.loads(output_lines[0])
+
+    assert event["type"] == "error"
+    assert event["code"] == "INVALID_REQUEST"
+
+
+def test_configure_standard_streams_reconfigures_stdin_for_utf8(monkeypatch):
+    class FakeStream:
+        def __init__(self):
+            self.encoding = None
+
+        def reconfigure(self, *, encoding):
+            self.encoding = encoding
+
+    fake_stdin = FakeStream()
+    fake_stdout = FakeStream()
+    fake_stderr = FakeStream()
+    monkeypatch.setattr("sys.stdin", fake_stdin)
+    monkeypatch.setattr("sys.stdout", fake_stdout)
+    monkeypatch.setattr("sys.stderr", fake_stderr)
+
+    configure_standard_streams()
+
+    assert fake_stdin.encoding == "utf-8"
+    assert fake_stdout.encoding == "utf-8"
+    assert fake_stderr.encoding == "utf-8"
+
+
+def test_handle_line_returns_error_when_invalid_unicode_is_rejected():
+    invalid_preference = "broken" + chr(0xDCAA)
+    line = json.dumps(
+        {
+            "id": "req_invalid_unicode",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "Shanghai",
+                "destination_city": "Hangzhou",
+                "departure_date": "2026-08-10",
+                "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
+                "budget_min": 1500,
+                "budget_max": 3000,
+                "preference_tags": [invalid_preference],
+            },
+        }
     )
 
     output_lines = handle_line(line, lambda request, progress: sample_report())
