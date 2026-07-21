@@ -190,6 +190,21 @@ def _has_nonempty_tool_result_payload(message: object) -> bool:
     return False
 
 
+def _decode_tool_result_payload(payload: object) -> object:
+    if (
+        isinstance(payload, list)
+        and len(payload) == 1
+        and isinstance(payload[0], dict)
+        and payload[0].get("type") == "text"
+        and isinstance(payload[0].get("text"), str)
+    ):
+        try:
+            return json.loads(payload[0]["text"])
+        except json.JSONDecodeError:
+            pass
+    return payload
+
+
 def _tool_result_evidence(
     message: object, message_index: int
 ) -> ToolResultEvidence | None:
@@ -206,7 +221,7 @@ def _tool_result_evidence(
             _message_value(message, "status") == "success"
             and _has_nonempty_tool_result_payload(message)
         ),
-        payload=(
+        payload=_decode_tool_result_payload(
             _message_value(message, "artifact")
             if _message_value(message, "artifact") is not None
             else _message_value(message, "content")
@@ -525,7 +540,6 @@ def _hotel_detail_record_has_identity(
             key in record
             for key in ("hotelId", "hotel_id", "hotelName", "hotel_name")
         )
-        or any("hotel" in key.casefold() for key in path)
     )
 
 

@@ -365,6 +365,75 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
     )
 
 
+def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"city": "Hangzhou"},
+                    payload={"hotels": [{"name": "West Lake Hotel"}]},
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelName": "West Lake Hotel"},
+                    payload={
+                        "data": {
+                            "hotel": {
+                                "hotelName": "West Lake Hotel",
+                                "rooms": [{"name": "Deluxe room"}],
+                            }
+                        }
+                    },
+                    call_id="hotel-detail",
+                ),
+            ]
+        },
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_accepts_json_text_content_blocks():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"city": "Hangzhou"},
+                    payload=[
+                        {
+                            "type": "text",
+                            "text": '{"results": [{"hotelName": "West Lake Hotel"}]}',
+                        }
+                    ],
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelName": "West Lake Hotel"},
+                    payload=[
+                        {
+                            "type": "text",
+                            "text": '{"rooms": [{"name": "Deluxe room"}]}',
+                        }
+                    ],
+                    call_id="hotel-detail",
+                ),
+            ]
+        },
+        sample_request(),
+        report,
+    )
+
+
 def test_live_hotel_evidence_rejects_search_only_evidence():
     report = sample_report()
     report.accommodations = [verified_accommodation()]

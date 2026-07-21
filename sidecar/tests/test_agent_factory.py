@@ -34,6 +34,15 @@ def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
     assert "每程最多 3 个" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
+    assert (
+        "`realtime_verified=true` requires matching successful "
+        "`hotel_searchHotels` evidence and later matching successful "
+        "`hotel_getHotelDetail` evidence."
+    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_middleware_allows_ticket_and_price_evidence_calls():
     from travel_planner_agent.agent_factory import build_travel_butler_middleware
 

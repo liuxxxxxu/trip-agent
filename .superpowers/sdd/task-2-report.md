@@ -249,3 +249,33 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 45 runtime tests passed; full sidecar suite passed with 139 tests.
+
+## Latest Review P1 Fixes
+
+- Updated the hotel prompt contract: `realtime_verified=true` now requires
+  matching successful `hotel_searchHotels` evidence followed by matching
+  successful `hotel_getHotelDetail` evidence; the prior search-or-detail rule
+  was removed.
+- Restricted deep detail identity traversal to root/direct `data` records or
+  records with explicit hotel-specific identity keys. Nested room records such
+  as `data.hotel.rooms[].name` no longer act as hotel names, while nested
+  `hotelName` / hotel-ID mismatches continue to be rejected.
+- Decoded single standard MCP/LangChain JSON text content blocks before hotel
+  search/detail validation, including `content=[{"type": "text", "text":
+  "{...}"}]` results.
+- Added regressions for the prompt contract, nested hotel-room payloads, and
+  positive JSON text-block search/detail evidence. Existing negative identity
+  coverage remains intact.
+
+## Latest Review P1 Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_factory.py::test_system_prompt_requires_ordered_search_and_detail_hotel_evidence tests/test_agent_runtime.py::test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload tests/test_agent_runtime.py::test_live_hotel_evidence_accepts_json_text_content_blocks -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 3 focused regressions passed; 47 runtime tests passed; full sidecar
+suite passed with 142 tests.
