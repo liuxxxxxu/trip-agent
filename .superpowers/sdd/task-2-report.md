@@ -540,3 +540,27 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 4 focused regressions passed; 72 runtime tests passed; full sidecar
 suite passed with 168 tests.
+
+## P1 Ordering Fix
+
+- Hotel evidence now accepts a successful tool result only when it appears in a
+  later message than its matching call. This chronology check is enabled for
+  `hotel_searchHotels` and `hotel_getHotelDetail` only; existing generic and
+  12306 evidence behavior is unchanged.
+- Added a regression that rejects a successful search result emitted before its
+  matching search call.
+- Added a repair-path regression that downgrades a verified accommodation when
+  a successful detail result is emitted before its matching detail call.
+
+## P1 Ordering Fix Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_search_result_that_precedes_its_call tests/test_agent_runtime.py::test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 2 targeted ordering regressions passed; 74 runtime tests passed; full
+sidecar suite passed with 170 tests.

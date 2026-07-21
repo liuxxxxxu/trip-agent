@@ -388,6 +388,47 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
     )
 
 
+def test_live_hotel_evidence_rejects_search_result_that_precedes_its_call():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    {
+                        "type": "tool",
+                        "name": "hotel_searchHotels",
+                        "tool_call_id": "hotel-search",
+                        "status": "success",
+                        "content": {"hotels": [{"name": "West Lake Hotel"}]},
+                    },
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "hotel-search",
+                                "name": "hotel_searchHotels",
+                                "args": matching_hotel_search_args(),
+                            }
+                        ]
+                    },
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
 def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
     report = sample_report()
     report.accommodations = [verified_accommodation()]
@@ -1651,6 +1692,63 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert returned.accommodations[1].price_summary == ""
     assert returned.accommodations[1].room_summary == ""
     assert returned.accommodations[1].cancellation_note == ""
+
+
+def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call():
+    first_report = sample_report()
+    first_report.accommodations = [verified_accommodation()]
+    repaired_report = sample_report()
+    repaired_report.accommodations = [verified_accommodation()]
+    calls = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload)
+            return {
+                "structured_response": (
+                    first_report if len(calls) == 1 else repaired_report
+                ),
+                "messages": (
+                    [
+                        *successful_hotel_messages(
+                            "hotel_searchHotels",
+                            args=matching_hotel_search_args(),
+                            payload={"hotels": [{"name": "West Lake Hotel"}]},
+                            call_id="hotel-search",
+                        ),
+                        {
+                            "type": "tool",
+                            "name": "hotel_getHotelDetail",
+                            "tool_call_id": "hotel-detail",
+                            "status": "success",
+                            "content": {
+                                "price": "CNY 350 including tax",
+                                "rooms": ["Deluxe room available"],
+                                "cancellationPolicy": "Free cancellation before 18:00",
+                            },
+                        },
+                        {
+                            "tool_calls": [
+                                {
+                                    "id": "hotel-detail",
+                                    "name": "hotel_getHotelDetail",
+                                    "args": {"hotelName": "West Lake Hotel"},
+                                }
+                            ]
+                        },
+                    ]
+                    if len(calls) == 2
+                    else []
+                ),
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert len(calls) == 2
+    assert returned.accommodations[0].realtime_verified is False
+    assert returned.accommodations[0].name == "Hangzhou accommodation guidance"
 
 
 def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():

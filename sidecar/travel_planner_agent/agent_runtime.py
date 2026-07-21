@@ -239,7 +239,7 @@ def _tool_result_evidence(
 
 
 def _successful_tool_call_results(
-    agent_output: object, tool_name: str
+    agent_output: object, tool_name: str, *, require_result_after_call: bool = False
 ) -> list[tuple[ToolCallEvidence, ToolResultEvidence]]:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
     calls = [
@@ -259,6 +259,10 @@ def _successful_tool_call_results(
         if (result := results.get(call.call_id)) is not None
         and result.successful
         and (result.name is None or result.name == call.name)
+        and (
+            not require_result_after_call
+            or result.message_index > call.message_index
+        )
     ]
 
 
@@ -378,12 +382,12 @@ def validate_live_hotel_evidence(
     search_results = [
         (call, result)
         for call, result in _successful_tool_call_results(
-            agent_output, "hotel_searchHotels"
+            agent_output, "hotel_searchHotels", require_result_after_call=True
         )
         if _hotel_search_call_matches_request(call, request)
     ]
     detail_results = _successful_tool_call_results(
-        agent_output, "hotel_getHotelDetail"
+        agent_output, "hotel_getHotelDetail", require_result_after_call=True
     )
     missing_search = []
     missing_detail = []
