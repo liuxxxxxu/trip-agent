@@ -43,6 +43,11 @@ def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
     assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
+    assert "`max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "行程天数减一且至少为 1 晚" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_middleware_allows_ticket_and_price_evidence_calls():
     from travel_planner_agent.agent_factory import build_travel_butler_middleware
 

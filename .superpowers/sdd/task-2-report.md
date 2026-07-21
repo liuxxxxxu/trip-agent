@@ -361,3 +361,26 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 61 runtime tests passed; full sidecar suite passed with 156 tests.
+
+## Latest Review Fixes
+
+- Detail-summary validation now extracts and normalizes scalar payload values
+  recursively, excluding JSON property names from evidence matching. A summary
+  of `price`, `room`, or `policy` no longer passes merely because the matching
+  detail payload has a `price`, `room`, or `cancellationPolicy` key.
+- Retained the positive rule: a non-empty summary remains valid when it appears
+  in an extracted detail payload value.
+- Corrected the stale hotel prompt wording. Hotel `stayNights` now explicitly
+  derives from request dates using
+  `max(1, (return_date - departure_date).days)`, not itinerary/trip days.
+
+## Latest Review Fix Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_detail_summaries_found_only_in_property_names tests/test_agent_runtime.py::test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload tests/test_agent_factory.py::test_system_prompt_derives_hotel_stay_nights_from_request_dates -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 5 focused tests passed; full sidecar suite passed with 160 tests.

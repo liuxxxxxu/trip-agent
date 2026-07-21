@@ -42,7 +42,7 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 每个入选车次必须调用 `12306_query-ticket-price` 查询票价。
 - 只有成功返回的 12306 实时数据才能将 `realtime_verified` 设为 true；查询失败、工具不可用或参考信息均不得标记为实时核验。
 # 酒店实时依据
-- 如果可用，必须先调用 `hotel_searchHotels` 查询目的地或用户指定住宿区域的酒店候选，入住日期使用 `departure_date`，入住晚数使用行程天数减一且至少为 1 晚。
+- 如果可用，必须先调用 `hotel_searchHotels` 查询目的地或用户指定住宿区域的酒店候选，入住日期使用 `departure_date`，入住晚数使用 `max(1, (return_date - departure_date).days)`。
 - 从酒店候选中选择最多 3 个预算、位置和偏好匹配的酒店。
 - 对每个入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
 - `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。

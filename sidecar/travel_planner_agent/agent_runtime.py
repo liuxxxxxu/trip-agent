@@ -666,20 +666,41 @@ def _hotel_detail_matches_candidate(
 def _hotel_detail_payload_supports_report(
     accommodation, payload: object
 ) -> bool:
-    payload_text = _normalized_hotel_value(
-        json.dumps(payload, ensure_ascii=False, default=str)
-    )
-    if payload_text is None:
-        return False
+    payload_values = _hotel_detail_scalar_payload_values(payload)
     return all(
         (normalized_summary := _normalized_hotel_value(summary)) is None
-        or normalized_summary in payload_text
+        or any(normalized_summary in value for value in payload_values)
         for summary in (
             accommodation.price_summary,
             accommodation.room_summary,
             accommodation.cancellation_note,
         )
     )
+
+
+def _hotel_detail_scalar_payload_values(payload: object) -> list[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            normalized = _normalized_hotel_value(payload)
+            return [normalized] if normalized is not None else []
+
+    if isinstance(payload, dict):
+        return [
+            value
+            for child in payload.values()
+            for value in _hotel_detail_scalar_payload_values(child)
+        ]
+    if isinstance(payload, list):
+        return [
+            value
+            for child in payload
+            for value in _hotel_detail_scalar_payload_values(child)
+        ]
+
+    normalized = _normalized_hotel_value(payload)
+    return [normalized] if normalized is not None else []
 
 
 def _hotel_detail_data_categories(payload: object) -> set[str]:
