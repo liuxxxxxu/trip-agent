@@ -334,3 +334,30 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 4 required-argument regressions passed; 56 runtime tests passed; full
 sidecar suite passed with 151 tests.
+
+## Request-Bound Stay Nights and Detail Summary Fix
+
+- Hotel search request validation now derives `stayNights` from
+  `max(1, (request.return_date - request.departure_date).days)` rather than
+  `report.overview.trip_days`.
+- Every non-empty realtime-verified `price_summary`, `room_summary`, and
+  `cancellation_note` must now appear after normalization in the serialized,
+  decoded matching hotel detail payload. Category-shaped fields alone no longer
+  certify fabricated summaries.
+- Updated the hotel prompt to require request-derived stay nights and concise
+  detail-payload values copied without paraphrasing or invention.
+- Added regressions for a wrong report trip-day count, fabricated price/room/
+  cancellation summaries, and a positive payload-copied summaries case. The
+  existing multi-text-block positive fixture now uses its exact decoded room
+  value.
+
+## Request-Bound Stay Nights and Detail Summary Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 61 runtime tests passed; full sidecar suite passed with 156 tests.

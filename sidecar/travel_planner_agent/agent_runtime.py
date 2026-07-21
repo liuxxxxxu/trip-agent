@@ -380,9 +380,7 @@ def validate_live_hotel_evidence(
         for call, result in _successful_tool_call_results(
             agent_output, "hotel_searchHotels"
         )
-        if _hotel_search_call_matches_request(
-            call, request, report.overview.trip_days
-        )
+        if _hotel_search_call_matches_request(call, request)
     ]
     detail_results = _successful_tool_call_results(
         agent_output, "hotel_getHotelDetail"
@@ -434,7 +432,7 @@ def _normalized_hotel_value(value: object) -> str | None:
 
 
 def _hotel_search_call_matches_request(
-    call: ToolCallEvidence, request: PlanRequest, trip_days: int
+    call: ToolCallEvidence, request: PlanRequest
 ) -> bool:
     place = _argument_value(
         call.args,
@@ -452,7 +450,7 @@ def _hotel_search_call_matches_request(
     stay_nights = _integer_argument_value(
         call.args, ("stayNights", "stay_nights")
     )
-    return stay_nights == max(1, trip_days - 1)
+    return stay_nights == max(1, (request.return_date - request.departure_date).days)
 
 
 def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
@@ -668,19 +666,19 @@ def _hotel_detail_matches_candidate(
 def _hotel_detail_payload_supports_report(
     accommodation, payload: object
 ) -> bool:
-    required_categories = {
-        category
-        for category, value in (
-            ("price", accommodation.price_summary),
-            ("room", accommodation.room_summary),
-            ("cancellation", accommodation.cancellation_note),
+    payload_text = _normalized_hotel_value(
+        json.dumps(payload, ensure_ascii=False, default=str)
+    )
+    if payload_text is None:
+        return False
+    return all(
+        (normalized_summary := _normalized_hotel_value(summary)) is None
+        or normalized_summary in payload_text
+        for summary in (
+            accommodation.price_summary,
+            accommodation.room_summary,
+            accommodation.cancellation_note,
         )
-        if value.strip()
-    }
-    if not required_categories:
-        return True
-    return required_categories.issubset(
-        _hotel_detail_data_categories(payload)
     )
 
 

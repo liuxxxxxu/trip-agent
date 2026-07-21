@@ -46,7 +46,7 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 从酒店候选中选择最多 3 个预算、位置和偏好匹配的酒店。
 - 对每个入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
 - `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。
-- `realtime_verified=true` requires matching successful `hotel_searchHotels` evidence and later matching successful `hotel_getHotelDetail` evidence. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
+- `realtime_verified=true` requires matching successful `hotel_searchHotels` evidence and later matching successful `hotel_getHotelDetail` evidence. For `hotel_searchHotels`, set `stayNights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. For non-empty `price_summary`, `room_summary`, or `cancellation_note`, copy a concise value from the matching detail payload without paraphrasing or inventing it. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
 - 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
 """
 
