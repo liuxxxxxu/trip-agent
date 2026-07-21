@@ -456,3 +456,31 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 1 focused regression passed; 70 runtime tests passed; full sidecar
 suite passed with 166 tests.
+
+## Latest Review Repair and Destination Matching Fix
+
+- `run_agent_with_repair` now returns a structurally valid repaired report when
+  hotel evidence still fails after the one repair attempt. Every accommodation
+  is converted to honest non-real-time guidance: verification is false, hotel
+  identity and room/price/cancellation fields are cleared, and the name and
+  reason no longer present unsupported hotel details as live data.
+- Hotel search destination binding now uses normalized equality after city
+  suffix normalization. Arbitrary prefix values such as
+  `Hangzhou-not-the-requested-city` no longer qualify as evidence for
+  `Hangzhou`.
+- Added regressions for two consecutive verified-but-unsupported hotel outputs
+  returning sanitized guidance, and for rejecting the destination prefix case.
+  Existing hotel evidence validation and 12306 behavior are unchanged.
+
+## Latest Review Repair and Destination Matching Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_destination_prefix_match tests/test_agent_runtime.py::test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_evidence_attempts -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 2 focused regressions passed; 70 runtime tests passed; full sidecar
+suite passed with 166 tests.

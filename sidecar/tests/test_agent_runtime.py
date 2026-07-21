@@ -838,6 +838,42 @@ def test_live_hotel_evidence_rejects_place_mentioned_only_in_freeform_requiremen
         )
 
 
+def test_live_hotel_evidence_rejects_destination_prefix_match():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={
+                            "city": "Hangzhou-not-the-requested-city",
+                            "checkInDate": "2026-08-10",
+                            "stayNights": 2,
+                        },
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                        bind_search_to_request=False,
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
 @pytest.mark.parametrize(
     "search_args",
     [
@@ -1459,16 +1495,22 @@ def test_mark_live_hotel_required_tracks_agents_without_assignable_attributes():
     assert agent_requires_live_hotel(agent) is False
 
 
-def test_run_agent_with_repair_rejects_unverified_hotel_claim_when_hotel_tools_are_available():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
+def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_evidence_attempts():
+    first_report = sample_report()
+    first_report.accommodations = [verified_accommodation(), verified_accommodation()]
+    repaired_report = sample_report()
+    repaired_report.accommodations = [verified_accommodation(), verified_accommodation()]
+    calls = []
 
     class FakeAgent:
         requires_live_hotel_evidence = True
 
         def invoke(self, payload, config=None):
+            calls.append(payload)
             return {
-                "structured_response": report,
+                "structured_response": (
+                    first_report if len(calls) == 1 else repaired_report
+                ),
                 "messages": [
                     {"type": "tool_call", "name": "get_weather_context"},
                     {"type": "tool_call", "name": "get_transport_context"},
@@ -1477,20 +1519,23 @@ def test_run_agent_with_repair_rejects_unverified_hotel_claim_when_hotel_tools_a
                 ],
             }
 
-    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
-        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
 
-
-def test_run_agent_with_repair_rejects_verified_hotel_claim_without_hotel_capability():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    class FakeAgent:
-        def invoke(self, payload, config=None):
-            return {"structured_response": report, "messages": []}
-
-    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
-        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+    accommodation = returned.accommodations[0]
+    assert len(calls) == 2
+    assert all(
+        not accommodation.realtime_verified
+        for accommodation in returned.accommodations
+    )
+    assert accommodation.realtime_verified is False
+    assert accommodation.hotel_id == ""
+    assert accommodation.price_summary == ""
+    assert accommodation.room_summary == ""
+    assert accommodation.cancellation_note == ""
+    assert accommodation.name == "Hangzhou accommodation guidance"
+    assert "not verified" in accommodation.reason
 
 
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():

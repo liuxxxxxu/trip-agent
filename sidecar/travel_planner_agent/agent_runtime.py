@@ -458,10 +458,7 @@ def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
     normalized_destination = _normalize_station_or_city(
         request.destination_city
     ).casefold()
-    return (
-        normalized_place == normalized_destination
-        or normalized_place.startswith(normalized_destination)
-    )
+    return normalized_place == normalized_destination
 
 
 def _integer_argument_value(
@@ -749,6 +746,23 @@ def _invoke_agent(agent, message: str, thread_id: str) -> object:
     )
 
 
+def _downgrade_accommodations_to_non_realtime_guidance(
+    report: PlanReport, request: PlanRequest
+) -> None:
+    for accommodation in report.accommodations:
+        accommodation.name = f"{request.destination_city} accommodation guidance"
+        accommodation.reason = (
+            "Hotel availability, room types, prices, and cancellation terms were "
+            "not verified in real time; compare current options before booking."
+        )
+        accommodation.location_note = ""
+        accommodation.realtime_verified = False
+        accommodation.hotel_id = ""
+        accommodation.price_summary = ""
+        accommodation.room_summary = ""
+        accommodation.cancellation_note = ""
+
+
 def run_agent_with_repair(
     agent,
     request: PlanRequest,
@@ -777,8 +791,11 @@ def run_agent_with_repair(
             report = extract_plan_report(repaired_output)
             validate_live_hotel_evidence(repaired_output, request, report)
             return report
-        except (ValidationError, ValueError, RuntimeError) as repair_error:
+        except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"
             ) from repair_error
+        except RuntimeError:
+            _downgrade_accommodations_to_non_realtime_guidance(report, request)
+            return report
