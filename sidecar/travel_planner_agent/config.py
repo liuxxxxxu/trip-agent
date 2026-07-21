@@ -36,6 +36,7 @@ class ServiceConfig:
     embed_dimension: int | None = None
     milvus_uri: str = DEFAULT_MILVUS_URI
     mcp_12306_url: str = DEFAULT_MCP_12306_URL
+    mcp_hotel_url: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("hefeng_key", "baidu_ak", "llm_api_key", "embedding_api_key"):
@@ -56,6 +57,7 @@ class ServiceConfig:
             "embed_dimension": self.embed_dimension,
             "milvus_uri": self.milvus_uri,
             "mcp_12306_url": self.mcp_12306_url,
+            "mcp_hotel_url": self.mcp_hotel_url,
         }
 
 
@@ -119,6 +121,7 @@ def load_service_config(path: Path | None = None) -> ServiceConfig:
         embed_dimension=embed_dimension,
         milvus_uri=config_value("MILVUS_URI", "milvus_uri") or DEFAULT_MILVUS_URI,
         mcp_12306_url=config_value("MCP_12306_URL", "mcp_12306_url") or DEFAULT_MCP_12306_URL,
+        mcp_hotel_url=config_value("MCP_HOTEL_URL", "mcp_hotel_url"),
     )
 
 

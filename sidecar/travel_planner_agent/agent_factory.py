@@ -38,6 +38,13 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 若时间窗内候选不足，使用距离时间窗最近的窗外候选补足，并在 `reason` 中标注“时段外备选”。
 - 每个入选车次必须调用 `12306_query-ticket-price` 查询票价。
 - 只有成功返回的 12306 实时数据才能将 `realtime_verified` 设为 true；查询失败、工具不可用或参考信息均不得标记为实时核验。
+# 酒店实时依据
+- 如果可用，必须先调用 `hotel_searchHotels` 查询目的地或用户指定住宿区域的酒店候选，入住日期使用 `departure_date`，入住晚数使用行程天数减一且至少为 1 晚。
+- 从酒店候选中选择最多 3 个预算、位置和偏好匹配的酒店。
+- 对每个入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
+- `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。
+- 只有成功的 hotel MCP 搜索或详情数据才能支持 `realtime_verified=true`。本地排序、区域建议、RAG 或模型常识不得标为实时核验。
+- 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
 """
 
 
@@ -57,7 +64,7 @@ def build_chat_model(config: ServiceConfig):
 
 def build_travel_butler_middleware() -> tuple[object, ...]:
     return (
-        ToolCallLimitMiddleware(run_limit=16),
+        ToolCallLimitMiddleware(run_limit=22),
         ModelCallLimitMiddleware(run_limit=4),
         ToolRetryMiddleware(max_retries=1),
     )
@@ -92,9 +99,39 @@ def load_12306_mcp_tools(mcp_url: str) -> list[object]:
         return []
 
 
+async def _load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+    client = MultiServerMCPClient(
+        {"hotel": {"url": mcp_url, "transport": "http"}},
+        tool_name_prefix=True,
+    )
+    return await client.get_tools(server_name="hotel")
+
+
+def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+    """Synchronously load optional hotel tools outside a running event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError(
+            "load_hotel_mcp_tools cannot be called from a running event loop."
+        )
+
+    try:
+        return asyncio.run(_load_hotel_mcp_tools(mcp_url))
+    except (httpx.HTTPError, McpError, OSError):
+        return []
+
+
 def create_travel_butler_agent(config: ServiceConfig | None = None):
     loaded_config = config or load_service_config()
     mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    hotel_mcp_tools = (
+        load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
+        if loaded_config.mcp_hotel_url
+        else []
+    )
     requires_live_transport_evidence = any(
         getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
     )
@@ -102,6 +139,7 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         *travel_butler_tools(
             include_transport_fallback=not requires_live_transport_evidence
         ),
+        *hotel_mcp_tools,
         *mcp_tools,
     ]
     agent = create_agent(

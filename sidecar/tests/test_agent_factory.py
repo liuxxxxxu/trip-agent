@@ -34,7 +34,7 @@ def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
 def test_middleware_allows_ticket_and_price_evidence_calls():
     from travel_planner_agent.agent_factory import build_travel_butler_middleware
 
-    assert build_travel_butler_middleware()[0].run_limit == 16
+    assert build_travel_butler_middleware()[0].run_limit == 22
 
 
 def test_plan_report_checkpointer_allows_plan_report_msgpack_deserialization(monkeypatch):
@@ -131,6 +131,63 @@ def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_e
     create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
     assert "get_transport_context" in {tool.name for tool in captured["tools"]}
+
+
+class _FakeTool:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
+    captured = {}
+
+    def fake_load_12306(url):
+        return []
+
+    def fake_load_hotel(url):
+        captured["hotel_url"] = url
+        return [_FakeTool("hotel_searchHotels"), _FakeTool("hotel_getHotelDetail")]
+
+    def fake_create_agent(**kwargs):
+        captured["tools"] = kwargs["tools"]
+        captured["middleware"] = kwargs["middleware"]
+        captured["system_prompt"] = kwargs["system_prompt"]
+        return object()
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", fake_load_12306)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", fake_load_hotel)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.mark_live_transport_required", lambda agent, required: None)
+
+    create_travel_butler_agent(
+        ServiceConfig(
+            llm_model="openai:gpt-4.1-mini",
+            mcp_hotel_url="http://127.0.0.1:9001/mcp",
+        )
+    )
+
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
+    assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
+    assert "hotel_searchHotels" in captured["system_prompt"]
+
+
+def test_create_agent_skips_hotel_loader_when_url_missing(monkeypatch):
+    called = {"hotel": False}
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_hotel_mcp_tools",
+        lambda url: called.__setitem__("hotel", True) or [],
+    )
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", lambda **kwargs: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.mark_live_transport_required", lambda agent, required: None)
+
+    create_travel_butler_agent(ServiceConfig(llm_model="openai:gpt-4.1-mini"))
+
+    assert called["hotel"] is False
 
 
 def test_load_12306_mcp_tools_uses_prefixed_http_12306_client(monkeypatch):
