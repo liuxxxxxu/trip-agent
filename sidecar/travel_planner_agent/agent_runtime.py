@@ -747,20 +747,34 @@ def _invoke_agent(agent, message: str, thread_id: str) -> object:
 
 
 def _downgrade_accommodations_to_non_realtime_guidance(
-    report: PlanReport, request: PlanRequest
+    agent_output: object, report: PlanReport, request: PlanRequest
 ) -> None:
     for accommodation in report.accommodations:
-        accommodation.name = f"{request.destination_city} accommodation guidance"
-        accommodation.reason = (
-            "Hotel availability, room types, prices, and cancellation terms were "
-            "not verified in real time; compare current options before booking."
+        if not accommodation.realtime_verified:
+            continue
+        accommodation_report = report.model_copy(
+            update={"accommodations": [accommodation]}
         )
-        accommodation.location_note = ""
-        accommodation.realtime_verified = False
-        accommodation.hotel_id = ""
-        accommodation.price_summary = ""
-        accommodation.room_summary = ""
-        accommodation.cancellation_note = ""
+        try:
+            validate_live_hotel_evidence(agent_output, request, accommodation_report)
+        except RuntimeError:
+            _downgrade_accommodation_to_non_realtime_guidance(accommodation, request)
+
+
+def _downgrade_accommodation_to_non_realtime_guidance(
+    accommodation, request: PlanRequest
+) -> None:
+    accommodation.name = f"{request.destination_city} accommodation guidance"
+    accommodation.reason = (
+        "Hotel availability, room types, prices, and cancellation terms were "
+        "not verified in real time; compare current options before booking."
+    )
+    accommodation.location_note = ""
+    accommodation.realtime_verified = False
+    accommodation.hotel_id = ""
+    accommodation.price_summary = ""
+    accommodation.room_summary = ""
+    accommodation.cancellation_note = ""
 
 
 def run_agent_with_repair(
@@ -797,5 +811,7 @@ def run_agent_with_repair(
                 f"{repair_error}"
             ) from repair_error
         except RuntimeError:
-            _downgrade_accommodations_to_non_realtime_guidance(report, request)
+            _downgrade_accommodations_to_non_realtime_guidance(
+                repaired_output, report, request
+            )
             return report

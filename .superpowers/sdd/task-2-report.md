@@ -484,3 +484,30 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 2 focused regressions passed; 70 runtime tests passed; full sidecar
 suite passed with 166 tests.
+
+## Per-Accommodation Hotel Evidence Fix
+
+- Changed repair fallback degradation to validate each verified accommodation
+  independently against the repaired output's hotel MCP evidence.
+- Fully evidenced accommodations retain their live identity and hotel details;
+  only verified accommodations without valid evidence are converted to
+  non-real-time guidance. Existing non-verified fallback accommodations are
+  left unchanged.
+- Added a mixed-evidence regression with a fully evidenced `West Lake Hotel`
+  and an unsupported verified hotel. It confirms the first remains
+  `realtime_verified=true` with its price, room, and cancellation details,
+  while the second is downgraded and cleared of unsupported live details.
+- 12306 validation behavior is unchanged.
+
+## Per-Accommodation Hotel Evidence Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evidence -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py tests/test_agent_factory.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 1 mixed-evidence regression test passed; 93 runtime/factory tests
+passed; full sidecar suite passed with 167 tests.

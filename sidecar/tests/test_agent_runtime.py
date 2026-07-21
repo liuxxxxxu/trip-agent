@@ -1538,6 +1538,50 @@ def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_
     assert "not verified" in accommodation.reason
 
 
+def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evidence():
+    first_report = sample_report()
+    first_report.accommodations = [verified_accommodation()]
+    repaired_report = sample_report()
+    supported = verified_accommodation()
+    unsupported = AccommodationOption(
+        name="Unsupported Hotel",
+        reason="Live option",
+        realtime_verified=True,
+        price_summary="CNY 500 including tax",
+        room_summary="Standard room available",
+        cancellation_note="Non-refundable",
+    )
+    repaired_report.accommodations = [supported, unsupported]
+    calls = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload)
+            return {
+                "structured_response": (
+                    first_report if len(calls) == 1 else repaired_report
+                ),
+                "messages": matching_hotel_evidence_messages() if len(calls) == 2 else [],
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert len(calls) == 2
+    assert returned.accommodations[0].realtime_verified is True
+    assert returned.accommodations[0].name == "West Lake Hotel"
+    assert returned.accommodations[0].price_summary == "CNY 350 including tax"
+    assert returned.accommodations[0].room_summary == "Deluxe room available"
+    assert returned.accommodations[0].cancellation_note == "Free cancellation before 18:00"
+    assert returned.accommodations[1].realtime_verified is False
+    assert returned.accommodations[1].name == "Hangzhou accommodation guidance"
+    assert returned.accommodations[1].hotel_id == ""
+    assert returned.accommodations[1].price_summary == ""
+    assert returned.accommodations[1].room_summary == ""
+    assert returned.accommodations[1].cancellation_note == ""
+
+
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
     report = sample_report()
     report.transport = [
