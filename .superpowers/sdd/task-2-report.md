@@ -174,3 +174,29 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 38 runtime tests passed; full sidecar suite passed with 132 tests.
+
+## Hotel Name Evidence Fix
+
+- Tightened matching for verified accommodations with a canonical `hotel_id`:
+  an ID match now also requires every non-empty hotel name supplied by the
+  matching search candidate, detail call arguments, or detail result payload
+  to equal `AccommodationOption.name` after whitespace/case normalization.
+  Evidence that omits a name remains valid when its canonical ID matches.
+- Added a regression test proving that an accommodation reporting an invented
+  name with a real matching `hotel_id` is rejected even when both search and
+  detail evidence use that ID.
+- Preserved the existing ordered search-before-detail requirement, canonical ID
+  behavior, and all 12306 validation behavior.
+
+## Hotel Name Evidence Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_matching_hotel_id_with_wrong_reported_name -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 1 regression test passed; 39 runtime tests passed; full sidecar suite
+passed with 133 tests.

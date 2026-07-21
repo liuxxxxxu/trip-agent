@@ -499,6 +499,46 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
     )
 
 
+def test_live_hotel_evidence_rejects_matching_hotel_id_with_wrong_reported_name():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Invented Hotel Name",
+            hotel_id="hotel-123",
+            reason="Live option",
+            realtime_verified=True,
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload=[
+                            {"hotelId": "hotel-123", "name": "West Lake Hotel"}
+                        ],
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelId": "hotel-123"},
+                        payload={
+                            "hotelId": "hotel-123",
+                            "hotelName": "West Lake Hotel",
+                            "rooms": [{"name": "Deluxe room"}],
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
 def test_live_hotel_evidence_rejects_same_name_detail_for_different_hotel_id():
     report = sample_report()
     report.accommodations = [

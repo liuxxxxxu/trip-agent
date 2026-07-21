@@ -416,10 +416,25 @@ def _hotel_id_from_record(record: dict[str, object]) -> str | None:
 
 def _hotel_name_matches(name: object, evidence: dict[str, object]) -> bool:
     hotel_name = _normalized_hotel_value(name)
-    return hotel_name is not None and any(
-        _normalized_hotel_value(evidence.get(key)) == hotel_name
-        for key in _HOTEL_IDENTITY_NAME_KEYS
+    evidence_names = _hotel_names_from_record(evidence)
+    return hotel_name is not None and bool(evidence_names) and all(
+        evidence_name == hotel_name for evidence_name in evidence_names
     )
+
+
+def _hotel_name_matches_or_is_missing(
+    name: object, evidence: dict[str, object]
+) -> bool:
+    evidence_names = _hotel_names_from_record(evidence)
+    return not evidence_names or _hotel_name_matches(name, evidence)
+
+
+def _hotel_names_from_record(record: dict[str, object]) -> list[str]:
+    return [
+        hotel_name
+        for key in _HOTEL_IDENTITY_NAME_KEYS
+        if (hotel_name := _normalized_hotel_value(record.get(key))) is not None
+    ]
 
 
 def _hotel_id_matches(hotel_id: str, evidence: dict[str, object]) -> bool:
@@ -434,7 +449,9 @@ def _hotel_search_candidate_matches(
 ) -> bool:
     report_hotel_id = _normalized_hotel_value(accommodation.hotel_id)
     if report_hotel_id is not None:
-        return _hotel_id_matches(report_hotel_id, candidate)
+        return _hotel_id_matches(
+            report_hotel_id, candidate
+        ) and _hotel_name_matches_or_is_missing(accommodation.name, candidate)
     return _hotel_name_matches(accommodation.name, candidate)
 
 
@@ -484,8 +501,13 @@ def _hotel_detail_matches_candidate(
         accommodation.hotel_id
     )
     if canonical_hotel_id is not None:
-        return _hotel_id_matches(canonical_hotel_id, detail_args) and any(
+        return _hotel_id_matches(
+            canonical_hotel_id, detail_args
+        ) and _hotel_name_matches_or_is_missing(
+            accommodation.name, detail_args
+        ) and any(
             _hotel_id_matches(canonical_hotel_id, record)
+            and _hotel_name_matches_or_is_missing(accommodation.name, record)
             for record in _hotel_detail_identity_records(detail_result.payload)
         )
 
