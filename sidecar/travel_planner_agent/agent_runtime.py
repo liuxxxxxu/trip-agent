@@ -407,18 +407,38 @@ _HOTEL_IDENTITY_ID_KEYS = ("hotelId", "hotel_id", "id")
 _HOTEL_IDENTITY_NAME_KEYS = ("name", "hotelName", "hotel_name")
 
 
+def _hotel_identity_values(
+    record: dict[str, object], keys: tuple[str, ...]
+) -> set[str]:
+    return {
+        normalized
+        for key in keys
+        if (normalized := _normalized_hotel_value(record.get(key))) is not None
+    }
+
+
+def _hotel_identity_aliases_are_consistent(record: dict[str, object]) -> bool:
+    return all(
+        len(_hotel_identity_values(record, keys)) <= 1
+        for keys in (_HOTEL_IDENTITY_ID_KEYS, _HOTEL_IDENTITY_NAME_KEYS)
+    )
+
+
 def _hotel_id_from_record(record: dict[str, object]) -> str | None:
-    for key in _HOTEL_IDENTITY_ID_KEYS:
-        if (hotel_id := _normalized_hotel_value(record.get(key))) is not None:
-            return hotel_id
-    return None
+    hotel_ids = _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
+    return next(iter(hotel_ids)) if len(hotel_ids) == 1 else None
 
 
 def _hotel_name_matches(name: object, evidence: dict[str, object]) -> bool:
     hotel_name = _normalized_hotel_value(name)
     evidence_names = _hotel_names_from_record(evidence)
-    return hotel_name is not None and bool(evidence_names) and all(
-        evidence_name == hotel_name for evidence_name in evidence_names
+    return (
+        _hotel_identity_aliases_are_consistent(evidence)
+        and hotel_name is not None
+        and bool(evidence_names)
+        and all(
+            evidence_name == hotel_name for evidence_name in evidence_names
+        )
     )
 
 
@@ -426,7 +446,9 @@ def _hotel_name_matches_or_is_missing(
     name: object, evidence: dict[str, object]
 ) -> bool:
     evidence_names = _hotel_names_from_record(evidence)
-    return not evidence_names or _hotel_name_matches(name, evidence)
+    return _hotel_identity_aliases_are_consistent(evidence) and (
+        not evidence_names or _hotel_name_matches(name, evidence)
+    )
 
 
 def _hotel_names_from_record(record: dict[str, object]) -> list[str]:
@@ -438,9 +460,8 @@ def _hotel_names_from_record(record: dict[str, object]) -> list[str]:
 
 
 def _hotel_id_matches(hotel_id: str, evidence: dict[str, object]) -> bool:
-    return any(
-        _normalized_hotel_value(evidence.get(key)) == hotel_id
-        for key in _HOTEL_IDENTITY_ID_KEYS
+    return _hotel_identity_aliases_are_consistent(evidence) and hotel_id in (
+        _hotel_identity_values(evidence, _HOTEL_IDENTITY_ID_KEYS)
     )
 
 
@@ -500,29 +521,40 @@ def _hotel_detail_matches_candidate(
     canonical_hotel_id = _hotel_id_from_record(candidate) or _normalized_hotel_value(
         accommodation.hotel_id
     )
+    identity_records = [
+        record
+        for record in _hotel_detail_identity_records(detail_result.payload)
+        if _hotel_identity_values(
+            record, (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
+        )
+    ]
     if canonical_hotel_id is not None:
         return _hotel_id_matches(
             canonical_hotel_id, detail_args
         ) and _hotel_name_matches_or_is_missing(
             accommodation.name, detail_args
-        ) and any(
-            _hotel_id_matches(canonical_hotel_id, record)
-            and _hotel_name_matches_or_is_missing(accommodation.name, record)
-            for record in _hotel_detail_identity_records(detail_result.payload)
+        ) and bool(identity_records) and (
+            all(
+                _hotel_identity_aliases_are_consistent(record)
+                and (
+                    not _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
+                    or _hotel_id_matches(canonical_hotel_id, record)
+                )
+                and _hotel_name_matches_or_is_missing(accommodation.name, record)
+                for record in identity_records
+            )
+            and any(
+                _hotel_id_matches(canonical_hotel_id, record)
+                for record in identity_records
+            )
         )
 
     if not _hotel_name_matches(accommodation.name, detail_args):
         return False
-    identity_records = [
-        record
-        for record in _hotel_detail_identity_records(detail_result.payload)
-        if any(
-            _normalized_hotel_value(record.get(key)) is not None
-            for key in (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
-        )
-    ]
-    return not identity_records or any(
-        _hotel_name_matches(accommodation.name, record) for record in identity_records
+    return not identity_records or all(
+        _hotel_identity_aliases_are_consistent(record)
+        and _hotel_name_matches_or_is_missing(accommodation.name, record)
+        for record in identity_records
     )
 
 

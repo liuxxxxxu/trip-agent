@@ -200,3 +200,27 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 1 regression test passed; 39 runtime tests passed; full sidecar suite
 passed with 133 tests.
+
+## Identity Alias and Nested Detail Fix
+
+- Hotel evidence records now reject conflicting non-empty normalized aliases for
+  both IDs (`hotelId`, `hotel_id`, `id`) and names (`name`, `hotelName`,
+  `hotel_name`). This applies consistently to search candidates, detail call
+  arguments, and detail payload identity records.
+- Canonical hotel detail validation now checks every identity-bearing payload
+  record. A nested `data` name must match the reported accommodation name even
+  when the top-level record identifies the canonical hotel but omits its name.
+- Added regressions covering contradictory search ID/name aliases,
+  contradictory detail argument and payload aliases, and a top-level canonical
+  ID with a nested wrong detail name.
+
+## Identity Alias and Nested Detail Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 44 runtime tests passed; full sidecar suite passed with 138 tests.
