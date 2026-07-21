@@ -133,6 +133,24 @@ pub struct Recommendation {
     pub realtime_verified: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccommodationOption {
+    pub name: String,
+    pub reason: String,
+    #[serde(default)]
+    pub location_note: String,
+    #[serde(default)]
+    pub realtime_verified: bool,
+    #[serde(default)]
+    pub hotel_id: String,
+    #[serde(default)]
+    pub price_summary: String,
+    #[serde(default)]
+    pub room_summary: String,
+    #[serde(default)]
+    pub cancellation_note: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct DayPlan {
     pub day: i64,
@@ -156,7 +174,7 @@ pub struct PlanReport {
     pub overview: Overview,
     pub transport: Vec<TransportOption>,
     pub weather: WeatherSection,
-    pub accommodations: Vec<Recommendation>,
+    pub accommodations: Vec<AccommodationOption>,
     pub attractions: Vec<Recommendation>,
     pub daily_itinerary: Vec<DayPlan>,
     pub budget_estimate: Vec<BudgetItem>,

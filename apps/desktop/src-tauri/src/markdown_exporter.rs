@@ -32,11 +32,41 @@ use std::{fs, path::Path};
 
 use anyhow::Result;
 
-use crate::schema::PlanReport;
+use crate::schema::{AccommodationOption, PlanReport};
 
 fn section(title: &str, value: &impl serde::Serialize) -> String {
     let body = serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".to_owned());
     format!("## {title}\n\n```json\n{body}\n```\n\n")
+}
+
+fn accommodations_section(accommodations: &[AccommodationOption]) -> String {
+    let mut lines = vec![
+        format!("## {}", "\u{4f4f}\u{5bbf}\u{5efa}\u{8bae}"),
+        String::new(),
+    ];
+
+    for item in accommodations {
+        lines.push(format!("### {}", item.name));
+        if !item.location_note.is_empty() {
+            lines.push(format!("- \u{4f4d}\u{7f6e}\u{ff1a}{}", item.location_note));
+        }
+        if !item.room_summary.is_empty() {
+            lines.push(format!("- \u{623f}\u{578b}\u{ff1a}{}", item.room_summary));
+        }
+        if !item.price_summary.is_empty() {
+            lines.push(format!("- \u{4ef7}\u{683c}\u{ff1a}{}", item.price_summary));
+        }
+        if !item.cancellation_note.is_empty() {
+            lines.push(format!(
+                "- \u{9000}\u{6539}\u{ff1a}{}",
+                item.cancellation_note
+            ));
+        }
+        lines.push(format!("- \u{7406}\u{7531}\u{ff1a}{}", item.reason));
+        lines.push(String::new());
+    }
+
+    format!("{}\n", lines.join("\n"))
 }
 
 pub fn report_to_markdown(report: &PlanReport) -> String {
@@ -53,10 +83,7 @@ pub fn report_to_markdown(report: &PlanReport) -> String {
         "\u{5929}\u{6c14}\u{4e0e}\u{884c}\u{674e}",
         &report.weather,
     ));
-    markdown.push_str(&section(
-        "\u{4f4f}\u{5bbf}\u{5efa}\u{8bae}",
-        &report.accommodations,
-    ));
+    markdown.push_str(&accommodations_section(&report.accommodations));
     markdown.push_str(&section(
         "\u{666f}\u{70b9}\u{5efa}\u{8bae}",
         &report.attractions,
