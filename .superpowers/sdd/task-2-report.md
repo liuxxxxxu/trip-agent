@@ -149,3 +149,28 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 36 runtime tests passed; full sidecar suite passed with 130 tests.
+
+## Post Re-review Fixes
+
+- Search candidates now establish the canonical hotel identity for each verified
+  accommodation. When a candidate exposes an ID, both the detail call and its
+  result payload must expose that same ID; a same-name detail for another ID
+  cannot qualify an accommodation whose report omitted `hotel_id`.
+- Name-only detail matching is retained only when neither the report nor its
+  matching search candidate provides an ID.
+- Hotel evidence now records message positions. A matching detail call must be
+  issued after the successful matching search result, which rejects reversed or
+  concurrently-issued search/detail evidence.
+- Added regressions for an omitted report ID with same-name conflicting search
+  and detail IDs, plus detail evidence that precedes its matching search.
+
+## Post Re-review Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 38 runtime tests passed; full sidecar suite passed with 132 tests.

@@ -486,7 +486,10 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
                 *successful_hotel_messages(
                     "hotel_getHotelDetail",
                     args={"hotelId": "hotel-123"},
-                    payload={"rooms": [{"name": "Deluxe room"}]},
+                    payload={
+                        "hotelId": "hotel-123",
+                        "rooms": [{"name": "Deluxe room"}],
+                    },
                     call_id="hotel-detail",
                 ),
             ]
@@ -533,6 +536,71 @@ def test_live_hotel_evidence_rejects_same_name_detail_for_different_hotel_id():
                             "rooms": [{"name": "Deluxe room"}],
                         },
                         call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_same_name_detail_for_search_candidate_id_when_report_id_is_omitted():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload={
+                            "hotels": [
+                                {
+                                    "hotelId": "selected-1",
+                                    "name": "West Lake Hotel",
+                                }
+                            ]
+                        },
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelId": "different-2", "hotelName": "West Lake Hotel"},
+                        payload={
+                            "hotelId": "different-2",
+                            "hotelName": "West Lake Hotel",
+                            "rooms": [{"name": "Deluxe room"}],
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_detail_that_precedes_matching_search():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        call_id="hotel-detail",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
                     ),
                 ]
             },
