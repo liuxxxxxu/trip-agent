@@ -566,6 +566,10 @@ def _hotel_search_candidate_records(payload: object) -> list[dict[str, object]]:
             records = payload.get(key)
             if isinstance(records, list):
                 return _hotel_search_candidate_records(records)
+            if isinstance(records, dict):
+                nested_records = _hotel_search_candidate_records(records)
+                if nested_records:
+                    return nested_records
         if _hotel_identity_values(
             payload, (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
         ):
@@ -758,6 +762,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
 ) -> None:
     for accommodation in report.accommodations:
         if not accommodation.realtime_verified:
+            _clear_accommodation_verified_details(accommodation)
             continue
         accommodation_report = report.model_copy(
             update={"accommodations": [accommodation]}
@@ -778,6 +783,10 @@ def _downgrade_accommodation_to_non_realtime_guidance(
     )
     accommodation.location_note = ""
     accommodation.realtime_verified = False
+    _clear_accommodation_verified_details(accommodation)
+
+
+def _clear_accommodation_verified_details(accommodation) -> None:
     accommodation.hotel_id = ""
     accommodation.price_summary = ""
     accommodation.room_summary = ""
@@ -799,6 +808,9 @@ def run_agent_with_repair(
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
         validate_live_hotel_evidence(first_output, request, report)
+        _downgrade_accommodations_to_non_realtime_guidance(
+            first_output, report, request
+        )
         return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
@@ -811,6 +823,9 @@ def run_agent_with_repair(
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
             validate_live_hotel_evidence(repaired_output, request, report)
+            _downgrade_accommodations_to_non_realtime_guidance(
+                repaired_output, report, request
+            )
             return report
         except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(

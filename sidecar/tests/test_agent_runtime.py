@@ -388,6 +388,43 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
     )
 
 
+@pytest.mark.parametrize(
+    "search_payload",
+    [
+        {"data": {"hotels": [{"hotelName": "West Lake Hotel"}]}},
+        {"data": {"results": [{"hotelName": "West Lake Hotel"}]}},
+    ],
+)
+def test_live_hotel_evidence_accepts_nested_search_envelope_records(search_payload):
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args=matching_hotel_search_args(),
+                    payload=search_payload,
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelName": "West Lake Hotel"},
+                    payload={
+                        "price": "CNY 350 including tax",
+                        "rooms": ["Deluxe room available"],
+                        "cancellationPolicy": "Free cancellation before 18:00",
+                    },
+                    call_id="hotel-detail",
+                ),
+            ]
+        },
+        sample_request(),
+        report,
+    )
+
+
 def test_live_hotel_evidence_rejects_search_result_that_precedes_its_call():
     report = sample_report()
     report.accommodations = [verified_accommodation()]
@@ -1692,6 +1729,44 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert returned.accommodations[1].price_summary == ""
     assert returned.accommodations[1].room_summary == ""
     assert returned.accommodations[1].cancellation_note == ""
+
+
+def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodation_without_evidence():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Fabricated Hotel",
+            reason="Fallback option",
+            realtime_verified=False,
+            hotel_id="fake-id",
+            price_summary="CNY 1 including tax",
+            room_summary="Presidential suite available",
+            cancellation_note="Free cancellation forever",
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "get_transport_context"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    accommodation = returned.accommodations[0]
+    assert accommodation.realtime_verified is False
+    assert accommodation.hotel_id == ""
+    assert accommodation.price_summary == ""
+    assert accommodation.room_summary == ""
+    assert accommodation.cancellation_note == ""
 
 
 def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call():

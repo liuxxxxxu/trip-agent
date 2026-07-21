@@ -87,6 +87,24 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).toContain("G7501");
   });
 
+  test("ticket page does not render provider-shaped raw seat inventory", async () => {
+    const report: PlanReport = {
+      ...completeReport,
+      transport: [
+        {
+          ...completeReport.transport[0],
+          seat_summary: "second_class: \u6709",
+        },
+      ],
+    };
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-tickets"]').trigger("click");
+
+    expect(wrapper.get('[data-testid="report-page-tickets"]').isVisible()).toBe(true);
+    expect(wrapper.text()).not.toContain("second_class: \u6709");
+  });
+
   test("switches to hotel page and renders room price cancellation details", async () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
 
