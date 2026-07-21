@@ -44,7 +44,12 @@ def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
 
 
 def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
+    assert "`hotel_searchHotels`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`place` 设置为匹配 `destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`checkInDate` 设置为 `departure_date`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`stayNights` 设置为 `max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "`max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "目的地或用户指定住宿区域" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "行程天数减一且至少为 1 晚" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 

@@ -45,6 +45,26 @@ Result: 29 passed in 13.95s.
   of the commit.
 - No remaining concerns.
 
+## P2 Prompt Fix
+
+- Updated `TRAVEL_BUTLER_SYSTEM_PROMPT` so `hotel_searchHotels` is explicitly
+  destination-bound: `place` matches `destination_city`, `checkInDate` equals
+  `departure_date`, and `stayNights` is `max(1, (return_date - departure_date).days)`.
+- Updated the prompt test to assert all three bindings and reject the former
+  user-specified lodging-area wording.
+- Preserved the existing hotel evidence requirements and 12306 behavior.
+
+## P2 Fix Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_factory.py -v
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 22 agent factory tests passed; full sidecar suite passed with 166 tests.
+
 ## Review Fixes
 
 - Added deterministic hotel evidence validation in `agent_runtime`. A
