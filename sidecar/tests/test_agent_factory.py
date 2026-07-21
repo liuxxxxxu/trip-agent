@@ -40,6 +40,7 @@ def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
         "`hotel_searchHotels` evidence and later matching successful "
         "`hotel_getHotelDetail` evidence."
     ) in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "Leave unavailable detail fields empty" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 

@@ -526,19 +526,13 @@ def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
     )
 
 
-@pytest.mark.parametrize(
-    "summary_field", ("price_summary", "room_summary", "cancellation_note")
-)
-def test_live_hotel_evidence_rejects_verified_accommodation_with_empty_detail_summary(
-    summary_field,
-):
+def test_live_hotel_evidence_rejects_verified_accommodation_with_all_detail_summaries_empty():
     report = sample_report()
     summaries = {
-        "price_summary": "CNY 350 including tax",
-        "room_summary": "Deluxe room available",
-        "cancellation_note": "Free cancellation before 18:00",
+        "price_summary": "",
+        "room_summary": "",
+        "cancellation_note": "",
     }
-    summaries[summary_field] = ""
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
@@ -762,6 +756,83 @@ def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
         sample_request(),
         report,
     )
+
+
+def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_payload():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="",
+        )
+    ]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args=matching_hotel_search_args(),
+                    payload={"hotels": [{"name": "West Lake Hotel"}]},
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelName": "West Lake Hotel"},
+                    payload={
+                        "price": "CNY 350 including tax",
+                        "rooms": ["Deluxe room available"],
+                    },
+                    call_id="hotel-detail",
+                ),
+            ]
+        },
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_rejects_populated_cancellation_note_absent_from_payload():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args=matching_hotel_search_args(),
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1580,6 +1651,47 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert returned.accommodations[1].price_summary == ""
     assert returned.accommodations[1].room_summary == ""
     assert returned.accommodations[1].cancellation_note == ""
+
+
+def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
+    first_report = sample_report()
+    first_report.accommodations = [verified_accommodation()]
+    repaired_report = sample_report()
+    repaired_report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="",
+        )
+    ]
+    calls = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload)
+            return {
+                "structured_response": (
+                    first_report if len(calls) == 1 else repaired_report
+                ),
+                "messages": (
+                    matching_hotel_evidence_messages()
+                    if len(calls) == 2
+                    else []
+                ),
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert len(calls) == 2
+    assert returned.accommodations[0].realtime_verified is True
+    assert returned.accommodations[0].price_summary == "CNY 350 including tax"
+    assert returned.accommodations[0].room_summary == "Deluxe room available"
+    assert returned.accommodations[0].cancellation_note == ""
 
 
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():

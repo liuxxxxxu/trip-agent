@@ -511,3 +511,32 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 
 Results: 1 mixed-evidence regression test passed; 93 runtime/factory tests
 passed; full sidecar suite passed with 167 tests.
+
+## Partial Hotel Detail P1 Fix
+
+- Reworked verified hotel detail-summary validation so it checks only populated
+  `price_summary`, `room_summary`, and `cancellation_note` values against exact
+  normalized scalar values from the matching detail payload. Missing detail
+  fields may now remain empty.
+- A verified hotel with all three detail summaries empty remains invalid, so a
+  realtime claim always displays at least one detail grounded in the payload.
+- Added regressions for a price-and-room-only detail payload being preserved by
+  `run_agent_with_repair`, and for rejecting a populated cancellation note that
+  is absent from the detail payload.
+- Updated the hotel prompt to leave unavailable detail fields empty while
+  requiring every populated field to be copied exactly from detail-tool scalar
+  values. Existing ordered request-bound search/detail and 12306 behavior are
+  unchanged.
+
+## Partial Hotel Detail P1 Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_payload tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_populated_cancellation_note_absent_from_payload tests/test_agent_runtime.py::test_run_agent_with_repair_preserves_verified_partial_hotel_detail tests/test_agent_factory.py::test_system_prompt_requires_ordered_search_and_detail_hotel_evidence -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 4 focused regressions passed; 72 runtime tests passed; full sidecar
+suite passed with 168 tests.

@@ -664,14 +664,17 @@ def _hotel_detail_payload_supports_report(
     accommodation, payload: object
 ) -> bool:
     payload_values = _hotel_detail_scalar_payload_values(payload)
-    return all(
-        (normalized_summary := _normalized_hotel_value(summary)) is not None
-        and normalized_summary in payload_values
+    populated_summaries = [
+        normalized_summary
         for summary in (
             accommodation.price_summary,
             accommodation.room_summary,
             accommodation.cancellation_note,
         )
+        if (normalized_summary := _normalized_hotel_value(summary)) is not None
+    ]
+    return bool(populated_summaries) and all(
+        summary in payload_values for summary in populated_summaries
     )
 
 
