@@ -123,3 +123,29 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 34 runtime tests passed; full sidecar suite passed with 128 tests.
+
+## Final Re-review Fixes
+
+- Made hotel detail evidence identity-safe. When an accommodation has a
+  non-empty `hotel_id`, both the search candidate and detail call must match
+  that exact normalized ID; a same-name record or argument with another ID
+  cannot qualify it.
+- Detail result payloads now participate in identity validation. When a detail
+  payload exposes likely identity fields (`hotelId`, `hotel_id`, `id`, `name`,
+  `hotelName`, or `hotel_name`), those fields must identify the selected hotel.
+  Payloads without identity fields remain valid when the detail call itself is
+  an exact identity match.
+- Added regressions for cross-ID, same-name detail calls and mismatched IDs in
+  detail result payloads. Existing matching-ID, name-only, search/detail phase,
+  and 12306 behavior remain covered.
+
+## Final Re-review Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 36 runtime tests passed; full sidecar suite passed with 130 tests.
