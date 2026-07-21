@@ -310,14 +310,14 @@ def verified_accommodation() -> AccommodationOption:
     )
 
 
-def successful_hotel_messages(tool_name: str):
+def successful_hotel_messages(tool_name: str, *, args: dict[str, object], payload: object):
     return [
         {
             "tool_calls": [
                 {
                     "id": "hotel-evidence",
                     "name": tool_name,
-                    "args": {"city": "Hangzhou"},
+                    "args": args,
                 }
             ]
         },
@@ -326,18 +326,109 @@ def successful_hotel_messages(tool_name: str):
             "name": tool_name,
             "tool_call_id": "hotel-evidence",
             "status": "success",
-            "content": {"hotels": [{"name": "West Lake Hotel"}]},
+            "content": payload,
         },
     ]
 
 
-@pytest.mark.parametrize("tool_name", ["hotel_searchHotels", "hotel_getHotelDetail"])
-def test_live_hotel_evidence_accepts_verified_accommodation_with_successful_hotel_result(tool_name):
+def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search_payload():
     report = sample_report()
     report.accommodations = [verified_accommodation()]
 
     validate_live_hotel_evidence(
-        {"messages": successful_hotel_messages(tool_name)}, sample_request(), report
+        {
+            "messages": successful_hotel_messages(
+                "hotel_searchHotels",
+                args={"city": "Hangzhou"},
+                payload={"hotels": [{"name": "West Lake Hotel"}]},
+            )
+        },
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_detail_argument():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": successful_hotel_messages(
+                "hotel_getHotelDetail",
+                args={"hotelName": "West Lake Hotel"},
+                payload={"rooms": [{"name": "Deluxe room"}]},
+            )
+        },
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_rejects_unrelated_successful_hotel_evidence():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="matching successful hotel MCP evidence"):
+        validate_live_hotel_evidence(
+            {
+                "messages": successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"city": "Hangzhou"},
+                    payload={"hotels": [{"name": "Unrelated Hotel"}]},
+                )
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_requires_matching_evidence_for_every_verified_accommodation():
+    report = sample_report()
+    report.accommodations = [
+        verified_accommodation(),
+        AccommodationOption(
+            name="Lakeside Hotel",
+            reason="Another live option",
+            realtime_verified=True,
+        ),
+    ]
+
+    with pytest.raises(RuntimeError, match="Lakeside Hotel"):
+        validate_live_hotel_evidence(
+            {
+                "messages": successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"city": "Hangzhou"},
+                    payload={"hotels": [{"name": "West Lake Hotel"}]},
+                )
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_accepts_matching_hotel_id_in_detail_argument():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            hotel_id="hotel-123",
+            reason="Live option",
+            realtime_verified=True,
+        )
+    ]
+
+    validate_live_hotel_evidence(
+        {
+            "messages": successful_hotel_messages(
+                "hotel_getHotelDetail",
+                args={"hotelId": "hotel-123"},
+                payload={"rooms": [{"name": "Deluxe room"}]},
+            )
+        },
+        sample_request(),
+        report,
     )
 
 
@@ -385,6 +476,18 @@ def test_run_agent_with_repair_rejects_unverified_hotel_claim_when_hotel_tools_a
                     {"type": "tool_call", "name": "retrieve_travel_guide_context"},
                 ],
             }
+
+    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+
+def test_run_agent_with_repair_rejects_verified_hotel_claim_without_hotel_capability():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": report, "messages": []}
 
     with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
         run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)

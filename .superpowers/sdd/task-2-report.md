@@ -1,32 +1,99 @@
-# Task 2 Report: Required Ticket Departure Time Ranges
+# Task 2 Report: Load Optional Hotel MCP Tools
 
-## Delivered
+## Status
 
-- Added four required, accessible time inputs below the outbound and return date controls.
-- Added `invalidTimeRangeMessage` and pure `hasValidTimeRanges(request)` validation.
-- Prevented `submit-plan` emission for missing boundaries or ranges where start is not earlier than end.
-- Added frontend coverage for rendering, missing boundaries, reversed ranges, and the emitted valid request payload.
+Completed.
 
-## TDD evidence
+## Changes
 
-1. Focused test RED: expected four time inputs, received zero.
-2. Added time inputs; focused test GREEN (3 tests).
-3. Added validation tests; focused test RED: expected validation alert for missing/reversed time ranges, none rendered.
-4. Added validation; focused test GREEN (6 tests).
+- Added `ServiceConfig.mcp_hotel_url: str | None = None`, exposed it from
+  `as_dict`, and loaded it from `MCP_HOTEL_URL` / `mcp_hotel_url` using the
+  established environment, app-config, and dotenv precedence.
+- Added asynchronous and synchronous hotel MCP loaders. The synchronous loader
+  follows the 12306 loader contract: it rejects calls from a running event loop
+  and returns an empty list for HTTP, MCP, and OS connection failures.
+- Added configured hotel MCP tools to the travel butler agent without changing
+  the existing 12306-only transport fallback calculation.
+- Increased the tool-call allowance from 16 to 22 and added the required hotel
+  real-time evidence guidance to the system prompt.
+- Added focused tests for hotel URL loading, configured hotel tool attachment,
+  missing-URL loader skipping, and the updated middleware limit.
+
+## TDD Evidence
+
+- The two new configuration tests initially failed because `ServiceConfig`
+  lacked `mcp_hotel_url`; after the configuration change they passed.
+- The two new agent factory tests initially failed because
+  `load_hotel_mcp_tools` did not exist; after the loader and agent wiring were
+  added they passed.
 
 ## Verification
 
-- `npm.cmd --prefix apps/desktop run build` — passed.
-- `npm.cmd --prefix apps/desktop test` — passed, 12 tests.
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q --basetemp sidecar/.pytest-tmp` — passed, 67 tests.
+Command run from `sidecar`:
 
-## Scope and concern
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_config.py tests/test_agent_factory.py -v
+```
 
-Only the two Task 2 component files were changed, plus this required task report. Time inputs use browser-native `type="time"` controls; their exact visual picker UI remains browser/platform dependent.
+Result: 29 passed in 13.95s.
 
-## Follow-up: strict time-format validation
+## Scope and Concerns
 
-- Updated `hasValidTimeRanges` to require every boundary to match the backend-compatible 24-hour format: `^(?:[01]\d|2[0-3]):[0-5]\d$` before range ordering is evaluated.
-- Added a regression test proving malformed nonempty values (`abc`/`def`) return `invalidTimeRangeMessage` and never submit.
-- TDD evidence: the focused test first failed because malformed lexical values were accepted, then passed after the strict format check.
-- Verification: focused PlannerForm tests passed (7); desktop build passed; full frontend tests passed (13).
+- Only the four Task 2 Python configuration/agent/test files are staged for
+  commit; no Rust or Vue files were changed.
+- Existing untracked Task 1/2 handoff artifacts were preserved and are not part
+  of the commit.
+- No remaining concerns.
+
+## Review Fixes
+
+- Added deterministic hotel evidence validation in `agent_runtime`. A
+  `realtime_verified=true` accommodation now requires a successfully completed
+  `hotel_searchHotels` or `hotel_getHotelDetail` MCP call with a non-empty
+  result payload.
+- Added hotel-capability tracking for factory-created agents. The runtime
+  applies this validation only when hotel MCP search/detail tools were loaded,
+  while non-verified fallback accommodations remain valid without hotel MCP
+  evidence.
+- Added direct hotel loader coverage for prefixed HTTP configuration, HTTP/MCP/
+  OS connection failures, and running-event-loop rejection. Existing 12306
+  behavior remains covered and unchanged.
+
+## Review Fix Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py tests/test_agent_factory.py -v
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -v
+```
+
+Results: 49 focused tests passed; full sidecar suite passed with 123 tests.
+
+## Re-review Fixes
+
+- Tightened `validate_live_hotel_evidence` so every accommodation marked
+  `realtime_verified=true` must match its own successful hotel MCP evidence.
+  Matching accepts a non-empty `hotel_id` in `hotelId`, `hotel_id`, or `id`
+  call arguments; a normalized non-empty hotel name in `name`, `hotelName`, or
+  `hotel_name`; or a matching name/hotel ID in a successful
+  `hotel_searchHotels` payload. A successful call for an unrelated hotel no
+  longer qualifies.
+- `run_agent_with_repair` now always applies hotel evidence validation. This
+  rejects verified hotel claims when tools were unavailable or failed to load,
+  while non-verified fallback accommodations continue to require no hotel MCP
+  evidence.
+- Updated runtime tests to cover matching search payloads, matching detail
+  arguments, hotel IDs, unrelated evidence rejection, per-accommodation
+  enforcement, and missing hotel capability. Loader tests remain unchanged.
+
+## Re-review Fix Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py tests/test_agent_factory.py -v
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -v
+```
+
+Results: 53 focused tests passed; full sidecar suite passed with 127 tests.
