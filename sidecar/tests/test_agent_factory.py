@@ -1,5 +1,7 @@
 import httpx
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import ErrorData
 
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
@@ -8,6 +10,7 @@ from travel_planner_agent.agent_factory import (
     build_plan_report_checkpointer,
     create_travel_butler_agent,
     load_12306_mcp_tools,
+    load_hotel_mcp_tools,
 )
 from travel_planner_agent.schemas import PlanReport
 
@@ -140,6 +143,7 @@ class _FakeTool:
 
 def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     captured = {}
+    fake_agent = type("Agent", (), {})()
 
     def fake_load_12306(url):
         return []
@@ -152,7 +156,7 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
         captured["tools"] = kwargs["tools"]
         captured["middleware"] = kwargs["middleware"]
         captured["system_prompt"] = kwargs["system_prompt"]
-        return object()
+        return fake_agent
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", fake_load_12306)
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", fake_load_hotel)
@@ -171,6 +175,7 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
     assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
     assert "hotel_searchHotels" in captured["system_prompt"]
+    assert fake_agent.requires_live_hotel_evidence is True
 
 
 def test_create_agent_skips_hotel_loader_when_url_missing(monkeypatch):
@@ -244,6 +249,56 @@ def test_load_12306_mcp_tools_surfaces_programming_errors(monkeypatch):
 async def test_load_12306_mcp_tools_rejects_running_event_loop_before_creating_coroutine():
     with pytest.raises(RuntimeError, match="running event loop"):
         load_12306_mcp_tools("http://12306.example/mcp")
+
+
+def test_load_hotel_mcp_tools_uses_prefixed_http_hotel_client(monkeypatch):
+    captured = {}
+    remote_tool = object()
+
+    class FakeMCPClient:
+        def __init__(self, connections, *, tool_name_prefix):
+            captured["connections"] = connections
+            captured["tool_name_prefix"] = tool_name_prefix
+
+        async def get_tools(self, *, server_name):
+            captured["server_name"] = server_name
+            return [remote_tool]
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FakeMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == [remote_tool]
+    assert captured == {
+        "connections": {"hotel": {"url": "http://hotel.example/mcp", "transport": "http"}},
+        "tool_name_prefix": True,
+        "server_name": "hotel",
+    }
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ConnectError("connection refused"),
+        McpError(ErrorData(code=-32000, message="unavailable")),
+        OSError("unavailable"),
+    ],
+)
+def test_load_hotel_mcp_tools_returns_empty_for_connection_failure(monkeypatch, error):
+    class FailingMCPClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def get_tools(self, *, server_name):
+            raise error
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FailingMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
+
+
+@pytest.mark.asyncio
+async def test_load_hotel_mcp_tools_rejects_running_event_loop_before_creating_coroutine():
+    with pytest.raises(RuntimeError, match="running event loop"):
+        load_hotel_mcp_tools("http://hotel.example/mcp")
 
 
 def test_build_chat_model_uses_configured_langchain_model(monkeypatch):

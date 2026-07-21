@@ -17,6 +17,7 @@ REQUIRED_TOOL_NAMES = {
 }
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
+_LIVE_HOTEL_AGENT_IDS: set[int] = set()
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -36,6 +37,26 @@ def agent_requires_live_transport(agent: object) -> bool:
     return bool(
         getattr(agent, "requires_live_transport_evidence", False)
         or id(agent) in _LIVE_TRANSPORT_AGENT_IDS
+    )
+
+
+def mark_live_hotel_required(agent: object, required: bool) -> None:
+    agent_id = id(agent)
+    try:
+        setattr(agent, "requires_live_hotel_evidence", required)
+    except AttributeError:
+        if required:
+            _LIVE_HOTEL_AGENT_IDS.add(agent_id)
+        else:
+            _LIVE_HOTEL_AGENT_IDS.discard(agent_id)
+    else:
+        _LIVE_HOTEL_AGENT_IDS.discard(agent_id)
+
+
+def agent_requires_live_hotel(agent: object) -> bool:
+    return bool(
+        getattr(agent, "requires_live_hotel_evidence", False)
+        or id(agent) in _LIVE_HOTEL_AGENT_IDS
     )
 
 
@@ -290,6 +311,26 @@ def validate_live_transport_evidence(
         )
 
 
+def validate_live_hotel_evidence(
+    agent_output: object,
+    request: PlanRequest,
+    report: PlanReport,
+) -> None:
+    del request
+    if not any(option.realtime_verified for option in report.accommodations):
+        return
+
+    successful_hotel_calls = [
+        *_successful_tool_calls(agent_output, "hotel_searchHotels"),
+        *_successful_tool_calls(agent_output, "hotel_getHotelDetail"),
+    ]
+    if not successful_hotel_calls:
+        raise RuntimeError(
+            "realtime_verified accommodations require successful hotel MCP evidence "
+            "from hotel_searchHotels or hotel_getHotelDetail"
+        )
+
+
 def _message_tool_names(message: object) -> set[str]:
     names = set()
     if isinstance(message, dict):
@@ -350,8 +391,10 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
+        if agent_requires_live_hotel(agent):
+            validate_live_hotel_evidence(first_output, request, report)
         return report
-    except (ValidationError, ValueError) as first_error:
+    except (ValidationError, ValueError, RuntimeError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
@@ -361,8 +404,10 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
+            if agent_requires_live_hotel(agent):
+                validate_live_hotel_evidence(repaired_output, request, report)
             return report
-        except (ValidationError, ValueError) as repair_error:
+        except (ValidationError, ValueError, RuntimeError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"

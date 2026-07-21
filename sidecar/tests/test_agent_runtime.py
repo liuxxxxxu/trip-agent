@@ -3,14 +3,22 @@ from datetime import date
 import pytest
 
 from travel_planner_agent.agent_runtime import (
+    agent_requires_live_hotel,
     build_agent_user_message,
     extract_plan_report,
+    mark_live_hotel_required,
     run_agent_with_repair,
     tool_attempts_from_output,
+    validate_live_hotel_evidence,
     validate_live_transport_evidence,
     validate_required_evidence,
 )
-from travel_planner_agent.schemas import PlanReport, PlanRequest, TransportOption
+from travel_planner_agent.schemas import (
+    AccommodationOption,
+    PlanReport,
+    PlanRequest,
+    TransportOption,
+)
 
 
 def sample_request() -> PlanRequest:
@@ -292,6 +300,94 @@ def successful_price_messages(*train_numbers: str):
             ]
         )
     return messages
+
+
+def verified_accommodation() -> AccommodationOption:
+    return AccommodationOption(
+        name="West Lake Hotel",
+        reason="Live option",
+        realtime_verified=True,
+    )
+
+
+def successful_hotel_messages(tool_name: str):
+    return [
+        {
+            "tool_calls": [
+                {
+                    "id": "hotel-evidence",
+                    "name": tool_name,
+                    "args": {"city": "Hangzhou"},
+                }
+            ]
+        },
+        {
+            "type": "tool",
+            "name": tool_name,
+            "tool_call_id": "hotel-evidence",
+            "status": "success",
+            "content": {"hotels": [{"name": "West Lake Hotel"}]},
+        },
+    ]
+
+
+@pytest.mark.parametrize("tool_name", ["hotel_searchHotels", "hotel_getHotelDetail"])
+def test_live_hotel_evidence_accepts_verified_accommodation_with_successful_hotel_result(tool_name):
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {"messages": successful_hotel_messages(tool_name)}, sample_request(), report
+    )
+
+
+def test_live_hotel_evidence_rejects_verified_accommodation_without_successful_hotel_evidence():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
+        validate_live_hotel_evidence({"messages": []}, sample_request(), report)
+
+
+def test_live_hotel_evidence_accepts_non_verified_accommodation_without_hotel_evidence():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(name="West Lake Hotel", reason="Fallback option")
+    ]
+
+    validate_live_hotel_evidence({"messages": []}, sample_request(), report)
+
+
+def test_mark_live_hotel_required_tracks_agents_without_assignable_attributes():
+    agent = object()
+
+    mark_live_hotel_required(agent, True)
+
+    assert agent_requires_live_hotel(agent) is True
+    mark_live_hotel_required(agent, False)
+    assert agent_requires_live_hotel(agent) is False
+
+
+def test_run_agent_with_repair_rejects_unverified_hotel_claim_when_hotel_tools_are_available():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    class FakeAgent:
+        requires_live_hotel_evidence = True
+
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "get_transport_context"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+            }
+
+    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
 
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
