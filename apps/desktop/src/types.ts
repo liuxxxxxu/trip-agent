@@ -17,7 +17,7 @@ export interface PlanReport {
   overview: Overview;
   transport: TransportOption[];
   weather: WeatherSection;
-  accommodations: Recommendation[];
+  accommodations: AccommodationOption[];
   attractions: Recommendation[];
   daily_itinerary: DayPlan[];
   budget_estimate: BudgetItem[];
@@ -58,6 +58,17 @@ export interface Recommendation {
   reason: string;
   location_note: string;
   realtime_verified: boolean;
+}
+
+export interface AccommodationOption {
+  name: string;
+  reason: string;
+  location_note: string;
+  realtime_verified: boolean;
+  hotel_id: string;
+  price_summary: string;
+  room_summary: string;
+  cancellation_note: string;
 }
 
 export interface DayPlan {

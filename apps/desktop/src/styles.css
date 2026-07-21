@@ -28,6 +28,10 @@ fieldset { border: 0; margin: 0 0 12px; padding: 0; } legend { margin-bottom: 8p
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border: 1px solid #1c665e; border-radius: 5px; background: #23766d; color: #fff; padding: 0 13px; font-weight: 700; }.primary-button:disabled { cursor: wait; opacity: .65; }
 .report-panel { min-width: 0; min-height: 660px; }
 .report-view { display: grid; gap: 18px; padding: 20px; }
+.report-page-nav { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #dce3e6; padding-bottom: 10px; }
+.report-page-nav button { min-height: 34px; border: 1px solid #c9d5d3; border-radius: 5px; background: #fff; color: #38515b; padding: 0 10px; font-size: 13px; font-weight: 600; }
+.report-page-nav button.active { border-color: #23766d; background: #edf7f5; color: #174e48; }
+.report-page { display: grid; gap: 16px; }
 .report-hero { border-radius: 12px; background: linear-gradient(135deg, #174e48, #23766d); color: #fff; padding: 22px; }
 .report-hero p { margin-bottom: 0; color: #d8f0ec; }
 .decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -44,6 +48,9 @@ fieldset { border: 0; margin: 0 0 12px; padding: 0; } legend { margin-bottom: 8p
 .ticket-route span { color: #174e48; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .ticket-meta { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; margin-bottom: 0 !important; }
 .ticket-meta dd { overflow-wrap: anywhere; }
+.hotel-meta { display: grid; gap: 8px; margin: 12px 0; }
+.hotel-meta dt { color: #687783; font-size: 12px; }
+.hotel-meta dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .daily-timeline { display: grid; gap: 12px; }
 .timeline-entry { border-left: 3px solid #75b7ad; padding: 4px 0 4px 14px; }
 .timeline-entry ul { margin-bottom: 0; padding-left: 18px; }
