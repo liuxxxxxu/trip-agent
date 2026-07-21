@@ -458,10 +458,10 @@ def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
     normalized_destination = _normalize_station_or_city(
         request.destination_city
     ).casefold()
-    if normalized_place == normalized_destination:
-        return True
-    normalized_freeform = "".join(request.freeform_requirements.split()).casefold()
-    return bool(normalized_freeform) and normalized_place in normalized_freeform
+    return (
+        normalized_place == normalized_destination
+        or normalized_place.startswith(normalized_destination)
+    )
 
 
 def _integer_argument_value(

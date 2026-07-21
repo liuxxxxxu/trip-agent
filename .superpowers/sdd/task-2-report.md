@@ -410,3 +410,29 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 5 focused tests passed; full sidecar suite passed with 160 tests.
+
+## Latest Review P1 Place-Binding Fix
+
+- Restricted `hotel_searchHotels` request binding to the normalized requested
+  destination only: the supplied place must exactly match `destination_city` or
+  start with it after normalization and case folding.
+- Removed freeform-requirement text from place authorization. A mention such as
+  "avoid Nanjing" can no longer authorize Nanjing hotel evidence for a
+  Hangzhou request.
+- Added a regression proving that a Hangzhou request with "avoid Nanjing" and
+  a Nanjing hotel search rejects `realtime_verified=true` accommodation output.
+- Preserved the existing hotel evidence and 12306 behavior; no Rust or Vue
+  files changed.
+
+## Latest Review P1 Place-Binding Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py::test_live_hotel_evidence_rejects_place_mentioned_only_in_freeform_requirement -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 1 focused regression passed; 70 runtime tests passed; full sidecar
+suite passed with 166 tests.

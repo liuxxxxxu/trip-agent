@@ -800,6 +800,44 @@ def test_live_hotel_evidence_rejects_search_evidence_for_a_different_request(sea
         )
 
 
+def test_live_hotel_evidence_rejects_place_mentioned_only_in_freeform_requirement():
+    request = sample_request()
+    request.freeform_requirements = "avoid Nanjing"
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={
+                            "place": "Nanjing",
+                            "checkInDate": "2026-08-10",
+                            "stayNights": 2,
+                        },
+                        payload={"hotels": [{"name": "West Lake Hotel"}]},
+                        call_id="hotel-search",
+                        bind_search_to_request=False,
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={
+                            "price": "CNY 350 including tax",
+                            "rooms": ["Deluxe room available"],
+                            "cancellationPolicy": "Free cancellation before 18:00",
+                        },
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            request,
+            report,
+        )
+
+
 @pytest.mark.parametrize(
     "search_args",
     [
