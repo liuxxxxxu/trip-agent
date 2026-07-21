@@ -310,12 +310,18 @@ def verified_accommodation() -> AccommodationOption:
     )
 
 
-def successful_hotel_messages(tool_name: str, *, args: dict[str, object], payload: object):
+def successful_hotel_messages(
+    tool_name: str,
+    *,
+    args: dict[str, object],
+    payload: object,
+    call_id: str = "hotel-evidence",
+):
     return [
         {
             "tool_calls": [
                 {
-                    "id": "hotel-evidence",
+                    "id": call_id,
                     "name": tool_name,
                     "args": args,
                 }
@@ -324,77 +330,46 @@ def successful_hotel_messages(tool_name: str, *, args: dict[str, object], payloa
         {
             "type": "tool",
             "name": tool_name,
-            "tool_call_id": "hotel-evidence",
+            "tool_call_id": call_id,
             "status": "success",
             "content": payload,
         },
     ]
 
 
-def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search_payload():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": successful_hotel_messages(
-                "hotel_searchHotels",
-                args={"city": "Hangzhou"},
-                payload={"hotels": [{"name": "West Lake Hotel"}]},
-            )
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_detail_argument():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": successful_hotel_messages(
-                "hotel_getHotelDetail",
-                args={"hotelName": "West Lake Hotel"},
-                payload={"rooms": [{"name": "Deluxe room"}]},
-            )
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_unrelated_successful_hotel_evidence():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="matching successful hotel MCP evidence"):
-        validate_live_hotel_evidence(
-            {
-                "messages": successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args={"city": "Hangzhou"},
-                    payload={"hotels": [{"name": "Unrelated Hotel"}]},
-                )
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_requires_matching_evidence_for_every_verified_accommodation():
-    report = sample_report()
-    report.accommodations = [
-        verified_accommodation(),
-        AccommodationOption(
-            name="Lakeside Hotel",
-            reason="Another live option",
-            realtime_verified=True,
+def matching_hotel_evidence_messages() -> list[dict[str, object]]:
+    return [
+        *successful_hotel_messages(
+            "hotel_searchHotels",
+            args={"city": "Hangzhou"},
+            payload={"results": [{"hotelName": "West Lake Hotel"}]},
+            call_id="hotel-search",
+        ),
+        *successful_hotel_messages(
+            "hotel_getHotelDetail",
+            args={"hotelName": "West Lake Hotel"},
+            payload={"rooms": [{"name": "Deluxe room"}]},
+            call_id="hotel-detail",
         ),
     ]
 
-    with pytest.raises(RuntimeError, match="Lakeside Hotel"):
+
+def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search_and_detail():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {"messages": matching_hotel_evidence_messages()},
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_rejects_search_only_evidence():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
         validate_live_hotel_evidence(
             {
                 "messages": successful_hotel_messages(
@@ -408,7 +383,87 @@ def test_live_hotel_evidence_requires_matching_evidence_for_every_verified_accom
         )
 
 
-def test_live_hotel_evidence_accepts_matching_hotel_id_in_detail_argument():
+def test_live_hotel_evidence_rejects_detail_only_evidence():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": successful_hotel_messages(
+                "hotel_getHotelDetail",
+                args={"hotelName": "West Lake Hotel"},
+                payload={"rooms": [{"name": "Deluxe room"}]},
+                )
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_unrelated_search_with_matching_detail():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload={"data": [{"name": "Unrelated Hotel"}]},
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_search_substring_match_in_description():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+        validate_live_hotel_evidence(
+            {
+                "messages": [
+                    *successful_hotel_messages(
+                        "hotel_searchHotels",
+                        args={"city": "Hangzhou"},
+                        payload={
+                            "hotels": [
+                                {
+                                    "name": "Lakeside Hotel",
+                                    "description": "Near West Lake Hotel",
+                                    "address": "West Lake Hotel Road",
+                                }
+                            ]
+                        },
+                        call_id="hotel-search",
+                    ),
+                    *successful_hotel_messages(
+                        "hotel_getHotelDetail",
+                        args={"hotelName": "West Lake Hotel"},
+                        payload={"rooms": [{"name": "Deluxe room"}]},
+                        call_id="hotel-detail",
+                    ),
+                ]
+            },
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
     report = sample_report()
     report.accommodations = [
         AccommodationOption(
@@ -421,11 +476,20 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_detail_argument():
 
     validate_live_hotel_evidence(
         {
-            "messages": successful_hotel_messages(
-                "hotel_getHotelDetail",
-                args={"hotelId": "hotel-123"},
-                payload={"rooms": [{"name": "Deluxe room"}]},
-            )
+            "messages": [
+                *successful_hotel_messages(
+                    "hotel_searchHotels",
+                    args={"city": "Hangzhou"},
+                    payload=[{"hotelId": "hotel-123", "name": "West Lake Hotel"}],
+                    call_id="hotel-search",
+                ),
+                *successful_hotel_messages(
+                    "hotel_getHotelDetail",
+                    args={"hotelId": "hotel-123"},
+                    payload={"rooms": [{"name": "Deluxe room"}]},
+                    call_id="hotel-detail",
+                ),
+            ]
         },
         sample_request(),
         report,

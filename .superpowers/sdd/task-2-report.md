@@ -97,3 +97,29 @@ Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
 ```
 
 Results: 53 focused tests passed; full sidecar suite passed with 127 tests.
+
+## Latest Re-review Fixes
+
+- `realtime_verified=true` accommodations now require two independent successful
+  evidence matches: a `hotel_searchHotels` result containing an exact normalized
+  hotel ID or name in a candidate record, and a `hotel_getHotelDetail` call with
+  matching exact normalized hotel ID or name arguments.
+- Search candidate extraction accepts a top-level list or a `hotels`, `results`,
+  or `data` list. It reads identity fields only (`hotelId`, `hotel_id`, `id`,
+  `name`, `hotelName`, `hotel_name`); descriptive, address, and nearby text
+  cannot qualify an accommodation.
+- Added regression coverage for search-only, detail-only, unrelated search plus
+  matching detail, and substring text false positives. Positive two-phase and
+  hotel-ID paths remain covered; non-verified fallback accommodations still
+  require no hotel evidence.
+
+## Latest Re-review Verification
+
+Commands run from `sidecar` with `D:\anaconda\envs\langchain1.2\python.exe`:
+
+```powershell
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest tests/test_agent_runtime.py -q
+& 'D:\anaconda\envs\langchain1.2\python.exe' -m pytest -q
+```
+
+Results: 34 runtime tests passed; full sidecar suite passed with 128 tests.

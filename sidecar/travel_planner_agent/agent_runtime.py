@@ -335,23 +335,39 @@ def validate_live_hotel_evidence(
     if not verified_accommodations:
         return
 
-    successful_hotel_evidence = [
-        *_successful_tool_call_results(agent_output, "hotel_searchHotels"),
-        *_successful_tool_call_results(agent_output, "hotel_getHotelDetail"),
-    ]
-    unmatched_accommodations = [
+    search_results = _successful_tool_call_results(agent_output, "hotel_searchHotels")
+    detail_results = _successful_tool_call_results(
+        agent_output, "hotel_getHotelDetail"
+    )
+    missing_search = [
         accommodation.name
         for accommodation in verified_accommodations
         if not any(
-            _hotel_evidence_matches(accommodation, call, result)
-            for call, result in successful_hotel_evidence
+            _hotel_search_result_matches(accommodation, result)
+            for _, result in search_results
         )
     ]
-    if unmatched_accommodations:
+    missing_detail = [
+        accommodation.name
+        for accommodation in verified_accommodations
+        if not any(
+            _hotel_argument_matches(accommodation, call.args)
+            for call, _ in detail_results
+        )
+    ]
+    if missing_search or missing_detail:
+        missing_phases = []
+        if missing_search:
+            missing_phases.append(
+                "hotel_searchHotels for: " + ", ".join(missing_search)
+            )
+        if missing_detail:
+            missing_phases.append(
+                "hotel_getHotelDetail for: " + ", ".join(missing_detail)
+            )
         raise RuntimeError(
-            "realtime_verified accommodations require matching successful hotel MCP evidence "
-            "from hotel_searchHotels or hotel_getHotelDetail for: "
-            + ", ".join(unmatched_accommodations)
+            "realtime_verified accommodations require matching successful hotel MCP "
+            "evidence from both phases: " + "; ".join(missing_phases)
         )
 
 
@@ -376,40 +392,35 @@ def _hotel_argument_matches(accommodation, args: dict[str, object]) -> bool:
     )
 
 
-def _payload_contains_hotel_value(payload: object, hotel_value: str) -> bool:
+def _hotel_search_candidate_records(payload: object) -> list[dict[str, object]]:
     if isinstance(payload, str):
         try:
-            parsed_payload = json.loads(payload)
+            payload = json.loads(payload)
         except json.JSONDecodeError:
-            parsed_payload = None
-        if parsed_payload is not None and _payload_contains_hotel_value(
-            parsed_payload, hotel_value
-        ):
-            return True
-        normalized_payload = _normalized_hotel_value(payload)
-        return normalized_payload is not None and hotel_value in normalized_payload
+            return []
+    if isinstance(payload, list):
+        return [record for record in payload if isinstance(record, dict)]
     if isinstance(payload, dict):
-        return any(
-            _payload_contains_hotel_value(value, hotel_value)
-            for value in payload.values()
-        )
-    if isinstance(payload, (list, tuple)):
-        return any(_payload_contains_hotel_value(value, hotel_value) for value in payload)
-    return False
+        for key in ("hotels", "results", "data"):
+            records = payload.get(key)
+            if isinstance(records, list):
+                return [record for record in records if isinstance(record, dict)]
+    return []
 
 
-def _hotel_evidence_matches(accommodation, call: ToolCallEvidence, result: ToolResultEvidence) -> bool:
-    if _hotel_argument_matches(accommodation, call.args):
-        return True
-    if call.name != "hotel_searchHotels":
-        return False
+def _hotel_search_result_matches(accommodation, result: ToolResultEvidence) -> bool:
+    hotel_id = _normalized_hotel_value(accommodation.hotel_id)
+    hotel_name = _normalized_hotel_value(accommodation.name)
     return any(
-        hotel_value is not None
-        and _payload_contains_hotel_value(result.payload, hotel_value)
-        for hotel_value in (
-            _normalized_hotel_value(accommodation.hotel_id),
-            _normalized_hotel_value(accommodation.name),
-        )
+        (hotel_id is not None and any(
+            _normalized_hotel_value(record.get(key)) == hotel_id
+            for key in ("hotelId", "hotel_id", "id")
+        ))
+        or (hotel_name is not None and any(
+            _normalized_hotel_value(record.get(key)) == hotel_name
+            for key in ("name", "hotelName", "hotel_name")
+        ))
+        for record in _hotel_search_candidate_records(result.payload)
     )
 
 
