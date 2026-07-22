@@ -5,6 +5,7 @@ import PlannerForm from "./components/PlannerForm.vue";
 import type { AppConfig, PlanReport, PlanRequest } from "./types";
 
 const api = vi.hoisted(() => ({
+  deleteHistory: vi.fn(),
   exportMarkdown: vi.fn(),
   generatePlan: vi.fn(),
   listHistory: vi.fn(),
@@ -63,6 +64,7 @@ const request: PlanRequest = {
 describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api.deleteHistory.mockResolvedValue(undefined);
     api.loadConfig.mockResolvedValue(config);
     api.listHistory.mockResolvedValue([]);
     api.onPlanProgress.mockResolvedValue(() => undefined);
@@ -84,5 +86,25 @@ describe("App", () => {
 
     expect(api.saveHistory).toHaveBeenCalledWith(report);
     expect(api.listHistory).toHaveBeenCalledOnce();
+  });
+
+  test("deletes a history entry and refreshes the list", async () => {
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "Hangzhou · 2026-08-10 to 2026-08-12",
+      created_at: "2026-07-18T00:00:00Z",
+      report,
+    };
+    api.listHistory.mockResolvedValueOnce([historyEntry]).mockResolvedValueOnce([]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="delete-history"]').trigger("click");
+    await flushPromises();
+
+    expect(api.deleteHistory).toHaveBeenCalledWith(historyEntry.id);
+    expect(api.listHistory).toHaveBeenCalledTimes(2);
   });
 });

@@ -15,6 +15,9 @@ export const listHistory = () => invoke<HistoryEntry[]>("list_history");
 export const openHistoryReport = (id: string) =>
   invoke<PlanReport>("open_history_report", { id });
 
+export const deleteHistory = (id: string) =>
+  invoke<void>("delete_history", { id });
+
 export const saveHistory = (report: PlanReport) =>
   invoke<HistoryEntry>("save_history", { report });
 

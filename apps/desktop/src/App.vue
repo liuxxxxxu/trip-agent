@@ -7,6 +7,7 @@ import PlanReportView from "./components/PlanReportView.vue";
 import PlannerForm from "./components/PlannerForm.vue";
 import SettingsPage from "./components/SettingsPage.vue";
 import {
+  deleteHistory,
   exportMarkdown,
   generatePlan,
   listHistory,
@@ -90,6 +91,16 @@ async function exportHistory(entry: HistoryEntry) {
     await exportMarkdown(entry.id, entry.report);
   } catch (reason) {
     error.value = `导出失败：${String(reason)}`;
+  }
+}
+
+async function removeHistory(entry: HistoryEntry) {
+  error.value = "";
+  try {
+    await deleteHistory(entry.id);
+    await refreshHistory();
+  } catch (reason) {
+    error.value = `删除历史记录失败：${String(reason)}`;
   }
 }
 
@@ -201,6 +212,7 @@ onUnmounted(() => stopProgressListener?.());
       @refresh="refreshHistory"
       @open="openHistory"
       @export="exportHistory"
+      @delete="removeHistory"
     />
 
     <SettingsPage
