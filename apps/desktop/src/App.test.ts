@@ -107,4 +107,12 @@ describe("App", () => {
     expect(api.deleteHistory).toHaveBeenCalledWith(historyEntry.id);
     expect(api.listHistory).toHaveBeenCalledTimes(2);
   });
+
+  test("applies the Pipi reference image as the app background", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.get(".app-shell").attributes("style")).toContain("--app-bg-image");
+    expect(wrapper.get(".app-shell").attributes("style")).toContain("Pipi");
+  });
 });

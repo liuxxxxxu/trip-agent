@@ -1,10 +1,19 @@
 :root { font-family: Inter, "Segoe UI", system-ui, sans-serif; color: #1e2933; background: #edf0f2; font-synthesis: none; }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 960px; }
+body { margin: 0; min-width: 960px; background: #edf0f2; }
 button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #23766d; outline-offset: 2px; }
-.app-shell { min-height: 100vh; padding: 20px; }
+.app-shell {
+  min-height: 100vh;
+  padding: 20px;
+  background:
+    linear-gradient(rgb(237 240 242 / 82%), rgb(237 240 242 / 90%)),
+    var(--app-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+}
 .app-header, .app-tabs, .planner-workspace, .history-view, .settings-page { max-width: 1440px; margin-inline: auto; }
 .app-header { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 16px; }
 .app-kicker { margin: 0 0 4px; color: #687783; font-size: 11px; font-weight: 700; letter-spacing: 0; }

@@ -6,6 +6,7 @@ import HistoryView from "./components/HistoryView.vue";
 import PlanReportView from "./components/PlanReportView.vue";
 import PlannerForm from "./components/PlannerForm.vue";
 import SettingsPage from "./components/SettingsPage.vue";
+import pipiBackground from "../../../ref_info/Pipi.jpg";
 import {
   deleteHistory,
   exportMarkdown,
@@ -41,6 +42,9 @@ const loadingHistory = ref(false);
 const savingConfig = ref(false);
 const error = ref("");
 const progress = ref<ProgressUpdate | null>(null);
+const shellStyle = computed(() => ({
+  "--app-bg-image": `url("${pipiBackground}")`,
+}));
 let stopProgressListener: (() => void) | undefined;
 
 const status = computed(() =>
@@ -135,7 +139,7 @@ onUnmounted(() => stopProgressListener?.());
 </script>
 
 <template>
-  <main class="app-shell">
+  <main class="app-shell" :style="shellStyle">
     <header class="app-header">
       <div>
         <p class="app-kicker">TRAVEL PLANNER AGENT</p>
