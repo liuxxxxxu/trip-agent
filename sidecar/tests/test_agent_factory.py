@@ -44,6 +44,12 @@ def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
     assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requests_six_hotel_recommendations():
+    assert "6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "补足到 6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "最多 3 个预算" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
     assert "`hotel_searchHotels`" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "`place` 设置为匹配 `destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT

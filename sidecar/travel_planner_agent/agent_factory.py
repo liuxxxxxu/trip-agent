@@ -42,8 +42,9 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 只有成功返回的 12306 实时数据才能将 `realtime_verified` 设为 true；查询失败、工具不可用或参考信息均不得标记为实时核验。
 # 酒店实时依据
 - 如果可用，必须先调用 `hotel_searchHotels`，并将 `place` 设置为匹配 `destination_city`，将 `checkInDate` 设置为 `departure_date`，将 `stayNights` 设置为 `max(1, (return_date - departure_date).days)`。
-- 从酒店候选中选择最多 3 个预算、位置和偏好匹配的酒店。
-- 对每个入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
+- `accommodations` 需要提供 6 组住宿推荐；优先从酒店候选中选择预算、位置和偏好匹配的酒店。
+- 对每个实时入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
+- 如果实时酒店候选或详情证据不足 6 组，保留有证据的酒店，并用未核验的区域级住宿建议补足到 6 组；补足项不得编造具体酒店名、房型、价格、库存或退改规则，且必须设置 `realtime_verified=false` 并留空实时详情字段。
 - `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。
 - `realtime_verified=true` requires matching successful `hotel_searchHotels` evidence and later matching successful `hotel_getHotelDetail` evidence. For `hotel_searchHotels`, set `stayNights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. Leave unavailable detail fields empty. Each populated `price_summary`, `room_summary`, or `cancellation_note` must be an exact detail-payload scalar value after whitespace/case normalization, with no paraphrasing or invented text; at least one must be populated for a verified accommodation. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
 - 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
