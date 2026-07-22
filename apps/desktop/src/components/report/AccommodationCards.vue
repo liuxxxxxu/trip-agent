@@ -1,14 +1,21 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { AccommodationOption } from "../../types";
 
-defineProps<{ accommodations: AccommodationOption[] }>();
+const props = defineProps<{ accommodations: AccommodationOption[] }>();
+const visibleAccommodations = computed(() => props.accommodations.slice(0, 6));
 </script>
 
 <template>
   <section aria-label="酒店信息">
     <h2>酒店信息</h2>
     <div class="decision-grid">
-      <article v-for="(item, index) in accommodations" :key="`accommodation-${item.hotel_id || item.name || 'unnamed'}-${index}`" class="decision-card">
+      <article
+        v-for="(item, index) in visibleAccommodations"
+        :key="`accommodation-${item.hotel_id || item.name || 'unnamed'}-${index}`"
+        class="decision-card"
+        data-testid="hotel-card"
+      >
         <p class="card-kicker">住宿推荐</p>
         <h3>{{ item.name }}</h3>
         <p v-if="item.location_note">{{ item.location_note }}</p>
