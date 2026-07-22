@@ -97,13 +97,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     assert agent is fake_agent
     assert captured["model"] is fake_model
-    assert {tool.name for tool in captured["tools"]} == {
-        "get_weather_context",
-        "get_transport_context",
-        "search_baidu_places",
-        "retrieve_travel_guide_context",
-        "rank_accommodation_candidates",
-    }
+    assert captured["tools"] == []
     assert "资深、务实且亲切的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
@@ -130,13 +124,12 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool in captured["tools"]
-    assert "12306_query-tickets" in {tool.name for tool in captured["tools"]}
-    assert "get_transport_context" not in {tool.name for tool in captured["tools"]}
+    assert remote_tool not in captured["tools"]
+    assert captured["tools"] == []
     assert agent.requires_live_transport_evidence is True
 
 
-def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_empty(monkeypatch):
+def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty(monkeypatch):
     captured = {}
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
@@ -153,7 +146,7 @@ def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_e
 
     create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert "get_transport_context" in {tool.name for tool in captured["tools"]}
+    assert captured["tools"] == []
 
 
 class _FakeTool:

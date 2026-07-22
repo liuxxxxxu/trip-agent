@@ -20,7 +20,6 @@ from travel_planner_agent.agent_runtime import (
     mark_live_transport_required,
 )
 from travel_planner_agent.schemas import PlanReport
-from travel_planner_agent.tools import travel_butler_tools
 
 TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 你是一位资深、务实且亲切的人文旅行规划师。请调用可用工具收集依据，并返回完整且可校验的 PlanReport。
@@ -142,13 +141,7 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         getattr(tool, "name", None) in {"hotel_searchHotels", "hotel_getHotelDetail"}
         for tool in hotel_mcp_tools
     )
-    tools = [
-        *travel_butler_tools(
-            include_transport_fallback=not requires_live_transport_evidence
-        ),
-        *hotel_mcp_tools,
-        *mcp_tools,
-    ]
+    tools = [*hotel_mcp_tools]
     agent = create_agent(
         model=build_chat_model(loaded_config),
         tools=tools,
