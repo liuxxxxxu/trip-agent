@@ -2,7 +2,7 @@
 import { Download, FolderOpen, RefreshCw, Trash2 } from "lucide-vue-next";
 import type { HistoryEntry } from "../types";
 
-defineProps<{ entries: HistoryEntry[]; loading?: boolean }>();
+defineProps<{ entries: HistoryEntry[]; loading?: boolean; deletingId?: string | null }>();
 defineEmits<{ refresh: []; open: [entry: HistoryEntry]; export: [entry: HistoryEntry]; delete: [entry: HistoryEntry] }>();
 </script>
 
@@ -35,7 +35,9 @@ defineEmits<{ refresh: []; open: [entry: HistoryEntry]; export: [entry: HistoryE
           <button
             class="icon-button danger-button"
             type="button"
-            title="删除历史记录"
+            :aria-busy="deletingId === entry.id"
+            :disabled="deletingId === entry.id"
+            :title="deletingId === entry.id ? '正在删除历史记录' : '删除历史记录'"
             data-testid="delete-history"
             @click="$emit('delete', entry)"
           >

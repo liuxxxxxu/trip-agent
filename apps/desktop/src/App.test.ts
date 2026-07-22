@@ -64,6 +64,7 @@ const request: PlanRequest = {
 describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     api.deleteHistory.mockResolvedValue(undefined);
     api.loadConfig.mockResolvedValue(config);
     api.listHistory.mockResolvedValue([]);
@@ -106,6 +107,79 @@ describe("App", () => {
 
     expect(api.deleteHistory).toHaveBeenCalledWith(historyEntry.id);
     expect(api.listHistory).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain(historyEntry.title);
+  });
+
+  test("does not delete a history entry when deletion is not confirmed", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "Confirmation test entry",
+      created_at: "2026-07-18T00:00:00Z",
+      report,
+    };
+    api.listHistory.mockResolvedValueOnce([historyEntry]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="delete-history"]').trigger("click");
+    await flushPromises();
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.deleteHistory).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain(historyEntry.title);
+  });
+
+  test("keeps a history entry and shows an error when deletion fails", async () => {
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "Failed deletion test entry",
+      created_at: "2026-07-18T00:00:00Z",
+      report,
+    };
+    api.listHistory.mockResolvedValueOnce([historyEntry]);
+    api.deleteHistory.mockRejectedValueOnce(new Error("disk unavailable"));
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="delete-history"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(historyEntry.title);
+    expect(wrapper.get('[role="alert"]').text()).toContain("删除历史记录失败");
+  });
+
+  test("disables a history entry delete button while deletion is in flight", async () => {
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "In-flight deletion test entry",
+      created_at: "2026-07-18T00:00:00Z",
+      report,
+    };
+    let resolveDelete: (() => void) | undefined;
+    api.deleteHistory.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveDelete = resolve; }),
+    );
+    api.listHistory.mockResolvedValueOnce([historyEntry]).mockResolvedValueOnce([]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    const deleteButton = wrapper.get('[data-testid="delete-history"]');
+    await deleteButton.trigger("click");
+    await flushPromises();
+
+    expect(deleteButton.attributes("disabled")).toBeDefined();
+    await deleteButton.trigger("click");
+    expect(api.deleteHistory).toHaveBeenCalledOnce();
+
+    resolveDelete?.();
+    await flushPromises();
   });
 
   test("applies the Pipi reference image as the app background", async () => {

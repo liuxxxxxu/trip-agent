@@ -54,7 +54,6 @@ fieldset { border: 0; margin: 0 0 12px; padding: 0; } legend { margin-bottom: 8p
 .ticket-row { border-top: 1px solid #dce7e5; padding-top: 10px; }
 .ticket-row:first-child { border-top: 0; padding-top: 0; }
 .ticket-route { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ticket-route span { color: #174e48; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .ticket-meta { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; margin-bottom: 0 !important; }
 .ticket-meta dd { overflow-wrap: anywhere; }
 .hotel-meta { display: grid; gap: 8px; margin: 12px 0; }
