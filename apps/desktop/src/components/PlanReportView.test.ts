@@ -116,6 +116,7 @@ describe("PlanReportView", () => {
         departure_time: `08:0${index}`,
         arrival_time: `09:0${index}`,
         duration: `${index + 1} 小时`,
+        outside_requested_time_window: index === 0,
         seat_summary: `余票字段${index}`,
         price_summary: `${100 + index} 元`,
         reason: `去程推荐理由${index}`,
@@ -151,6 +152,7 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("余票字段0");
     expect(wrapper.text()).not.toContain("去程推荐理由0");
     expect(wrapper.text()).not.toContain("G100");
+    expect(wrapper.text()).not.toContain("时段外备选");
   });
 
   test("hotel page shows at most six recommendations", async () => {
