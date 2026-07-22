@@ -6,7 +6,9 @@ import HistoryView from "./components/HistoryView.vue";
 import PlanReportView from "./components/PlanReportView.vue";
 import PlannerForm from "./components/PlannerForm.vue";
 import SettingsPage from "./components/SettingsPage.vue";
+import pipiBackground from "../../../ref_info/Pipi.jpg";
 import {
+  deleteHistory,
   exportMarkdown,
   generatePlan,
   listHistory,
@@ -38,8 +40,12 @@ const historyEntries = ref<HistoryEntry[]>([]);
 const generating = ref(false);
 const loadingHistory = ref(false);
 const savingConfig = ref(false);
+const deletingHistoryId = ref<string | null>(null);
 const error = ref("");
 const progress = ref<ProgressUpdate | null>(null);
+const shellStyle = computed(() => ({
+  "--app-bg-image": `url("${pipiBackground}")`,
+}));
 let stopProgressListener: (() => void) | undefined;
 
 const status = computed(() =>
@@ -93,6 +99,23 @@ async function exportHistory(entry: HistoryEntry) {
   }
 }
 
+async function removeHistory(entry: HistoryEntry) {
+  if (deletingHistoryId.value || !window.confirm("确定要删除这条历史记录吗？")) {
+    return;
+  }
+
+  deletingHistoryId.value = entry.id;
+  error.value = "";
+  try {
+    await deleteHistory(entry.id);
+    await refreshHistory();
+  } catch (reason) {
+    error.value = `删除历史记录失败：${String(reason)}`;
+  } finally {
+    deletingHistoryId.value = null;
+  }
+}
+
 async function persistConfig(nextConfig: AppConfig) {
   savingConfig.value = true;
   error.value = "";
@@ -124,7 +147,7 @@ onUnmounted(() => stopProgressListener?.());
 </script>
 
 <template>
-  <main class="app-shell">
+  <main class="app-shell" :style="shellStyle">
     <header class="app-header">
       <div>
         <p class="app-kicker">TRAVEL PLANNER AGENT</p>
@@ -198,9 +221,11 @@ onUnmounted(() => stopProgressListener?.());
       role="tabpanel"
       :entries="historyEntries"
       :loading="loadingHistory"
+      :deleting-id="deletingHistoryId"
       @refresh="refreshHistory"
       @open="openHistory"
       @export="exportHistory"
+      @delete="removeHistory"
     />
 
     <SettingsPage

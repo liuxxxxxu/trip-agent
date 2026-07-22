@@ -11,6 +11,22 @@ from travel_planner_agent.config import (
 )
 
 
+def test_load_service_config_reads_hotel_mcp_url_from_env(monkeypatch):
+    monkeypatch.setenv("MCP_HOTEL_URL", "http://127.0.0.1:9001/mcp")
+
+    config = load_service_config()
+
+    assert config.mcp_hotel_url == "http://127.0.0.1:9001/mcp"
+
+
+def test_load_service_config_leaves_hotel_mcp_url_empty_when_missing(monkeypatch):
+    monkeypatch.delenv("MCP_HOTEL_URL", raising=False)
+
+    config = load_service_config(path=None)
+
+    assert config.mcp_hotel_url is None
+
+
 def test_loads_12306_mcp_url_with_environment_override(tmp_path, monkeypatch):
     env_path = tmp_path / ".env"
     env_path.write_text("MCP_12306_URL=http://dotenv.example/mcp\n", encoding="utf-8")

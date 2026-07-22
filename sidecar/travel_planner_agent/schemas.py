@@ -90,6 +90,17 @@ class Recommendation(BaseModel):
     realtime_verified: bool = False
 
 
+class AccommodationOption(BaseModel):
+    name: str
+    reason: str
+    location_note: str = ""
+    realtime_verified: bool = False
+    hotel_id: str = ""
+    price_summary: str = ""
+    room_summary: str = ""
+    cancellation_note: str = ""
+
+
 class DayPlan(BaseModel):
     day: int = Field(ge=1)
     date: str
@@ -110,7 +121,7 @@ class PlanReport(BaseModel):
     overview: Overview
     transport: list[TransportOption]
     weather: WeatherSection
-    accommodations: list[Recommendation]
+    accommodations: list[AccommodationOption]
     attractions: list[Recommendation]
     daily_itinerary: list[DayPlan]
     budget_estimate: list[BudgetItem]

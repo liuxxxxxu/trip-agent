@@ -1,276 +1,211 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { PlanReport } from "../types";
 import PlanReportView from "./PlanReportView.vue";
 import { needsVerification, totalBudgetRange, transportLabel } from "./report/reportPresentation";
 
 const completeReport: PlanReport = {
   overview: {
-    destination: "杭州",
-    date_range: "2026-08-01 至 2026-08-02",
+    destination: "\u676d\u5dde",
+    date_range: "2026-08-01 \u81f3 2026-08-02",
     trip_days: 2,
-    budget_range: "1500–2500 元",
-    preference_fit: "兼顾人文漫游与江南风景",
+    budget_range: "1500\u20132500 \u5143",
+    preference_fit: "\u517c\u987e\u4eba\u6587\u6f2b\u6e38\u4e0e\u6c5f\u5357\u98ce\u666f",
   },
   transport: [
     {
       direction: "outbound",
-      train_no: "G7331",
-      departure_station: "上海虹桥",
-      arrival_station: "杭州东",
+      train_no: "G7501",
+      departure_station: "\u4e0a\u6d77\u8679\u6865",
+      arrival_station: "\u676d\u5dde\u4e1c",
       departure_time: "08:00",
       arrival_time: "08:45",
-      duration: "45 分钟",
-      seat_summary: "二等座参考",
-      price_summary: "73 元起",
-      reason: "早间抵达，能完整利用第一天。",
+      duration: "45 \u5206\u949f",
+      seat_summary: "\u4e8c\u7b49\u5ea7\u53ef\u552e",
+      price_summary: "73 \u5143\u8d77",
+      reason: "\u65e9\u95f4\u62b5\u8fbe",
       realtime_verified: false,
       outside_requested_time_window: false,
     },
     {
       direction: "return",
       train_no: "G7350",
-      departure_station: "杭州东",
-      arrival_station: "上海虹桥",
+      departure_station: "\u676d\u5dde\u4e1c",
+      arrival_station: "\u4e0a\u6d77\u8679\u6865",
       departure_time: "19:00",
       arrival_time: "19:48",
-      duration: "48 分钟",
-      seat_summary: "二等座参考",
-      price_summary: "73 元起",
-      reason: "返程时间从容，不压缩白天行程。",
+      duration: "48 \u5206\u949f",
+      seat_summary: "\u4e8c\u7b49\u5ea7\u53ef\u552e",
+      price_summary: "73 \u5143\u8d77",
+      reason: "\u8fd4\u7a0b\u65f6\u95f4\u4ece\u5bb9",
       realtime_verified: true,
       outside_requested_time_window: false,
     },
   ],
   weather: {
     mode: "seasonal_guidance",
-    summary: "盛夏炎热且可能有阵雨。",
-    packing_notes: ["携带遮阳帽", "准备轻便雨具"],
+    summary: "\u76db\u590f\u708e\u70ed\u4e14\u53ef\u80fd\u6709\u9635\u96e8\u3002",
+    packing_notes: ["\u643a\u5e26\u906e\u9633\u5e3d"],
   },
   accommodations: [
     {
-      name: "湖滨步行区酒店",
-      reason: "步行可达西湖，晚间出行方便。",
-      location_note: "龙翔桥地铁站附近",
+      name: "\u6e56\u6ee8\u6b65\u884c\u533a\u9152\u5e97",
+      reason: "\u9760\u8fd1\u897f\u6e56\u4e0e\u5730\u94c1\uff0c\u9002\u5408\u8f7b\u677e\u65c5\u884c",
+      location_note: "\u6e56\u6ee8\u5546\u5708",
       realtime_verified: true,
+      hotel_id: "12345",
+      price_summary: "\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39",
+      room_summary: "\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e",
+      cancellation_note: "\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88",
     },
   ],
   attractions: [
-    {
-      name: "西湖环湖漫步",
-      reason: "适合从容感受湖山与人文景观。",
-      location_note: "建议从断桥出发",
-      realtime_verified: true,
-    },
+    { name: "\u897f\u6e56\u73af\u6e56\u6f2b\u6b65", reason: "\u9002\u5408\u4ece\u5bb9\u6e38\u89c8", location_note: "\u65ad\u6865", realtime_verified: true },
   ],
   daily_itinerary: [
-    {
-      day: 1,
-      date: "2026-08-01",
-      morning: "抵达后前往酒店寄存行李",
-      afternoon: "漫步北山街与孤山",
-      evening: "湖滨步行街用餐",
-      notes: ["午后注意防晒和补水"],
-    },
-    {
-      day: 2,
-      date: "2026-08-02",
-      morning: "游览灵隐寺",
-      afternoon: "探访中国茶叶博物馆",
-      evening: "前往杭州东站返程",
-      notes: ["灵隐景区建议提前预约"],
-    },
+    { day: 1, date: "2026-08-01", morning: "\u62b5\u8fbe", afternoon: "\u6f2b\u6b65", evening: "\u7528\u9910", notes: [] },
   ],
-  budget_estimate: [
-    { category: "交通", min_amount: 146, max_amount: 220, note: "往返高铁与市内交通" },
-    { category: "住宿", min_amount: 500, max_amount: 800, note: "一晚住宿" },
-  ],
-  practical_reminders: ["车票与景区预约信息以出发前查询为准。"],
+  budget_estimate: [{ category: "\u4ea4\u901a", min_amount: 146, max_amount: 220, note: "\u5f80\u8fd4\u9ad8\u94c1" }],
+  practical_reminders: ["\u51fa\u53d1\u524d\u67e5\u8be2"],
 };
 
 describe("PlanReportView", () => {
-  test("derives human labels, totals, and one verification decision from report data", () => {
-    expect(transportLabel("outbound")).toBe("去程");
-    expect(transportLabel("return")).toBe("返程");
-    expect(totalBudgetRange([{ category: "交通", min_amount: 73, max_amount: 117, note: "高铁" }]))
-      .toEqual({ min: 73, max: 117 });
-    expect(needsVerification(
-      [{ direction: "outbound", train_no: "G1", departure_station: "上海虹桥", arrival_station: "杭州东", departure_time: "08:00", arrival_time: "09:00", duration: "1小时", seat_summary: "充足", price_summary: "73元", reason: "快捷", realtime_verified: false, outside_requested_time_window: false }],
-      [],
-      [],
-    )).toBe(true);
-  });
-
-  test("renders decision-first cards without technical field names", () => {
+  test("renders overview page by default", () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
-    expect(wrapper.get(".report-hero").text()).toContain("杭州");
-    expect(wrapper.findAll("[data-testid^='transport-']")).toHaveLength(2);
-    expect(wrapper.get(".daily-timeline").findAll(".timeline-entry")).toHaveLength(2);
-    expect(wrapper.get(".budget-summary").text()).toContain("合计");
-    expect(wrapper.get("[data-testid='transport-outbound']").text()).toContain("去程");
-    expect(wrapper.text()).toContain("上海虹桥");
-    expect(wrapper.text()).toContain("Day 1");
-    expect(wrapper.text()).toContain("出行前请核验");
-    expect(wrapper.text()).not.toContain("departure_station");
-    expect(wrapper.text()).not.toContain("realtime_verified");
-    expect(wrapper.text()).not.toMatch(/\bdirection:\s/);
-    expect(wrapper.findAll("[data-testid='verification-notice']")).toHaveLength(1);
+
+    expect(wrapper.get('[data-testid="report-page-overview"]').isVisible()).toBe(true);
+    expect(wrapper.text()).toContain("\u676d\u5dde");
+    expect(wrapper.text()).not.toContain("G7501");
   });
 
-  test("groups ticket candidates into one card per direction without seat details", () => {
-    const wrapper = mount(PlanReportView, {
-      props: {
-        report: {
-          ...completeReport,
-          transport: [
-            { ...completeReport.transport[0], train_no: "G7331", seat_summary: "二等座有票" },
-            { ...completeReport.transport[0], train_no: "G7333", seat_summary: "一等座有票" },
-            {
-              ...completeReport.transport[1],
-              seat_summary: "二等座少量",
-              outside_requested_time_window: true,
-            },
-          ],
+  test("switches to ticket page", async () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+
+    await wrapper.get('[data-testid="report-nav-tickets"]').trigger("click");
+
+    expect(wrapper.get('[data-testid="report-page-tickets"]').isVisible()).toBe(true);
+    expect(wrapper.text()).toContain("\u4e0a\u6d77\u8679\u6865 -> \u676d\u5dde\u4e1c");
+  });
+
+  test("ticket page does not render provider-shaped raw seat inventory", async () => {
+    const report: PlanReport = {
+      ...completeReport,
+      transport: [
+        {
+          ...completeReport.transport[0],
+          seat_summary: "second_class: \u6709",
         },
+      ],
+    };
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-tickets"]').trigger("click");
+
+    expect(wrapper.get('[data-testid="report-page-tickets"]').isVisible()).toBe(true);
+    expect(wrapper.text()).not.toContain("second_class: \u6709");
+  });
+
+  test("ticket page shows four outbound and four return options with concise fields", async () => {
+    const manyTickets = Array.from({ length: 5 }, (_, index) => [
+      {
+        ...completeReport.transport[0],
+        direction: "outbound" as const,
+        train_no: `G10${index}`,
+        departure_station: `出发站${index}`,
+        arrival_station: `到达站${index}`,
+        departure_time: `08:0${index}`,
+        arrival_time: `09:0${index}`,
+        duration: `${index + 1} 小时`,
+        outside_requested_time_window: index === 0,
+        seat_summary: `余票字段${index}`,
+        price_summary: `${100 + index} 元`,
+        reason: `去程推荐理由${index}`,
       },
+      {
+        ...completeReport.transport[1],
+        direction: "return" as const,
+        train_no: `G20${index}`,
+        departure_station: `返程出发站${index}`,
+        arrival_station: `返程到达站${index}`,
+        departure_time: `18:0${index}`,
+        arrival_time: `19:0${index}`,
+        duration: `${index + 2} 小时`,
+        seat_summary: `返程余票字段${index}`,
+        price_summary: `${200 + index} 元`,
+        reason: `返程推荐理由${index}`,
+      },
+    ]).flat();
+    const wrapper = mount(PlanReportView, {
+      props: { report: { ...completeReport, transport: manyTickets } },
     });
 
-    expect(wrapper.findAll("[data-testid='transport-outbound']")).toHaveLength(1);
-    expect(wrapper.findAll("[data-testid='transport-return']")).toHaveLength(1);
-    const outboundText = wrapper.get("[data-testid='transport-outbound']").text();
-    expect(outboundText).toContain("去程");
-    expect(outboundText).toContain("G7331");
-    expect(outboundText).toContain("G7333");
-    expect(outboundText).toContain("73 元起");
-    expect(wrapper.get("[data-testid='transport-return']").text()).toContain("返程");
-    expect(wrapper.text()).not.toContain("二等座有票");
-    expect(wrapper.text()).not.toContain("一等座有票");
+    await wrapper.get('[data-testid="report-nav-tickets"]').trigger("click");
+
+    expect(wrapper.findAll('[data-testid="ticket-row-outbound"]').length).toBe(4);
+    expect(wrapper.findAll('[data-testid="ticket-row-return"]').length).toBe(4);
+    expect(wrapper.text()).toContain("出发站0 -> 到达站0");
+    expect(wrapper.text()).toContain("08:00 -> 09:00");
+    expect(wrapper.text()).toContain("1 小时");
+    expect(wrapper.text()).toContain("100 元");
+    expect(wrapper.text()).not.toContain("出发站4 -> 到达站4");
+    expect(wrapper.text()).not.toContain("返程出发站4 -> 返程到达站4");
+    expect(wrapper.text()).not.toContain("余票字段0");
+    expect(wrapper.text()).not.toContain("去程推荐理由0");
+    expect(wrapper.text()).not.toContain("G100");
     expect(wrapper.text()).not.toContain("时段外备选");
   });
 
-  test("uses natural empty states when recommendations or itinerary are absent", () => {
+  test("hotel page shows at most six recommendations", async () => {
+    const accommodations = Array.from({ length: 7 }, (_, index) => ({
+      ...completeReport.accommodations[0],
+      name: `酒店${index}`,
+      hotel_id: `hotel-${index}`,
+    }));
     const wrapper = mount(PlanReportView, {
-      props: {
-        report: {
-          ...completeReport,
-          transport: [],
-          accommodations: [],
-          attractions: [],
-          daily_itinerary: [],
-          budget_estimate: [],
-        },
-      },
-    });
-    expect(wrapper.text()).toContain("暂未获得去程车次");
-    expect(wrapper.text()).toContain("暂未获得返程车次");
-    expect(wrapper.text()).toContain("暂未获得住宿推荐");
-    expect(wrapper.text()).toContain("暂未安排每日行程");
-    expect(wrapper.text()).not.toContain("暂无信息");
-  });
-
-  test("omits accommodation and attraction location lines when location notes are empty", () => {
-    const wrapper = mount(PlanReportView, {
-      props: {
-        report: {
-          ...completeReport,
-          accommodations: [{ ...completeReport.accommodations[0], location_note: "" }],
-          attractions: [{ ...completeReport.attractions[0], location_note: "" }],
-        },
-      },
+      props: { report: { ...completeReport, accommodations } },
     });
 
-    const accommodation = wrapper.findAll(".decision-grid")[1].get(".decision-card");
-    const attraction = wrapper.get(".recommendation-list__item");
-    expect(accommodation.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
-    expect(attraction.findAll("p").filter((paragraph) => paragraph.text() === "")).toHaveLength(0);
-    expect(attraction.text()).not.toContain("位置提示：");
+    await wrapper.get('[data-testid="report-nav-hotels"]').trigger("click");
+
+    expect(wrapper.findAll('[data-testid="hotel-card"]').length).toBe(6);
+    expect(wrapper.text()).toContain("酒店0");
+    expect(wrapper.text()).toContain("酒店5");
+    expect(wrapper.text()).not.toContain("酒店6");
   });
 
-  test("renders duplicate and empty candidate identifiers without duplicate-key warnings", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  test("switches to hotel page and renders room price cancellation details", async () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
 
-    try {
-      const wrapper = mount(PlanReportView, { props: { report: completeReport } });
-      await wrapper.setProps({
-        report: {
-          ...completeReport,
-          transport: [
-            { ...completeReport.transport[0], direction: "outbound", train_no: "" },
-            { ...completeReport.transport[0], direction: "outbound", train_no: "" },
-          ],
-          accommodations: [
-            { ...completeReport.accommodations[0], name: "" },
-            { ...completeReport.accommodations[0], name: "" },
-          ],
-          attractions: [
-            { ...completeReport.attractions[0], name: "" },
-            { ...completeReport.attractions[0], name: "" },
-          ],
-          budget_estimate: [
-            { ...completeReport.budget_estimate[0], category: "" },
-            { ...completeReport.budget_estimate[0], category: "" },
-          ],
-        },
-      });
+    await wrapper.get('[data-testid="report-nav-hotels"]').trigger("click");
 
-      expect(warn.mock.calls.filter(([message]) => String(message).includes("Duplicate keys found"))).toHaveLength(0);
-    } finally {
-      warn.mockRestore();
+    expect(wrapper.get('[data-testid="report-page-hotels"]').isVisible()).toBe(true);
+    expect(wrapper.text()).toContain("\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e");
+    expect(wrapper.text()).toContain("\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39");
+    expect(wrapper.text()).toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
+  });
+
+  test("renders each report page from the report navigation", async () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+
+    for (const page of ["itinerary", "attractions", "budget"] as const) {
+      await wrapper.get(`[data-testid="report-nav-${page}"]`).trigger("click");
+      expect(wrapper.get(`[data-testid="report-page-${page}"]`).isVisible()).toBe(true);
     }
   });
 
-  test("renders live 12306 ticket candidates with route times train numbers and fares", () => {
-    const wrapper = mount(PlanReportView, {
-      props: {
-        report: {
-          ...completeReport,
-          overview: {
-            ...completeReport.overview,
-            destination: "天津",
-          },
-          transport: [
-            {
-              direction: "outbound",
-              train_no: "G1252",
-              departure_station: "上海虹桥",
-              arrival_station: "天津西",
-              departure_time: "11:10",
-              arrival_time: "16:57",
-              duration: "05:47",
-              seat_summary: "business: 1；first_class: 3；second_class: 有；no_seat: 有",
-              price_summary: "二等座: 764.0元；一等座: 1222.0元；商务座: 2672.0元",
-              reason: "12306实时返回车次，出发时间11:10在请求窗口内。",
-              realtime_verified: true,
-              outside_requested_time_window: false,
-            },
-            {
-              direction: "return",
-              train_no: "G657",
-              departure_station: "天津南",
-              arrival_station: "上海虹桥",
-              departure_time: "11:31",
-              arrival_time: "16:52",
-              duration: "05:21",
-              seat_summary: "business: 3；first_class: 8；second_class: 有",
-              price_summary: "二等座: 730.0元；一等座: 1169.0元；商务座: 2557.0元",
-              reason: "12306实时返回车次，出发时间11:31在请求窗口内。",
-              realtime_verified: true,
-              outside_requested_time_window: false,
-            },
-          ],
-        },
-      },
-    });
+  test("resets to overview when the report changes", async () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+    await wrapper.get('[data-testid="report-nav-tickets"]').trigger("click");
+    await wrapper.setProps({ report: { ...completeReport, overview: { ...completeReport.overview, destination: "\u5929\u6d25" } } });
 
-    const text = wrapper.text();
-    expect(text).toContain("G1252");
-    expect(text).toContain("上海虹桥");
-    expect(text).toContain("天津西");
-    expect(text).toContain("二等座: 764.0元");
-    expect(text).toContain("G657");
-    expect(text).toContain("天津南");
-    expect(text).toContain("二等座: 730.0元");
-    expect(text).not.toContain("second_class: 有");
-    expect(text).not.toContain("12306实时返回车次");
+    expect(wrapper.get('[data-testid="report-page-overview"]').isVisible()).toBe(true);
+    expect(wrapper.text()).toContain("\u5929\u6d25");
+  });
+
+  test("derives report presentation helpers from report data", () => {
+    expect(transportLabel("outbound")).toBe("\u53bb\u7a0b");
+    expect(transportLabel("return")).toBe("\u8fd4\u7a0b");
+    expect(totalBudgetRange(completeReport.budget_estimate)).toEqual({ min: 146, max: 220 });
+    expect(needsVerification(completeReport.transport, completeReport.accommodations, completeReport.attractions)).toBe(true);
   });
 });

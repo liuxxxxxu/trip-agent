@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import type { TransportOption } from "../../types";
+import { transportLabel } from "./reportPresentation";
+
+const props = defineProps<{ transport: TransportOption[] }>();
+
+const outboundTransport = computed(() => props.transport.filter((item) => item.direction === "outbound").slice(0, 4));
+const returnTransport = computed(() => props.transport.filter((item) => item.direction === "return").slice(0, 4));
+</script>
+
+<template>
+  <section aria-label="车票信息">
+    <h2>往返交通</h2>
+    <div class="decision-grid">
+      <article
+        v-for="([direction, items]) in [['outbound', outboundTransport], ['return', returnTransport]] as const"
+        :key="direction"
+        :data-testid="`transport-${direction}`"
+        class="decision-card"
+      >
+        <p class="card-kicker">{{ transportLabel(direction) }}</p>
+        <h3>{{ transportLabel(direction) }}车票候选</h3>
+        <ol v-if="items.length" class="ticket-list">
+          <li
+            v-for="(item, index) in items"
+            :key="`transport-${direction}-${item.train_no || 'unknown'}-${index}`"
+            class="ticket-row"
+            :data-testid="`ticket-row-${direction}`"
+          >
+            <div class="ticket-route">
+              <strong>{{ item.departure_station }} -&gt; {{ item.arrival_station }}</strong>
+            </div>
+            <dl class="ticket-meta">
+              <div><dt>时间</dt><dd>{{ item.departure_time }} -&gt; {{ item.arrival_time }}</dd></div>
+              <div><dt>耗时</dt><dd>{{ item.duration }}</dd></div>
+              <div><dt>票价</dt><dd>{{ item.price_summary }}</dd></div>
+            </dl>
+          </li>
+        </ol>
+        <p v-else>暂未获得{{ transportLabel(direction) }}车次</p>
+      </article>
+    </div>
+  </section>
+</template>

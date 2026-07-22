@@ -15,9 +15,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from mcp.shared.exceptions import McpError
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
-from travel_planner_agent.agent_runtime import mark_live_transport_required
+from travel_planner_agent.agent_runtime import (
+    mark_live_hotel_required,
+    mark_live_transport_required,
+)
 from travel_planner_agent.schemas import PlanReport
-from travel_planner_agent.tools import travel_butler_tools
 
 TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 你是一位资深、务实且亲切的人文旅行规划师。请调用可用工具收集依据，并返回完整且可校验的 PlanReport。
@@ -38,6 +40,13 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 若时间窗内候选不足，使用距离时间窗最近的窗外候选补足，并在 `reason` 中标注“时段外备选”。
 - 每个入选车次必须调用 `12306_query-ticket-price` 查询票价。
 - 只有成功返回的 12306 实时数据才能将 `realtime_verified` 设为 true；查询失败、工具不可用或参考信息均不得标记为实时核验。
+# 酒店实时依据
+- 如果可用，必须先调用 `hotel_searchHotels`，并将 `place` 设置为匹配 `destination_city`，将 `checkInDate` 设置为 `departure_date`，将 `stayNights` 设置为 `max(1, (return_date - departure_date).days)`。
+- 从酒店候选中选择最多 3 个预算、位置和偏好匹配的酒店。
+- 对每个入选酒店，在有 hotelId 或酒店名称时调用 `hotel_getHotelDetail` 查询实时房型、价税、可售状态和退改规则。
+- `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。
+- `realtime_verified=true` requires matching successful `hotel_searchHotels` evidence and later matching successful `hotel_getHotelDetail` evidence. For `hotel_searchHotels`, set `stayNights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. Leave unavailable detail fields empty. Each populated `price_summary`, `room_summary`, or `cancellation_note` must be an exact detail-payload scalar value after whitespace/case normalization, with no paraphrasing or invented text; at least one must be populated for a verified accommodation. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
+- 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
 """
 
 
@@ -57,7 +66,7 @@ def build_chat_model(config: ServiceConfig):
 
 def build_travel_butler_middleware() -> tuple[object, ...]:
     return (
-        ToolCallLimitMiddleware(run_limit=16),
+        ToolCallLimitMiddleware(run_limit=22),
         ModelCallLimitMiddleware(run_limit=4),
         ToolRetryMiddleware(max_retries=1),
     )
@@ -92,18 +101,47 @@ def load_12306_mcp_tools(mcp_url: str) -> list[object]:
         return []
 
 
+async def _load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+    client = MultiServerMCPClient(
+        {"hotel": {"url": mcp_url, "transport": "http"}},
+        tool_name_prefix=True,
+    )
+    return await client.get_tools(server_name="hotel")
+
+
+def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+    """Synchronously load optional hotel tools outside a running event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError(
+            "load_hotel_mcp_tools cannot be called from a running event loop."
+        )
+
+    try:
+        return asyncio.run(_load_hotel_mcp_tools(mcp_url))
+    except (httpx.HTTPError, McpError, OSError):
+        return []
+
+
 def create_travel_butler_agent(config: ServiceConfig | None = None):
     loaded_config = config or load_service_config()
     mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    hotel_mcp_tools = (
+        load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
+        if loaded_config.mcp_hotel_url
+        else []
+    )
     requires_live_transport_evidence = any(
         getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
     )
-    tools = [
-        *travel_butler_tools(
-            include_transport_fallback=not requires_live_transport_evidence
-        ),
-        *mcp_tools,
-    ]
+    requires_live_hotel_evidence = any(
+        getattr(tool, "name", None) in {"hotel_searchHotels", "hotel_getHotelDetail"}
+        for tool in hotel_mcp_tools
+    )
+    tools = [*hotel_mcp_tools]
     agent = create_agent(
         model=build_chat_model(loaded_config),
         tools=tools,
@@ -114,4 +152,5 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         name="travel_butler_agent",
     )
     mark_live_transport_required(agent, requires_live_transport_evidence)
+    mark_live_hotel_required(agent, requires_live_hotel_evidence)
     return agent

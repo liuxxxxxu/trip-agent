@@ -1,5 +1,7 @@
 import httpx
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import ErrorData
 
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
@@ -8,6 +10,7 @@ from travel_planner_agent.agent_factory import (
     build_plan_report_checkpointer,
     create_travel_butler_agent,
     load_12306_mcp_tools,
+    load_hotel_mcp_tools,
 )
 from travel_planner_agent.schemas import PlanReport
 
@@ -31,10 +34,30 @@ def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
     assert "每程最多 3 个" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
+    assert (
+        "`realtime_verified=true` requires matching successful "
+        "`hotel_searchHotels` evidence and later matching successful "
+        "`hotel_getHotelDetail` evidence."
+    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "Leave unavailable detail fields empty" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
+def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
+    assert "`hotel_searchHotels`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`place` 设置为匹配 `destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`checkInDate` 设置为 `departure_date`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`stayNights` 设置为 `max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "目的地或用户指定住宿区域" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "行程天数减一且至少为 1 晚" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_middleware_allows_ticket_and_price_evidence_calls():
     from travel_planner_agent.agent_factory import build_travel_butler_middleware
 
-    assert build_travel_butler_middleware()[0].run_limit == 16
+    assert build_travel_butler_middleware()[0].run_limit == 22
 
 
 def test_plan_report_checkpointer_allows_plan_report_msgpack_deserialization(monkeypatch):
@@ -74,13 +97,7 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     assert agent is fake_agent
     assert captured["model"] is fake_model
-    assert {tool.name for tool in captured["tools"]} == {
-        "get_weather_context",
-        "get_transport_context",
-        "search_baidu_places",
-        "retrieve_travel_guide_context",
-        "rank_accommodation_candidates",
-    }
+    assert captured["tools"] == []
     assert "资深、务实且亲切的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
@@ -107,13 +124,12 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool in captured["tools"]
-    assert "12306_query-tickets" in {tool.name for tool in captured["tools"]}
-    assert "get_transport_context" not in {tool.name for tool in captured["tools"]}
+    assert remote_tool not in captured["tools"]
+    assert captured["tools"] == []
     assert agent.requires_live_transport_evidence is True
 
 
-def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_empty(monkeypatch):
+def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty(monkeypatch):
     captured = {}
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
@@ -130,7 +146,66 @@ def test_create_travel_butler_agent_keeps_local_transport_fallback_when_mcp_is_e
 
     create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert "get_transport_context" in {tool.name for tool in captured["tools"]}
+    assert captured["tools"] == []
+
+
+class _FakeTool:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
+    captured = {}
+    fake_agent = type("Agent", (), {})()
+
+    def fake_load_12306(url):
+        return []
+
+    def fake_load_hotel(url):
+        captured["hotel_url"] = url
+        return [_FakeTool("hotel_searchHotels"), _FakeTool("hotel_getHotelDetail")]
+
+    def fake_create_agent(**kwargs):
+        captured["tools"] = kwargs["tools"]
+        captured["middleware"] = kwargs["middleware"]
+        captured["system_prompt"] = kwargs["system_prompt"]
+        return fake_agent
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", fake_load_12306)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", fake_load_hotel)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
+    monkeypatch.setattr("travel_planner_agent.agent_factory.mark_live_transport_required", lambda agent, required: None)
+
+    create_travel_butler_agent(
+        ServiceConfig(
+            llm_model="openai:gpt-4.1-mini",
+            mcp_hotel_url="http://127.0.0.1:9001/mcp",
+        )
+    )
+
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
+    assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
+    assert "hotel_searchHotels" in captured["system_prompt"]
+    assert fake_agent.requires_live_hotel_evidence is True
+
+
+def test_create_agent_skips_hotel_loader_when_url_missing(monkeypatch):
+    called = {"hotel": False}
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_hotel_mcp_tools",
+        lambda url: called.__setitem__("hotel", True) or [],
+    )
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", lambda **kwargs: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.mark_live_transport_required", lambda agent, required: None)
+
+    create_travel_butler_agent(ServiceConfig(llm_model="openai:gpt-4.1-mini"))
+
+    assert called["hotel"] is False
 
 
 def test_load_12306_mcp_tools_uses_prefixed_http_12306_client(monkeypatch):
@@ -187,6 +262,56 @@ def test_load_12306_mcp_tools_surfaces_programming_errors(monkeypatch):
 async def test_load_12306_mcp_tools_rejects_running_event_loop_before_creating_coroutine():
     with pytest.raises(RuntimeError, match="running event loop"):
         load_12306_mcp_tools("http://12306.example/mcp")
+
+
+def test_load_hotel_mcp_tools_uses_prefixed_http_hotel_client(monkeypatch):
+    captured = {}
+    remote_tool = object()
+
+    class FakeMCPClient:
+        def __init__(self, connections, *, tool_name_prefix):
+            captured["connections"] = connections
+            captured["tool_name_prefix"] = tool_name_prefix
+
+        async def get_tools(self, *, server_name):
+            captured["server_name"] = server_name
+            return [remote_tool]
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FakeMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == [remote_tool]
+    assert captured == {
+        "connections": {"hotel": {"url": "http://hotel.example/mcp", "transport": "http"}},
+        "tool_name_prefix": True,
+        "server_name": "hotel",
+    }
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ConnectError("connection refused"),
+        McpError(ErrorData(code=-32000, message="unavailable")),
+        OSError("unavailable"),
+    ],
+)
+def test_load_hotel_mcp_tools_returns_empty_for_connection_failure(monkeypatch, error):
+    class FailingMCPClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def get_tools(self, *, server_name):
+            raise error
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FailingMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
+
+
+@pytest.mark.asyncio
+async def test_load_hotel_mcp_tools_rejects_running_event_loop_before_creating_coroutine():
+    with pytest.raises(RuntimeError, match="running event loop"):
+        load_hotel_mcp_tools("http://hotel.example/mcp")
 
 
 def test_build_chat_model_uses_configured_langchain_model(monkeypatch):

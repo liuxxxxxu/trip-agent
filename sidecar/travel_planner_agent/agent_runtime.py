@@ -17,6 +17,7 @@ REQUIRED_TOOL_NAMES = {
 }
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
+_LIVE_HOTEL_AGENT_IDS: set[int] = set()
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -39,11 +40,32 @@ def agent_requires_live_transport(agent: object) -> bool:
     )
 
 
+def mark_live_hotel_required(agent: object, required: bool) -> None:
+    agent_id = id(agent)
+    try:
+        setattr(agent, "requires_live_hotel_evidence", required)
+    except AttributeError:
+        if required:
+            _LIVE_HOTEL_AGENT_IDS.add(agent_id)
+        else:
+            _LIVE_HOTEL_AGENT_IDS.discard(agent_id)
+    else:
+        _LIVE_HOTEL_AGENT_IDS.discard(agent_id)
+
+
+def agent_requires_live_hotel(agent: object) -> bool:
+    return bool(
+        getattr(agent, "requires_live_hotel_evidence", False)
+        or id(agent) in _LIVE_HOTEL_AGENT_IDS
+    )
+
+
 @dataclass(frozen=True)
 class ToolCallEvidence:
     name: str
     call_id: str
     args: dict[str, object]
+    message_index: int
 
 
 @dataclass(frozen=True)
@@ -51,6 +73,8 @@ class ToolResultEvidence:
     name: str | None
     call_id: str
     successful: bool
+    payload: object
+    message_index: int
 
 
 def build_agent_user_message(request: PlanRequest) -> str:
@@ -107,7 +131,9 @@ def _message_value(message: object, key: str) -> object:
     return getattr(message, key, None)
 
 
-def _tool_call_evidence(tool_calls: object) -> list[ToolCallEvidence]:
+def _tool_call_evidence(
+    tool_calls: object, message_index: int
+) -> list[ToolCallEvidence]:
     if not isinstance(tool_calls, list):
         return []
 
@@ -131,15 +157,26 @@ def _tool_call_evidence(tool_calls: object) -> list[ToolCallEvidence]:
                 args = parsed_args
         if not isinstance(name, str) or not isinstance(call_id, str) or not isinstance(args, dict):
             continue
-        calls.append(ToolCallEvidence(name=name, call_id=call_id, args=args))
+        calls.append(
+            ToolCallEvidence(
+                name=name,
+                call_id=call_id,
+                args=args,
+                message_index=message_index,
+            )
+        )
     return calls
 
 
-def _structured_tool_calls_from_message(message: object) -> list[ToolCallEvidence]:
-    calls = _tool_call_evidence(_message_value(message, "tool_calls"))
+def _structured_tool_calls_from_message(
+    message: object, message_index: int
+) -> list[ToolCallEvidence]:
+    calls = _tool_call_evidence(_message_value(message, "tool_calls"), message_index)
     additional_kwargs = _message_value(message, "additional_kwargs")
     if isinstance(additional_kwargs, dict):
-        calls.extend(_tool_call_evidence(additional_kwargs.get("tool_calls")))
+        calls.extend(
+            _tool_call_evidence(additional_kwargs.get("tool_calls"), message_index)
+        )
     return calls
 
 
@@ -153,7 +190,32 @@ def _has_nonempty_tool_result_payload(message: object) -> bool:
     return False
 
 
-def _tool_result_evidence(message: object) -> ToolResultEvidence | None:
+def _decode_tool_result_payload(payload: object) -> object:
+    if isinstance(payload, list):
+        decoded_payloads = []
+        for block in payload:
+            if not (
+                isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            ):
+                continue
+            try:
+                decoded_payloads.append(json.loads(block["text"]))
+            except json.JSONDecodeError:
+                continue
+        if decoded_payloads:
+            return (
+                decoded_payloads[0]
+                if len(decoded_payloads) == 1
+                else decoded_payloads
+            )
+    return payload
+
+
+def _tool_result_evidence(
+    message: object, message_index: int
+) -> ToolResultEvidence | None:
     call_id = _message_value(message, "tool_call_id")
     if not isinstance(call_id, str):
         return None
@@ -167,29 +229,45 @@ def _tool_result_evidence(message: object) -> ToolResultEvidence | None:
             _message_value(message, "status") == "success"
             and _has_nonempty_tool_result_payload(message)
         ),
+        payload=_decode_tool_result_payload(
+            _message_value(message, "artifact")
+            if _message_value(message, "artifact") is not None
+            else _message_value(message, "content")
+        ),
+        message_index=message_index,
     )
 
 
-def _successful_tool_calls(agent_output: object, tool_name: str) -> list[ToolCallEvidence]:
+def _successful_tool_call_results(
+    agent_output: object, tool_name: str, *, require_result_after_call: bool = False
+) -> list[tuple[ToolCallEvidence, ToolResultEvidence]]:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
     calls = [
         call
-        for message in messages
-        for call in _structured_tool_calls_from_message(message)
+        for message_index, message in enumerate(messages)
+        for call in _structured_tool_calls_from_message(message, message_index)
         if call.name == tool_name
     ]
     results = {
         result.call_id: result
-        for message in messages
-        if (result := _tool_result_evidence(message)) is not None
+        for message_index, message in enumerate(messages)
+        if (result := _tool_result_evidence(message, message_index)) is not None
     }
     return [
-        call
+        (call, result)
         for call in calls
         if (result := results.get(call.call_id)) is not None
         and result.successful
         and (result.name is None or result.name == call.name)
+        and (
+            not require_result_after_call
+            or result.message_index > call.message_index
+        )
     ]
+
+
+def _successful_tool_calls(agent_output: object, tool_name: str) -> list[ToolCallEvidence]:
+    return [call for call, _ in _successful_tool_call_results(agent_output, tool_name)]
 
 
 def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | None:
@@ -290,6 +368,349 @@ def validate_live_transport_evidence(
         )
 
 
+def validate_live_hotel_evidence(
+    agent_output: object,
+    request: PlanRequest,
+    report: PlanReport,
+) -> None:
+    verified_accommodations = [
+        option for option in report.accommodations if option.realtime_verified
+    ]
+    if not verified_accommodations:
+        return
+
+    search_results = [
+        (call, result)
+        for call, result in _successful_tool_call_results(
+            agent_output, "hotel_searchHotels", require_result_after_call=True
+        )
+        if _hotel_search_call_matches_request(call, request)
+    ]
+    detail_results = _successful_tool_call_results(
+        agent_output, "hotel_getHotelDetail", require_result_after_call=True
+    )
+    missing_search = []
+    missing_detail = []
+    for accommodation in verified_accommodations:
+        matching_searches = [
+            (candidate, result)
+            for _, result in search_results
+            for candidate in _hotel_search_candidate_records(result.payload)
+            if _hotel_search_candidate_matches(accommodation, candidate)
+        ]
+        if not matching_searches:
+            missing_search.append(accommodation.name)
+            continue
+
+        has_ordered_detail = any(
+            detail_call.message_index > search_result.message_index
+            and _hotel_detail_matches_candidate(
+                accommodation, candidate, detail_call.args, detail_result
+            )
+            for candidate, search_result in matching_searches
+            for detail_call, detail_result in detail_results
+        )
+        if not has_ordered_detail:
+            missing_detail.append(accommodation.name)
+    if missing_search or missing_detail:
+        missing_phases = []
+        if missing_search:
+            missing_phases.append(
+                "hotel_searchHotels for: " + ", ".join(missing_search)
+            )
+        if missing_detail:
+            missing_phases.append(
+                "hotel_getHotelDetail for: " + ", ".join(missing_detail)
+            )
+        raise RuntimeError(
+            "realtime_verified accommodations require matching successful hotel MCP "
+            "evidence from both phases: " + "; ".join(missing_phases)
+        )
+
+
+def _normalized_hotel_value(value: object) -> str | None:
+    if not isinstance(value, (str, int, float)):
+        return None
+    normalized = "".join(str(value).split()).casefold()
+    return normalized or None
+
+
+def _hotel_search_call_matches_request(
+    call: ToolCallEvidence, request: PlanRequest
+) -> bool:
+    place = _argument_value(
+        call.args,
+        ("place", "city", "destination", "destination_city"),
+    )
+    if place is None or not _hotel_place_matches_request(place, request):
+        return False
+
+    check_in_date = _argument_value(
+        call.args, ("checkInDate", "check_in_date", "checkIn", "check_in")
+    )
+    if check_in_date != request.departure_date.isoformat():
+        return False
+
+    stay_nights = _integer_argument_value(
+        call.args, ("stayNights", "stay_nights")
+    )
+    return stay_nights == max(1, (request.return_date - request.departure_date).days)
+
+
+def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
+    normalized_place = _normalize_station_or_city(place).casefold()
+    normalized_destination = _normalize_station_or_city(
+        request.destination_city
+    ).casefold()
+    return normalized_place == normalized_destination
+
+
+def _integer_argument_value(
+    args: dict[str, object], keys: tuple[str, ...]
+) -> int | None:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+    return None
+
+
+_HOTEL_IDENTITY_ID_KEYS = ("hotelId", "hotel_id", "id")
+_HOTEL_IDENTITY_NAME_KEYS = ("name", "hotelName", "hotel_name")
+
+
+def _hotel_identity_values(
+    record: dict[str, object], keys: tuple[str, ...]
+) -> set[str]:
+    return {
+        normalized
+        for key in keys
+        if (normalized := _normalized_hotel_value(record.get(key))) is not None
+    }
+
+
+def _hotel_identity_aliases_are_consistent(record: dict[str, object]) -> bool:
+    return all(
+        len(_hotel_identity_values(record, keys)) <= 1
+        for keys in (_HOTEL_IDENTITY_ID_KEYS, _HOTEL_IDENTITY_NAME_KEYS)
+    )
+
+
+def _hotel_id_from_record(record: dict[str, object]) -> str | None:
+    hotel_ids = _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
+    return next(iter(hotel_ids)) if len(hotel_ids) == 1 else None
+
+
+def _hotel_name_matches(name: object, evidence: dict[str, object]) -> bool:
+    hotel_name = _normalized_hotel_value(name)
+    evidence_names = _hotel_names_from_record(evidence)
+    return (
+        _hotel_identity_aliases_are_consistent(evidence)
+        and hotel_name is not None
+        and bool(evidence_names)
+        and all(
+            evidence_name == hotel_name for evidence_name in evidence_names
+        )
+    )
+
+
+def _hotel_name_matches_or_is_missing(
+    name: object, evidence: dict[str, object]
+) -> bool:
+    evidence_names = _hotel_names_from_record(evidence)
+    return _hotel_identity_aliases_are_consistent(evidence) and (
+        not evidence_names or _hotel_name_matches(name, evidence)
+    )
+
+
+def _hotel_names_from_record(record: dict[str, object]) -> list[str]:
+    return [
+        hotel_name
+        for key in _HOTEL_IDENTITY_NAME_KEYS
+        if (hotel_name := _normalized_hotel_value(record.get(key))) is not None
+    ]
+
+
+def _hotel_id_matches(hotel_id: str, evidence: dict[str, object]) -> bool:
+    return _hotel_identity_aliases_are_consistent(evidence) and hotel_id in (
+        _hotel_identity_values(evidence, _HOTEL_IDENTITY_ID_KEYS)
+    )
+
+
+def _hotel_search_candidate_matches(
+    accommodation, candidate: dict[str, object]
+) -> bool:
+    report_hotel_id = _normalized_hotel_value(accommodation.hotel_id)
+    if report_hotel_id is not None:
+        return _hotel_id_matches(
+            report_hotel_id, candidate
+        ) and _hotel_name_matches_or_is_missing(accommodation.name, candidate)
+    return _hotel_name_matches(accommodation.name, candidate)
+
+
+def _hotel_search_candidate_records(payload: object) -> list[dict[str, object]]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return []
+    if isinstance(payload, list):
+        records = []
+        for item in payload:
+            records.extend(_hotel_search_candidate_records(item))
+        return records
+    if isinstance(payload, dict):
+        for key in ("hotels", "results", "data"):
+            records = payload.get(key)
+            if isinstance(records, list):
+                return _hotel_search_candidate_records(records)
+            if isinstance(records, dict):
+                nested_records = _hotel_search_candidate_records(records)
+                if nested_records:
+                    return nested_records
+        if _hotel_identity_values(
+            payload, (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
+        ):
+            return [payload]
+    return []
+
+
+def _hotel_detail_identity_records(payload: object) -> list[dict[str, object]]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return []
+
+    records: list[dict[str, object]] = []
+    pending: list[tuple[object, tuple[str, ...]]] = [(payload, ())]
+    while pending:
+        value, path = pending.pop()
+        if isinstance(value, dict):
+            if _hotel_detail_record_has_identity(value, path):
+                records.append(value)
+            pending.extend(
+                (child, (*path, key))
+                for key, child in value.items()
+            )
+        elif isinstance(value, list):
+            pending.extend((child, path) for child in value)
+    return records
+
+
+def _hotel_detail_record_has_identity(
+    record: dict[str, object], path: tuple[str, ...]
+) -> bool:
+    return (
+        not path
+        or path == ("data",)
+        or any(
+            key in record
+            for key in ("hotelId", "hotel_id", "hotelName", "hotel_name")
+        )
+    )
+
+
+def _hotel_detail_matches_candidate(
+    accommodation,
+    candidate: dict[str, object],
+    detail_args: dict[str, object],
+    detail_result: ToolResultEvidence,
+) -> bool:
+    canonical_hotel_id = _hotel_id_from_record(candidate) or _normalized_hotel_value(
+        accommodation.hotel_id
+    )
+    identity_records = [
+        record
+        for record in _hotel_detail_identity_records(detail_result.payload)
+        if _hotel_identity_values(
+            record, (*_HOTEL_IDENTITY_ID_KEYS, *_HOTEL_IDENTITY_NAME_KEYS)
+        )
+    ]
+    if canonical_hotel_id is not None:
+        return (
+            _hotel_detail_payload_supports_report(
+                accommodation, detail_result.payload
+            )
+            and _hotel_id_matches(canonical_hotel_id, detail_args)
+            and _hotel_name_matches_or_is_missing(accommodation.name, detail_args)
+            and bool(identity_records)
+            and (
+                all(
+                    _hotel_identity_aliases_are_consistent(record)
+                    and (
+                        not _hotel_identity_values(record, _HOTEL_IDENTITY_ID_KEYS)
+                        or _hotel_id_matches(canonical_hotel_id, record)
+                    )
+                    and _hotel_name_matches_or_is_missing(accommodation.name, record)
+                    for record in identity_records
+                )
+                and any(
+                    _hotel_id_matches(canonical_hotel_id, record)
+                    for record in identity_records
+                )
+            )
+        )
+
+    if not _hotel_name_matches(accommodation.name, detail_args):
+        return False
+    return _hotel_detail_payload_supports_report(
+        accommodation, detail_result.payload
+    ) and (
+        not identity_records
+        or all(
+            _hotel_identity_aliases_are_consistent(record)
+            and _hotel_name_matches_or_is_missing(accommodation.name, record)
+            for record in identity_records
+        )
+    )
+
+
+def _hotel_detail_payload_supports_report(
+    accommodation, payload: object
+) -> bool:
+    payload_values = _hotel_detail_scalar_payload_values(payload)
+    populated_summaries = [
+        normalized_summary
+        for summary in (
+            accommodation.price_summary,
+            accommodation.room_summary,
+            accommodation.cancellation_note,
+        )
+        if (normalized_summary := _normalized_hotel_value(summary)) is not None
+    ]
+    return bool(populated_summaries) and all(
+        summary in payload_values for summary in populated_summaries
+    )
+
+
+def _hotel_detail_scalar_payload_values(payload: object) -> list[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            normalized = _normalized_hotel_value(payload)
+            return [normalized] if normalized is not None else []
+
+    if isinstance(payload, dict):
+        return [
+            value
+            for child in payload.values()
+            for value in _hotel_detail_scalar_payload_values(child)
+        ]
+    if isinstance(payload, list):
+        return [
+            value
+            for child in payload
+            for value in _hotel_detail_scalar_payload_values(child)
+        ]
+
+    normalized = _normalized_hotel_value(payload)
+    return [normalized] if normalized is not None else []
+
+
 def _message_tool_names(message: object) -> set[str]:
     names = set()
     if isinstance(message, dict):
@@ -336,6 +757,42 @@ def _invoke_agent(agent, message: str, thread_id: str) -> object:
     )
 
 
+def _downgrade_accommodations_to_non_realtime_guidance(
+    agent_output: object, report: PlanReport, request: PlanRequest
+) -> None:
+    for accommodation in report.accommodations:
+        if not accommodation.realtime_verified:
+            _clear_accommodation_verified_details(accommodation)
+            continue
+        accommodation_report = report.model_copy(
+            update={"accommodations": [accommodation]}
+        )
+        try:
+            validate_live_hotel_evidence(agent_output, request, accommodation_report)
+        except RuntimeError:
+            _downgrade_accommodation_to_non_realtime_guidance(accommodation, request)
+
+
+def _downgrade_accommodation_to_non_realtime_guidance(
+    accommodation, request: PlanRequest
+) -> None:
+    accommodation.name = f"{request.destination_city} accommodation guidance"
+    accommodation.reason = (
+        "Hotel availability, room types, prices, and cancellation terms were "
+        "not verified in real time; compare current options before booking."
+    )
+    accommodation.location_note = ""
+    accommodation.realtime_verified = False
+    _clear_accommodation_verified_details(accommodation)
+
+
+def _clear_accommodation_verified_details(accommodation) -> None:
+    accommodation.hotel_id = ""
+    accommodation.price_summary = ""
+    accommodation.room_summary = ""
+    accommodation.cancellation_note = ""
+
+
 def run_agent_with_repair(
     agent,
     request: PlanRequest,
@@ -350,8 +807,12 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
+        validate_live_hotel_evidence(first_output, request, report)
+        _downgrade_accommodations_to_non_realtime_guidance(
+            first_output, report, request
+        )
         return report
-    except (ValidationError, ValueError) as first_error:
+    except (ValidationError, ValueError, RuntimeError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
@@ -361,9 +822,18 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
+            validate_live_hotel_evidence(repaired_output, request, report)
+            _downgrade_accommodations_to_non_realtime_guidance(
+                repaired_output, report, request
+            )
             return report
         except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"
             ) from repair_error
+        except RuntimeError:
+            _downgrade_accommodations_to_non_realtime_guidance(
+                repaired_output, report, request
+            )
+            return report

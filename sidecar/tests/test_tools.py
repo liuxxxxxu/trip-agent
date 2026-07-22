@@ -6,7 +6,7 @@ from travel_planner_agent.tools.accommodation import (
     rank_accommodations,
 )
 from travel_planner_agent.config import ServiceConfig
-from travel_planner_agent.schemas import Recommendation, WeatherSection
+from travel_planner_agent.schemas import AccommodationOption, Recommendation, WeatherSection
 from travel_planner_agent.tools.maps import (
     fetch_baidu_attractions,
     search_baidu_places,
@@ -413,8 +413,12 @@ def test_accommodation_ranking_prefers_budget_and_location_fit():
     )
 
     assert ranked[0].name == "湖滨便捷酒店"
+    assert isinstance(ranked[0], AccommodationOption)
     assert ranked[0].realtime_verified is False
     assert "not real-time verified" in ranked[0].reason
+    assert ranked[0].price_summary == ""
+    assert ranked[0].room_summary == ""
+    assert ranked[0].cancellation_note == ""
 
 
 def test_transport_tool_wrapper_delegates_to_fallback_builder(monkeypatch):
@@ -443,7 +447,7 @@ def test_accommodation_tool_wrapper_delegates_to_ranker(monkeypatch):
         called["budget_min"] = budget_min
         called["budget_max"] = budget_max
         called["preference_tags"] = preference_tags
-        return [Recommendation(name="Transit Hotel", reason="ranked")]
+        return [AccommodationOption(name="Transit Hotel", reason="ranked")]
 
     monkeypatch.setattr("travel_planner_agent.tools.accommodation.rank_accommodations", fake_rank)
 
@@ -458,7 +462,7 @@ def test_accommodation_tool_wrapper_delegates_to_ranker(monkeypatch):
 
     assert called["budget_min"] == 1000
     assert called["preference_tags"] == ["transit"]
-    assert result == [Recommendation(name="Transit Hotel", reason="ranked")]
+    assert result == [AccommodationOption(name="Transit Hotel", reason="ranked")]
 
 
 def test_travel_butler_tools_contains_required_agent_tools():

@@ -1,7 +1,57 @@
 import pytest
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import PlanRequest, PlanReport, TransportOption
+from travel_planner_agent.schemas import AccommodationOption, PlanRequest, PlanReport, TransportOption
+
+
+def test_accommodation_option_defaults_optional_hotel_fields():
+    option = AccommodationOption(name="湖滨酒店", reason="位置适合步行游览")
+
+    assert option.location_note == ""
+    assert option.realtime_verified is False
+    assert option.hotel_id == ""
+    assert option.price_summary == ""
+    assert option.room_summary == ""
+    assert option.cancellation_note == ""
+
+
+def test_plan_report_accepts_accommodation_options():
+    report = PlanReport.model_validate(
+        {
+            "overview": {
+                "destination": "杭州",
+                "date_range": "2026-08-10 至 2026-08-12",
+                "trip_days": 3,
+                "budget_range": "1500-3000 元",
+                "preference_fit": "适合轻松旅行",
+            },
+            "transport": [],
+            "weather": {
+                "mode": "seasonal_guidance",
+                "summary": "季节性建议",
+                "packing_notes": [],
+            },
+            "accommodations": [
+                {
+                    "name": "湖滨酒店",
+                    "reason": "靠近西湖",
+                    "location_note": "湖滨商圈",
+                    "realtime_verified": True,
+                    "hotel_id": "12345",
+                    "price_summary": "约 680 元/晚，含税费",
+                    "room_summary": "高级大床房，可售",
+                    "cancellation_note": "入住前一日可免费取消",
+                }
+            ],
+            "attractions": [],
+            "daily_itinerary": [],
+            "budget_estimate": [],
+            "practical_reminders": [],
+        }
+    )
+
+    assert report.accommodations[0].hotel_id == "12345"
+    assert report.accommodations[0].price_summary == "约 680 元/晚，含税费"
 
 
 def valid_plan_request_payload(**overrides):

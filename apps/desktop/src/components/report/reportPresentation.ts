@@ -1,4 +1,4 @@
-import type { BudgetItem, Recommendation, TransportOption } from "../../types";
+import type { AccommodationOption, BudgetItem, Recommendation, TransportOption } from "../../types";
 
 export function transportLabel(direction: TransportOption["direction"]): "去程" | "返程" {
   return direction === "outbound" ? "去程" : "返程";
@@ -14,7 +14,7 @@ export function totalBudgetRange(items: BudgetItem[]): { min: number; max: numbe
 
 export function needsVerification(
   transport: TransportOption[],
-  accommodations: Recommendation[],
+  accommodations: AccommodationOption[],
   attractions: Recommendation[],
 ): boolean {
   return [...transport, ...accommodations, ...attractions].some((item) => !item.realtime_verified);

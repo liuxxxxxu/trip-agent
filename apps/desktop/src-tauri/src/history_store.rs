@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
-    use super::{history_title, list_history, open_history_report, save_report};
+    use super::{
+        delete_history_report, history_title, list_history, open_history_report, save_report,
+    };
     use crate::schema::{Overview, PlanReport};
 
     #[test]
@@ -33,6 +35,27 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
 
         let error = open_history_report(directory.path(), "../config").unwrap_err();
+
+        assert!(error.to_string().contains("invalid history report id"));
+    }
+
+    #[test]
+    fn deletes_a_saved_report() {
+        let directory = tempfile::tempdir().unwrap();
+        let report = PlanReport::default();
+        let entry = save_report(directory.path(), "Weekend in Shanghai", &report).unwrap();
+
+        delete_history_report(directory.path(), &entry.id).unwrap();
+
+        assert_eq!(list_history(directory.path()).unwrap().len(), 0);
+        assert!(open_history_report(directory.path(), &entry.id).is_err());
+    }
+
+    #[test]
+    fn rejects_non_uuid_history_ids_before_deleting_files() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let error = delete_history_report(directory.path(), "../config").unwrap_err();
 
         assert!(error.to_string().contains("invalid history report id"));
     }
@@ -117,4 +140,14 @@ pub fn open_history_report(directory: &Path, id: &str) -> Result<PlanReport> {
         return Err(anyhow!("history report not found: {id}"));
     }
     Ok(serde_json::from_str::<HistoryEntry>(&fs::read_to_string(path)?)?.report)
+}
+
+pub fn delete_history_report(directory: &Path, id: &str) -> Result<()> {
+    let id = Uuid::parse_str(id).map_err(|_| anyhow!("invalid history report id: {id}"))?;
+    let path = directory.join(format!("{id}.json"));
+    if !path.exists() {
+        return Err(anyhow!("history report not found: {id}"));
+    }
+    fs::remove_file(path)?;
+    Ok(())
 }

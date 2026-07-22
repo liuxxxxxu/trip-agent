@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
-from travel_planner_agent.schemas import Recommendation
+from travel_planner_agent.schemas import AccommodationOption
 
 
 def rank_accommodations(
@@ -10,7 +10,7 @@ def rank_accommodations(
     budget_min: int,
     budget_max: int,
     preference_tags: list[str],
-) -> list[Recommendation]:
+) -> list[AccommodationOption]:
     preferred_areas = {"湖滨", "市中心", "景区周边", "地铁沿线"}
 
     def score(candidate: dict[str, object]) -> float:
@@ -24,7 +24,7 @@ def rank_accommodations(
 
     ranked = sorted(candidates, key=score, reverse=True)
     return [
-        Recommendation(
+        AccommodationOption(
             name=str(item.get("name", "未命名住宿")),
             reason=(
                 f"Area-level fallback recommendation for {item.get('area', 'unknown area')}; "
@@ -43,6 +43,6 @@ def rank_accommodation_candidates(
     budget_min: int,
     budget_max: int,
     preference_tags: list[str],
-) -> list[Recommendation]:
+) -> list[AccommodationOption]:
     """Rank normalized accommodation candidates for budget and preference fit."""
     return rank_accommodations(candidates, budget_min, budget_max, preference_tags)

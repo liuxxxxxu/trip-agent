@@ -13,7 +13,7 @@ use config_manager::{
     save_config as save_config_file,
 };
 use history_store::{
-    history_title, list_history as list_history_files,
+    delete_history_report, history_title, list_history as list_history_files,
     open_history_report as open_history_report_file, save_report,
 };
 use markdown_exporter::export_markdown as export_markdown_file;
@@ -56,6 +56,12 @@ fn open_history_report(app: tauri::AppHandle, id: String) -> Result<PlanReport, 
 }
 
 #[tauri::command]
+fn delete_history(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    delete_history_report(&app_paths(&app)?.history_directory, &id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn save_history(app: tauri::AppHandle, report: PlanReport) -> Result<HistoryEntry, String> {
     let title = history_title(&report);
     save_report(&app_paths(&app)?.history_directory, &title, &report)
@@ -76,6 +82,7 @@ pub fn run() {
             load_config,
             list_history,
             open_history_report,
+            delete_history,
             save_history,
             export_markdown,
             plan_command::generate_plan,
