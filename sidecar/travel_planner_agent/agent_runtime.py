@@ -271,6 +271,29 @@ def _successful_tool_calls(agent_output: object, tool_name: str) -> list[ToolCal
     return [call for call, _ in _successful_tool_call_results(agent_output, tool_name)]
 
 
+def _payload_as_dict(payload: object) -> dict[str, object]:
+    if hasattr(payload, "model_dump"):
+        dumped = payload.model_dump(by_alias=True)
+        return dumped if isinstance(dumped, dict) else {}
+    if isinstance(payload, dict):
+        return payload
+    if isinstance(payload, str):
+        try:
+            decoded = json.loads(payload)
+        except json.JSONDecodeError:
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+def _candidate_records_from_key(payload: object, key: str) -> list[dict[str, object]]:
+    payload_dict = _payload_as_dict(payload)
+    records = payload_dict.get(key)
+    if not isinstance(records, list):
+        return []
+    return [_payload_as_dict(record) for record in records]
+
+
 def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = args.get(key)
@@ -325,46 +348,40 @@ def validate_live_transport_evidence(
     if not verified_options and not require_live_transport:
         return
 
-    ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
-    has_outbound = any(
-        _ticket_call_matches_direction(
-            call,
-            request.departure_city,
-            request.destination_city,
-            request.departure_date.isoformat(),
-        )
-        for call in ticket_calls
+    bundle_results = _successful_tool_call_results(
+        agent_output, "search_train_candidates", require_result_after_call=True
     )
-    has_return = any(
-        _ticket_call_matches_direction(
-            call,
-            request.destination_city,
-            request.departure_city,
-            request.return_date.isoformat(),
-        )
-        for call in ticket_calls
-    )
-    if not (has_outbound and has_return):
+    if not bundle_results:
         raise RuntimeError(
-            "realtime_verified transport requires successful 12306 ticket evidence "
-            "for both outbound and return directions "
-            f"(recognized outbound={has_outbound}, return={has_return}, "
-            f"ticket_call_count={len(ticket_calls)})"
+            "realtime_verified transport requires successful "
+            "search_train_candidates evidence"
         )
 
     if not verified_options:
         return
 
-    priced_train_numbers = {
-        _argument_value(call.args, ("train_no", "train_number", "train_code"))
-        for call in _successful_tool_calls(agent_output, "12306_query-ticket-price")
+    candidate_records = [
+        candidate
+        for _, result in bundle_results
+        for key in ("outbound", "return", "return_")
+        for candidate in _candidate_records_from_key(result.payload, key)
+    ]
+    verified_train_numbers = {
+        _normalized_hotel_value(candidate.get("train_no"))
+        for candidate in candidate_records
+        if candidate.get("realtime_verified") is True
     }
     missing_prices = sorted(
-        {option.train_no for option in verified_options if option.train_no not in priced_train_numbers}
+        {
+            option.train_no
+            for option in verified_options
+            if _normalized_hotel_value(option.train_no) not in verified_train_numbers
+        }
     )
     if missing_prices:
         raise RuntimeError(
-            "realtime_verified transport requires successful 12306 fare evidence for: "
+            "realtime_verified transport requires matching successful "
+            "search_train_candidates bundle evidence for: "
             + ", ".join(missing_prices)
         )
 
@@ -380,52 +397,54 @@ def validate_live_hotel_evidence(
     if not verified_accommodations:
         return
 
-    search_results = [
-        (call, result)
-        for call, result in _successful_tool_call_results(
-            agent_output, "hotel_searchHotels", require_result_after_call=True
-        )
-        if _hotel_search_call_matches_request(call, request)
-    ]
-    detail_results = _successful_tool_call_results(
-        agent_output, "hotel_getHotelDetail", require_result_after_call=True
+    bundle_results = _successful_tool_call_results(
+        agent_output, "search_hotel_candidates", require_result_after_call=True
     )
-    missing_search = []
+    if not bundle_results:
+        raise RuntimeError(
+            "realtime_verified accommodations require successful "
+            "search_hotel_candidates evidence"
+        )
+
+    candidates = [
+        candidate
+        for _, result in bundle_results
+        for candidate in _candidate_records_from_key(result.payload, "candidates")
+    ]
+    missing_candidates = []
     missing_detail = []
     for accommodation in verified_accommodations:
-        matching_searches = [
-            (candidate, result)
-            for _, result in search_results
-            for candidate in _hotel_search_candidate_records(result.payload)
+        matching_candidates = [
+            candidate
+            for candidate in candidates
             if _hotel_search_candidate_matches(accommodation, candidate)
         ]
-        if not matching_searches:
-            missing_search.append(accommodation.name)
+        if not matching_candidates:
+            missing_candidates.append(accommodation.name)
             continue
 
-        has_ordered_detail = any(
-            detail_call.message_index > search_result.message_index
-            and _hotel_detail_matches_candidate(
-                accommodation, candidate, detail_call.args, detail_result
+        has_detailed_candidate = any(
+            candidate.get("evidence_level") == "search_and_detail"
+            and _hotel_detail_payload_supports_report(
+                accommodation, candidate
             )
-            for candidate, search_result in matching_searches
-            for detail_call, detail_result in detail_results
+            for candidate in matching_candidates
         )
-        if not has_ordered_detail:
+        if not has_detailed_candidate:
             missing_detail.append(accommodation.name)
-    if missing_search or missing_detail:
+    if missing_candidates or missing_detail:
         missing_phases = []
-        if missing_search:
+        if missing_candidates:
             missing_phases.append(
-                "hotel_searchHotels for: " + ", ".join(missing_search)
+                "search_hotel_candidates for: " + ", ".join(missing_candidates)
             )
         if missing_detail:
             missing_phases.append(
-                "hotel_getHotelDetail for: " + ", ".join(missing_detail)
+                "search_and_detail candidates for: " + ", ".join(missing_detail)
             )
         raise RuntimeError(
-            "realtime_verified accommodations require matching successful hotel MCP "
-            "evidence from both phases: " + "; ".join(missing_phases)
+            "realtime_verified accommodations require matching successful "
+            "search_hotel_candidates bundle evidence: " + "; ".join(missing_phases)
         )
 
 
@@ -794,6 +813,30 @@ def _clear_accommodation_verified_details(accommodation) -> None:
     accommodation.cancellation_note = ""
 
 
+def _runtime_error_allows_hotel_downgrade(error: RuntimeError) -> bool:
+    return str(error).startswith("realtime_verified accommodations")
+
+
+def _validate_agent_output(
+    agent: object,
+    agent_output: object,
+    request: PlanRequest,
+) -> PlanReport:
+    report = extract_plan_report(agent_output)
+    validate_required_evidence(agent_output)
+    validate_live_transport_evidence(
+        agent_output,
+        request,
+        report,
+        require_live_transport=agent_requires_live_transport(agent),
+    )
+    validate_live_hotel_evidence(agent_output, request, report)
+    _downgrade_accommodations_to_non_realtime_guidance(
+        agent_output, report, request
+    )
+    return report
+
+
 def run_agent_with_repair(
     agent,
     request: PlanRequest,
@@ -807,12 +850,7 @@ def run_agent_with_repair(
 
     try:
         progress("validation", "Validating structured PlanReport output.")
-        report = extract_plan_report(first_output)
-        validate_live_hotel_evidence(first_output, request, report)
-        _downgrade_accommodations_to_non_realtime_guidance(
-            first_output, report, request
-        )
-        return report
+        return _validate_agent_output(agent, first_output, request)
     except (ValidationError, ValueError, RuntimeError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
@@ -822,18 +860,19 @@ def run_agent_with_repair(
         repaired_output = _invoke_agent(agent, repair_message, thread_id)
         try:
             progress("validation", "Validating repaired PlanReport output.")
-            report = extract_plan_report(repaired_output)
-            validate_live_hotel_evidence(repaired_output, request, report)
-            _downgrade_accommodations_to_non_realtime_guidance(
-                repaired_output, report, request
-            )
-            return report
+            return _validate_agent_output(agent, repaired_output, request)
         except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"
             ) from repair_error
-        except RuntimeError:
+        except RuntimeError as repair_error:
+            if not _runtime_error_allows_hotel_downgrade(repair_error):
+                raise RuntimeError(
+                    "Agent did not return a valid PlanReport after one repair attempt: "
+                    f"{repair_error}"
+                ) from repair_error
+            report = extract_plan_report(repaired_output)
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )

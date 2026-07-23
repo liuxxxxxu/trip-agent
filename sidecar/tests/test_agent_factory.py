@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import httpx
 import pytest
 from mcp.shared.exceptions import McpError
@@ -46,6 +48,17 @@ def test_system_prompt_requests_six_hotel_recommendations():
     assert "6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "补足到 6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "最多 3 个预算" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
+def test_system_prompt_source_names_controlled_tools_directly():
+    source = Path(__file__).parents[1] / "travel_planner_agent" / "agent_factory.py"
+    text = source.read_text(encoding="utf-8")
+
+    assert ".replace(" not in text
+    assert "12306_query-tickets" not in text
+    assert "12306_query-ticket-price" not in text
+    assert "hotel_searchHotels" not in text
+    assert "hotel_getHotelDetail" not in text
 
 
 def test_system_prompt_derives_hotel_stay_nights_from_request_dates():

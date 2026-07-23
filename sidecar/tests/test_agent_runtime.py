@@ -63,6 +63,103 @@ def sample_report() -> PlanReport:
     )
 
 
+def verified_transport_option(direction: str, train_no: str) -> TransportOption:
+    return TransportOption(
+        direction=direction,
+        train_no=train_no,
+        departure_station="Shanghai Hongqiao" if direction == "outbound" else "Hangzhou East",
+        arrival_station="Hangzhou East" if direction == "outbound" else "Shanghai Hongqiao",
+        departure_time="09:00",
+        arrival_time="10:00",
+        duration="01:00",
+        seat_summary="Second class available",
+        price_summary="CNY 73",
+        reason="Live option",
+        realtime_verified=True,
+    )
+
+
+def verified_accommodation() -> AccommodationOption:
+    return AccommodationOption(
+        name="West Lake Hotel",
+        hotel_id="hotel-123",
+        reason="Live option",
+        realtime_verified=True,
+        price_summary="CNY 350 including tax",
+        room_summary="Deluxe room available",
+        cancellation_note="Free cancellation before 18:00",
+    )
+
+
+def required_tool_messages(*, include_train: bool = True, include_hotel: bool = True):
+    messages = [{"type": "tool_call", "name": "get_weather_context"}]
+    if include_train:
+        messages.append({"type": "tool_call", "name": "search_train_candidates"})
+    if include_hotel:
+        messages.append({"type": "tool_call", "name": "search_hotel_candidates"})
+    messages.extend(
+        [
+            {"type": "tool_call", "name": "search_baidu_places"},
+            {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+        ]
+    )
+    return messages
+
+
+def successful_tool_messages(
+    tool_name: str, payload: object, args: dict[str, object] | None = None
+):
+    call_id = f"{tool_name}-call"
+    return [
+        {
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "name": tool_name,
+                    "args": args or {},
+                }
+            ]
+        },
+        {
+            "type": "tool",
+            "name": tool_name,
+            "tool_call_id": call_id,
+            "status": "success",
+            "content": payload,
+        },
+    ]
+
+
+def train_bundle_payload() -> dict[str, object]:
+    return {
+        "outbound": [verified_transport_option("outbound", "G123").model_dump()],
+        "return": [verified_transport_option("return", "G456").model_dump()],
+        "evidence_status": "available",
+        "message": "live train candidates",
+    }
+
+
+def hotel_bundle_payload() -> dict[str, object]:
+    return {
+        "candidates": [
+            {
+                **verified_accommodation().model_dump(),
+                "evidence_level": "search_and_detail",
+            }
+        ],
+        "evidence_status": "available",
+        "message": "live hotel candidates",
+    }
+
+
+def successful_required_evidence_messages():
+    return [
+        *required_tool_messages(),
+        *successful_tool_messages("search_train_candidates", train_bundle_payload()),
+        *successful_tool_messages("search_hotel_candidates", hotel_bundle_payload()),
+    ]
+
+
 def test_build_agent_user_message_contains_structured_request_fields():
     message = build_agent_user_message(sample_request())
 
@@ -86,39 +183,30 @@ def test_extract_plan_report_accepts_langchain_structured_response():
     assert extract_plan_report({"structured_response": report.model_dump()}) == report
 
 
-def test_validate_required_evidence_accepts_required_tool_calls():
+def test_validate_required_evidence_requires_controlled_train_and_hotel_tools():
+    validate_required_evidence({"messages": required_tool_messages()})
+
+
+def test_validate_required_evidence_rejects_raw_mcp_tool_names():
     output = {
         "messages": [
             {"type": "tool_call", "name": "get_weather_context"},
-            {"type": "tool_call", "name": "search_train_candidates"},
-            {"type": "tool_call", "name": "search_hotel_candidates"},
+            {"type": "tool_call", "name": "12306_query-tickets"},
+            {"type": "tool_call", "name": "hotel_searchHotels"},
             {"type": "tool_call", "name": "search_baidu_places"},
             {"type": "tool_call", "name": "retrieve_travel_guide_context"},
         ]
     }
 
-    validate_required_evidence(output)
-
-
-def test_validate_required_evidence_requires_controlled_train_and_hotel_tools():
-    validate_required_evidence(
-        {
-            "messages": [
-                {"type": "tool_call", "name": "get_weather_context"},
-                {"type": "tool_call", "name": "search_train_candidates"},
-                {"type": "tool_call", "name": "search_hotel_candidates"},
-                {"type": "tool_call", "name": "search_baidu_places"},
-                {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-            ]
-        }
-    )
+    with pytest.raises(RuntimeError, match="transport, hotel"):
+        validate_required_evidence(output)
 
 
 def test_validate_required_evidence_rejects_missing_tool_calls():
-    output = {"messages": [{"type": "tool_call", "name": "get_weather_context"}]}
-
     with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
-        validate_required_evidence(output)
+        validate_required_evidence(
+            {"messages": [{"type": "tool_call", "name": "get_weather_context"}]}
+        )
 
 
 class FakeMessage:
@@ -213,1412 +301,90 @@ def test_validate_required_evidence_extracts_every_langchain_tool_call_shape():
     validate_required_evidence(output)
 
 
-def verified_transport_option(direction: str, train_no: str) -> TransportOption:
-    return TransportOption(
-        direction=direction,
-        train_no=train_no,
-        departure_station="Shanghai Hongqiao" if direction == "outbound" else "Hangzhou East",
-        arrival_station="Hangzhou East" if direction == "outbound" else "Shanghai Hongqiao",
-        departure_time="09:00",
-        arrival_time="10:00",
-        duration="01:00",
-        seat_summary="Second class available",
-        price_summary="CNY 73",
-        reason="Live option",
-        realtime_verified=True,
+def test_live_transport_evidence_accepts_successful_controlled_train_bundle():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+
+    validate_live_transport_evidence(
+        {"messages": successful_tool_messages("search_train_candidates", train_bundle_payload())},
+        sample_request(),
+        report,
+        require_live_transport=True,
     )
 
 
-def live_ticket_messages(*, include_return: bool = True, ticket_status: str = "success", ticket_content=None):
-    request = sample_request()
-    ticket_content = {"trains": [{"train_no": "G123"}]} if ticket_content is None else ticket_content
-    messages = [
-        {
-            "tool_calls": [
-                {
-                    "id": "outbound-ticket",
-                    "name": "12306_query-tickets",
-                    "args": {
-                        "from_station": request.departure_city,
-                        "to_station": request.destination_city,
-                        "date": request.departure_date.isoformat(),
-                    },
-                }
-            ]
-        },
-        {
-            "type": "tool",
-            "name": "12306_query-tickets",
-            "tool_call_id": "outbound-ticket",
-            "status": ticket_status,
-            "content": ticket_content,
-        },
-    ]
-    if include_return:
-        messages.extend(
-            [
-                {
-                    "tool_calls": [
-                        {
-                            "id": "return-ticket",
-                            "name": "12306_query-tickets",
-                            "args": {
-                                "from_station": request.destination_city,
-                                "to_station": request.departure_city,
-                                "date": request.return_date.isoformat(),
-                            },
-                        }
-                    ]
-                },
-                {
-                    "type": "tool",
-                    "name": "12306_query-tickets",
-                    "tool_call_id": "return-ticket",
-                    "status": ticket_status,
-                    "content": ticket_content,
-                },
-            ]
+def test_live_transport_evidence_rejects_raw_mcp_ticket_evidence():
+    report = sample_report()
+    report.transport = [verified_transport_option("outbound", "G123")]
+    output = {
+        "messages": successful_tool_messages(
+            "12306_query-tickets",
+            {"trains": [{"train_no": "G123"}]},
         )
-    return messages
-
-
-def successful_price_messages(*train_numbers: str):
-    messages = []
-    for index, train_no in enumerate(train_numbers):
-        call_id = f"price-{index}"
-        messages.extend(
-            [
-                {
-                    "tool_calls": [
-                        {
-                            "id": call_id,
-                            "name": "12306_query-ticket-price",
-                            "args": {"train_no": train_no},
-                        }
-                    ]
-                },
-                {
-                    "type": "tool",
-                    "name": "12306_query-ticket-price",
-                    "tool_call_id": call_id,
-                    "status": "success",
-                    "content": {"prices": [{"seat": "second", "price": 73}]},
-                },
-            ]
-        )
-    return messages
-
-
-def verified_accommodation() -> AccommodationOption:
-    return AccommodationOption(
-        name="West Lake Hotel",
-        reason="Live option",
-        realtime_verified=True,
-        price_summary="CNY 350 including tax",
-        room_summary="Deluxe room available",
-        cancellation_note="Free cancellation before 18:00",
-    )
-
-
-def successful_hotel_messages(
-    tool_name: str,
-    *,
-    args: dict[str, object],
-    payload: object,
-    call_id: str = "hotel-evidence",
-    bind_search_to_request: bool = True,
-):
-    message_args = dict(args)
-    if tool_name == "hotel_searchHotels" and bind_search_to_request:
-        message_args.setdefault("city", "Hangzhou")
-        message_args.setdefault("checkInDate", "2026-08-10")
-        message_args.setdefault("stayNights", 2)
-    return [
-        {
-            "tool_calls": [
-                {
-                    "id": call_id,
-                    "name": tool_name,
-                    "args": message_args,
-                }
-            ]
-        },
-        {
-            "type": "tool",
-            "name": tool_name,
-            "tool_call_id": call_id,
-            "status": "success",
-            "content": payload,
-        },
-    ]
-
-
-def matching_hotel_search_args(**overrides: object) -> dict[str, object]:
-    args: dict[str, object] = {
-        "city": "Hangzhou",
-        "checkInDate": "2026-08-10",
-        "stayNights": 2,
     }
-    args.update(overrides)
-    return args
+
+    with pytest.raises(RuntimeError, match="search_train_candidates"):
+        validate_live_transport_evidence(output, sample_request(), report)
 
 
-def matching_hotel_evidence_messages() -> list[dict[str, object]]:
-    return [
-        *successful_hotel_messages(
+def test_live_transport_evidence_rejects_verified_candidate_missing_from_bundle():
+    report = sample_report()
+    report.transport = [verified_transport_option("outbound", "G999")]
+
+    with pytest.raises(RuntimeError, match="G999"):
+        validate_live_transport_evidence(
+            {"messages": successful_tool_messages("search_train_candidates", train_bundle_payload())},
+            sample_request(),
+            report,
+        )
+
+
+def test_live_transport_evidence_accepts_non_verified_transport_fallback():
+    report = sample_report()
+    fallback = verified_transport_option("outbound", "G123")
+    fallback.realtime_verified = False
+    report.transport = [fallback]
+
+    validate_live_transport_evidence({"messages": []}, sample_request(), report)
+
+
+def test_live_hotel_evidence_accepts_successful_controlled_hotel_bundle():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {"messages": successful_tool_messages("search_hotel_candidates", hotel_bundle_payload())},
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_rejects_raw_mcp_hotel_evidence():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+    output = {
+        "messages": successful_tool_messages(
             "hotel_searchHotels",
-            args=matching_hotel_search_args(),
-            payload={"results": [{"hotelName": "West Lake Hotel"}]},
-            call_id="hotel-search",
-        ),
-        *successful_hotel_messages(
-            "hotel_getHotelDetail",
-            args={"hotelName": "West Lake Hotel"},
-            payload={
-                "price": "CNY 350 including tax",
-                "rooms": ["Deluxe room available"],
-                "cancellationPolicy": "Free cancellation before 18:00",
-            },
-            call_id="hotel-detail",
-        ),
-    ]
-
-
-def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search_and_detail():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {"messages": matching_hotel_evidence_messages()},
-        sample_request(),
-        report,
-    )
-
-
-@pytest.mark.parametrize(
-    "search_payload",
-    [
-        {"data": {"hotels": [{"hotelName": "West Lake Hotel"}]}},
-        {"data": {"results": [{"hotelName": "West Lake Hotel"}]}},
-    ],
-)
-def test_live_hotel_evidence_accepts_nested_search_envelope_records(search_payload):
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(),
-                    payload=search_payload,
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload={
-                        "price": "CNY 350 including tax",
-                        "rooms": ["Deluxe room available"],
-                        "cancellationPolicy": "Free cancellation before 18:00",
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_search_result_that_precedes_its_call():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    {
-                        "type": "tool",
-                        "name": "hotel_searchHotels",
-                        "tool_call_id": "hotel-search",
-                        "status": "success",
-                        "content": {"hotels": [{"name": "West Lake Hotel"}]},
-                    },
-                    {
-                        "tool_calls": [
-                            {
-                                "id": "hotel-search",
-                                "name": "hotel_searchHotels",
-                                "args": matching_hotel_search_args(),
-                            }
-                        ]
-                    },
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
+            {"hotels": [verified_accommodation().model_dump()]},
         )
-
-
-def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(),
-                    payload={"hotels": [{"name": "West Lake Hotel"}]},
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload={
-                        "data": {
-                            "hotel": {
-                                "hotelName": "West Lake Hotel",
-                                "price": "CNY 350 including tax",
-                                "rooms": ["Deluxe room available"],
-                                "cancellationPolicy": "Free cancellation before 18:00",
-                            }
-                        }
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_accepts_json_text_content_blocks():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(),
-                    payload=[
-                        {
-                            "type": "text",
-                            "text": '{"results": [{"hotelName": "West Lake Hotel"}]}',
-                        }
-                    ],
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload=[
-                        {
-                            "type": "text",
-                            "text": '{"price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
-                        }
-                    ],
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_identity_only_detail_for_claimed_room_and_price():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 900 per night",
-            room_summary="Deluxe room available",
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"place": "Hangzhou"},
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={"hotelName": "West Lake Hotel"},
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
-    request = sample_request()
-    report = sample_report()
-    report.overview.trip_days = 99
-    report.accommodations = [verified_accommodation()]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(stayNights=2),
-                    payload={"hotels": [{"name": "West Lake Hotel"}]},
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload={
-                        "price": "CNY 350 including tax",
-                        "rooms": ["Deluxe room available"],
-                        "cancellationPolicy": "Free cancellation before 18:00",
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        request,
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_verified_accommodation_with_all_detail_summaries_empty():
-    report = sample_report()
-    summaries = {
-        "price_summary": "",
-        "room_summary": "",
-        "cancellation_note": "",
     }
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            **summaries,
-        )
-    ]
 
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=matching_hotel_search_args(),
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
+    with pytest.raises(RuntimeError, match="search_hotel_candidates"):
+        validate_live_hotel_evidence(output, sample_request(), report)
 
 
-@pytest.mark.parametrize(
-    ("summary_field", "fabricated_summary", "detail_payload"),
-    [
-        ("price_summary", "CNY 999 fabricated", {"price": "CNY 350"}),
-        ("room_summary", "Penthouse fabricated", {"rooms": ["Deluxe room"]}),
-        (
-            "cancellation_note",
-            "Free cancellation until arrival",
-            {"cancellationPolicy": "Non-refundable"},
-        ),
-    ],
-)
-def test_live_hotel_evidence_rejects_fabricated_detail_summaries(
-    summary_field, fabricated_summary, detail_payload
-):
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            **{summary_field: fabricated_summary},
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=matching_hotel_search_args(),
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload=detail_payload,
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-@pytest.mark.parametrize(
-    ("summary_field", "summary", "detail_payload"),
-    [
-        ("price_summary", "price", {"price": "CNY 350"}),
-        ("room_summary", "room", {"room": "Deluxe"}),
-        ("cancellation_note", "policy", {"cancellationPolicy": "Non-refundable"}),
-    ],
-)
-def test_live_hotel_evidence_rejects_detail_summaries_found_only_in_property_names(
-    summary_field, summary, detail_payload
-):
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            **{summary_field: summary},
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=matching_hotel_search_args(),
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload=detail_payload,
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-@pytest.mark.parametrize(
-    ("summary_field", "summary", "detail_payload"),
-    [
-        ("price_summary", "CNY 350", {"price": "CNY 3500"}),
-        (
-            "cancellation_note",
-            "Refundable",
-            {"cancellationPolicy": "Non-refundable"},
-        ),
-    ],
-)
-def test_live_hotel_evidence_rejects_detail_summary_substring_matches(
-    summary_field, summary, detail_payload
-):
-    report = sample_report()
-    summaries = {
-        "price_summary": "CNY 350 including tax",
-        "room_summary": "Deluxe room available",
-        "cancellation_note": "Free cancellation before 18:00",
-    }
-    summaries[summary_field] = summary
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            **summaries,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=matching_hotel_search_args(),
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                            **detail_payload,
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room available",
-            cancellation_note="Free cancellation before 18:00",
-        )
-    ]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(),
-                    payload={"hotels": [{"name": "West Lake Hotel"}]},
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload={
-                        "price": "CNY 350 including tax",
-                        "rooms": ["Deluxe room available"],
-                        "cancellationPolicy": "Free cancellation before 18:00",
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_payload():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room available",
-            cancellation_note="",
-        )
-    ]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args=matching_hotel_search_args(),
-                    payload={"hotels": [{"name": "West Lake Hotel"}]},
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload={
-                        "price": "CNY 350 including tax",
-                        "rooms": ["Deluxe room available"],
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_populated_cancellation_note_absent_from_payload():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room available",
-            cancellation_note="Free cancellation before 18:00",
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=matching_hotel_search_args(),
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-@pytest.mark.parametrize(
-    "search_args",
-    [
-        {"place": "Nanjing"},
-        {"place": "Hangzhou", "checkInDate": "2026-08-11"},
-        {"place": "Hangzhou", "stayNights": 1},
-    ],
-)
-def test_live_hotel_evidence_rejects_search_evidence_for_a_different_request(search_args):
+def test_live_hotel_evidence_rejects_search_only_controlled_candidate():
     report = sample_report()
     report.accommodations = [verified_accommodation()]
+    payload = hotel_bundle_payload()
+    payload["candidates"][0]["evidence_level"] = "search_only"
 
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
+    with pytest.raises(RuntimeError, match="search_and_detail"):
         validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=search_args,
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                        bind_search_to_request=False,
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={"rooms": [{"name": "Deluxe room"}]},
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_place_mentioned_only_in_freeform_requirement():
-    request = sample_request()
-    request.freeform_requirements = "avoid Nanjing"
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={
-                            "place": "Nanjing",
-                            "checkInDate": "2026-08-10",
-                            "stayNights": 2,
-                        },
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                        bind_search_to_request=False,
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            request,
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_destination_prefix_match():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={
-                            "city": "Hangzhou-not-the-requested-city",
-                            "checkInDate": "2026-08-10",
-                            "stayNights": 2,
-                        },
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                        bind_search_to_request=False,
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-@pytest.mark.parametrize(
-    "search_args",
-    [
-        {"checkInDate": "2026-08-10", "stayNights": 2},
-        {"city": "Hangzhou", "stayNights": 2},
-        {"city": "Hangzhou", "checkInDate": "2026-08-10"},
-        {},
-    ],
-    ids=("omitted-place", "omitted-check-in", "omitted-stay-nights", "empty-args"),
-)
-def test_live_hotel_evidence_rejects_search_evidence_with_required_request_args_omitted(
-    search_args,
-):
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args=search_args,
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                        bind_search_to_request=False,
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={
-                            "price": "CNY 350 including tax",
-                            "rooms": ["Deluxe room available"],
-                            "cancellationPolicy": "Free cancellation before 18:00",
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room",
-            cancellation_note="Free cancellation before 18:00",
-        )
-    ]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args={"place": "Hangzhou"},
-                    payload=[
-                        {"type": "text", "text": "search metadata"},
-                        {
-                            "type": "text",
-                            "text": '{"results": [{"hotelName": "West Lake Hotel"}]}',
-                        },
-                    ],
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelName": "West Lake Hotel"},
-                    payload=[
-                        {"type": "text", "text": "detail metadata"},
-                        {
-                            "type": "text",
-                            "text": (
-                                '{"price": "CNY 350 including tax", '
-                                '"rooms": ["Deluxe room"], '
-                                '"cancellationPolicy": "Free cancellation before 18:00"}'
-                            ),
-                        },
-                    ],
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_search_only_evidence():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args={"city": "Hangzhou"},
-                    payload={"hotels": [{"name": "West Lake Hotel"}]},
-                )
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_detail_only_evidence():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": successful_hotel_messages(
-                "hotel_getHotelDetail",
-                args={"hotelName": "West Lake Hotel"},
-                payload={"rooms": [{"name": "Deluxe room"}]},
-                )
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_unrelated_search_with_matching_detail():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={"data": [{"name": "Unrelated Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={"rooms": [{"name": "Deluxe room"}]},
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_search_substring_match_in_description():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "name": "Lakeside Hotel",
-                                    "description": "Near West Lake Hotel",
-                                    "address": "West Lake Hotel Road",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={"rooms": [{"name": "Deluxe room"}]},
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="hotel-123",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room available",
-            cancellation_note="Free cancellation before 18:00",
-        )
-    ]
-
-    validate_live_hotel_evidence(
-        {
-            "messages": [
-                *successful_hotel_messages(
-                    "hotel_searchHotels",
-                    args={"city": "Hangzhou"},
-                    payload=[{"hotelId": "hotel-123", "name": "West Lake Hotel"}],
-                    call_id="hotel-search",
-                ),
-                *successful_hotel_messages(
-                    "hotel_getHotelDetail",
-                    args={"hotelId": "hotel-123"},
-                    payload={
-                        "hotelId": "hotel-123",
-                        "price": "CNY 350 including tax",
-                        "rooms": ["Deluxe room available"],
-                        "cancellationPolicy": "Free cancellation before 18:00",
-                    },
-                    call_id="hotel-detail",
-                ),
-            ]
-        },
-        sample_request(),
-        report,
-    )
-
-
-def test_live_hotel_evidence_rejects_matching_hotel_id_with_wrong_reported_name():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="Invented Hotel Name",
-            hotel_id="hotel-123",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_searchHotels"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload=[
-                            {"hotelId": "hotel-123", "name": "West Lake Hotel"}
-                        ],
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "hotel-123"},
-                        payload={
-                            "hotelId": "hotel-123",
-                            "hotelName": "West Lake Hotel",
-                            "rooms": [{"name": "Deluxe room"}],
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_same_name_detail_for_different_hotel_id():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="selected-1",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "hotelId": "selected-1",
-                                    "name": "West Lake Hotel",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "different-2", "hotelName": "West Lake Hotel"},
-                        payload={
-                            "hotelId": "different-2",
-                            "hotelName": "West Lake Hotel",
-                            "rooms": [{"name": "Deluxe room"}],
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_same_name_detail_for_search_candidate_id_when_report_id_is_omitted():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "hotelId": "selected-1",
-                                    "name": "West Lake Hotel",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "different-2", "hotelName": "West Lake Hotel"},
-                        payload={
-                            "hotelId": "different-2",
-                            "hotelName": "West Lake Hotel",
-                            "rooms": [{"name": "Deluxe room"}],
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_detail_that_precedes_matching_search():
-    report = sample_report()
-    report.accommodations = [verified_accommodation()]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelName": "West Lake Hotel"},
-                        payload={"rooms": [{"name": "Deluxe room"}]},
-                        call_id="hotel-detail",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={"hotels": [{"name": "West Lake Hotel"}]},
-                        call_id="hotel-search",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_mismatched_hotel_id_in_detail_payload():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="selected-1",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "hotelId": "selected-1",
-                                    "name": "West Lake Hotel",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "selected-1"},
-                        payload={
-                            "hotelId": "different-2",
-                            "hotelName": "West Lake Hotel",
-                            "rooms": [{"name": "Deluxe room"}],
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-@pytest.mark.parametrize(
-    ("search_candidate", "detail_args", "detail_payload", "missing_phase"),
-    [
-        (
-            {
-                "hotelId": "selected-1",
-                "id": "different-2",
-                "name": "West Lake Hotel",
-            },
-            {"hotelId": "selected-1"},
-            {"hotelId": "selected-1"},
-            "hotel_searchHotels",
-        ),
-        (
-            {
-                "hotelId": "selected-1",
-                "name": "West Lake Hotel",
-                "hotelName": "Other Hotel",
-            },
-            {"hotelId": "selected-1"},
-            {"hotelId": "selected-1"},
-            "hotel_searchHotels",
-        ),
-        (
-            {"hotelId": "selected-1", "name": "West Lake Hotel"},
-            {"hotelId": "selected-1", "id": "different-2"},
-            {"hotelId": "selected-1"},
-            "hotel_getHotelDetail",
-        ),
-        (
-            {"hotelId": "selected-1", "name": "West Lake Hotel"},
-            {"hotelId": "selected-1"},
-            {
-                "hotelId": "selected-1",
-                "hotel_name": "West Lake Hotel",
-                "name": "Other Hotel",
-            },
-            "hotel_getHotelDetail",
-        ),
-    ],
-)
-def test_live_hotel_evidence_rejects_conflicting_identity_aliases(
-    search_candidate, detail_args, detail_payload, missing_phase
-):
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="selected-1",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match=missing_phase):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={"hotels": [search_candidate]},
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args=detail_args,
-                        payload=detail_payload,
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_nested_wrong_detail_name_for_canonical_hotel():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="selected-1",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "hotelId": "selected-1",
-                                    "name": "West Lake Hotel",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "selected-1"},
-                        payload={
-                            "hotelId": "selected-1",
-                            "data": {"hotelName": "Other Hotel"},
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
-            sample_request(),
-            report,
-        )
-
-
-def test_live_hotel_evidence_rejects_deeply_nested_wrong_detail_name():
-    report = sample_report()
-    report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            hotel_id="selected-1",
-            reason="Live option",
-            realtime_verified=True,
-        )
-    ]
-
-    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
-        validate_live_hotel_evidence(
-            {
-                "messages": [
-                    *successful_hotel_messages(
-                        "hotel_searchHotels",
-                        args={"city": "Hangzhou"},
-                        payload={
-                            "hotels": [
-                                {
-                                    "hotelId": "selected-1",
-                                    "name": "West Lake Hotel",
-                                }
-                            ]
-                        },
-                        call_id="hotel-search",
-                    ),
-                    *successful_hotel_messages(
-                        "hotel_getHotelDetail",
-                        args={"hotelId": "selected-1"},
-                        payload={
-                            "hotelId": "selected-1",
-                            "data": {"hotel": {"hotelName": "Other Hotel"}},
-                        },
-                        call_id="hotel-detail",
-                    ),
-                ]
-            },
+            {"messages": successful_tool_messages("search_hotel_candidates", payload)},
             sample_request(),
             report,
         )
@@ -1628,7 +394,7 @@ def test_live_hotel_evidence_rejects_verified_accommodation_without_successful_h
     report = sample_report()
     report.accommodations = [verified_accommodation()]
 
-    with pytest.raises(RuntimeError, match="successful hotel MCP evidence"):
+    with pytest.raises(RuntimeError, match="search_hotel_candidates"):
         validate_live_hotel_evidence({"messages": []}, sample_request(), report)
 
 
@@ -1651,6 +417,44 @@ def test_mark_live_hotel_required_tracks_agents_without_assignable_attributes():
     assert agent_requires_live_hotel(agent) is False
 
 
+def test_run_agent_with_repair_repairs_missing_required_evidence_on_first_output():
+    calls = []
+    report = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append((payload, config))
+            return {
+                "structured_response": report,
+                "messages": (
+                    required_tool_messages(include_train=False)
+                    if len(calls) == 1
+                    else successful_required_evidence_messages()
+                ),
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert returned is report
+    assert len(calls) == 2
+
+
+def test_run_agent_with_repair_raises_clear_error_after_repaired_required_evidence_failure():
+    report = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": required_tool_messages(include_hotel=False),
+            }
+
+    with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+
 def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_evidence_attempts():
     first_report = sample_report()
     first_report.accommodations = [verified_accommodation(), verified_accommodation()]
@@ -1664,78 +468,24 @@ def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_
         def invoke(self, payload, config=None):
             calls.append(payload)
             return {
-                "structured_response": (
-                    first_report if len(calls) == 1 else repaired_report
-                ),
-                "messages": [
-                    {"type": "tool_call", "name": "get_weather_context"},
-                    {"type": "tool_call", "name": "get_transport_context"},
-                    {"type": "tool_call", "name": "search_baidu_places"},
-                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-                ],
+                "structured_response": first_report if len(calls) == 1 else repaired_report,
+                "messages": required_tool_messages(),
             }
 
     returned = run_agent_with_repair(
         FakeAgent(), sample_request(), lambda stage, message: None
     )
 
-    accommodation = returned.accommodations[0]
     assert len(calls) == 2
     assert all(
         not accommodation.realtime_verified
         for accommodation in returned.accommodations
     )
-    assert accommodation.realtime_verified is False
-    assert accommodation.hotel_id == ""
-    assert accommodation.price_summary == ""
-    assert accommodation.room_summary == ""
-    assert accommodation.cancellation_note == ""
-    assert accommodation.name == "Hangzhou accommodation guidance"
-    assert "not verified" in accommodation.reason
-
-
-def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evidence():
-    first_report = sample_report()
-    first_report.accommodations = [verified_accommodation()]
-    repaired_report = sample_report()
-    supported = verified_accommodation()
-    unsupported = AccommodationOption(
-        name="Unsupported Hotel",
-        reason="Live option",
-        realtime_verified=True,
-        price_summary="CNY 500 including tax",
-        room_summary="Standard room available",
-        cancellation_note="Non-refundable",
-    )
-    repaired_report.accommodations = [supported, unsupported]
-    calls = []
-
-    class FakeAgent:
-        def invoke(self, payload, config=None):
-            calls.append(payload)
-            return {
-                "structured_response": (
-                    first_report if len(calls) == 1 else repaired_report
-                ),
-                "messages": matching_hotel_evidence_messages() if len(calls) == 2 else [],
-            }
-
-    returned = run_agent_with_repair(
-        FakeAgent(), sample_request(), lambda stage, message: None
-    )
-
-    assert len(calls) == 2
-    assert returned.accommodations[0].realtime_verified is True
-    assert returned.accommodations[0].name == "West Lake Hotel"
-    assert returned.accommodations[0].price_summary == "CNY 350 including tax"
-    assert returned.accommodations[0].room_summary == "Deluxe room available"
-    assert returned.accommodations[0].cancellation_note == "Free cancellation before 18:00"
-    assert returned.accommodations[1].realtime_verified is False
-    assert returned.accommodations[1].name == "Hangzhou accommodation guidance"
-    assert returned.accommodations[1].hotel_id == ""
-    assert returned.accommodations[1].price_summary == ""
-    assert returned.accommodations[1].room_summary == ""
-    assert returned.accommodations[1].cancellation_note == ""
+    assert returned.accommodations[0].name == "Hangzhou accommodation guidance"
+    assert returned.accommodations[0].hotel_id == ""
+    assert returned.accommodations[0].price_summary == ""
+    assert returned.accommodations[0].room_summary == ""
+    assert returned.accommodations[0].cancellation_note == ""
 
 
 def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodation_without_evidence():
@@ -1756,12 +506,7 @@ def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodatio
         def invoke(self, payload, config=None):
             return {
                 "structured_response": report,
-                "messages": [
-                    {"type": "tool_call", "name": "get_weather_context"},
-                    {"type": "tool_call", "name": "get_transport_context"},
-                    {"type": "tool_call", "name": "search_baidu_places"},
-                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-                ],
+                "messages": required_tool_messages(),
             }
 
     returned = run_agent_with_repair(
@@ -1776,7 +521,7 @@ def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodatio
     assert accommodation.cancellation_note == ""
 
 
-def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call():
+def test_run_agent_with_repair_preserves_verified_wrapper_hotel_candidate():
     first_report = sample_report()
     first_report.accommodations = [verified_accommodation()]
     repaired_report = sample_report()
@@ -1787,79 +532,16 @@ def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call()
         def invoke(self, payload, config=None):
             calls.append(payload)
             return {
-                "structured_response": (
-                    first_report if len(calls) == 1 else repaired_report
-                ),
+                "structured_response": first_report if len(calls) == 1 else repaired_report,
                 "messages": (
                     [
-                        *successful_hotel_messages(
-                            "hotel_searchHotels",
-                            args=matching_hotel_search_args(),
-                            payload={"hotels": [{"name": "West Lake Hotel"}]},
-                            call_id="hotel-search",
+                        *required_tool_messages(),
+                        *successful_tool_messages(
+                            "search_hotel_candidates", hotel_bundle_payload()
                         ),
-                        {
-                            "type": "tool",
-                            "name": "hotel_getHotelDetail",
-                            "tool_call_id": "hotel-detail",
-                            "status": "success",
-                            "content": {
-                                "price": "CNY 350 including tax",
-                                "rooms": ["Deluxe room available"],
-                                "cancellationPolicy": "Free cancellation before 18:00",
-                            },
-                        },
-                        {
-                            "tool_calls": [
-                                {
-                                    "id": "hotel-detail",
-                                    "name": "hotel_getHotelDetail",
-                                    "args": {"hotelName": "West Lake Hotel"},
-                                }
-                            ]
-                        },
                     ]
                     if len(calls) == 2
-                    else []
-                ),
-            }
-
-    returned = run_agent_with_repair(
-        FakeAgent(), sample_request(), lambda stage, message: None
-    )
-
-    assert len(calls) == 2
-    assert returned.accommodations[0].realtime_verified is False
-    assert returned.accommodations[0].name == "Hangzhou accommodation guidance"
-
-
-def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
-    first_report = sample_report()
-    first_report.accommodations = [verified_accommodation()]
-    repaired_report = sample_report()
-    repaired_report.accommodations = [
-        AccommodationOption(
-            name="West Lake Hotel",
-            reason="Live option",
-            realtime_verified=True,
-            price_summary="CNY 350 including tax",
-            room_summary="Deluxe room available",
-            cancellation_note="",
-        )
-    ]
-    calls = []
-
-    class FakeAgent:
-        def invoke(self, payload, config=None):
-            calls.append(payload)
-            return {
-                "structured_response": (
-                    first_report if len(calls) == 1 else repaired_report
-                ),
-                "messages": (
-                    matching_hotel_evidence_messages()
-                    if len(calls) == 2
-                    else []
+                    else required_tool_messages()
                 ),
             }
 
@@ -1870,291 +552,20 @@ def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
     assert len(calls) == 2
     assert returned.accommodations[0].realtime_verified is True
     assert returned.accommodations[0].price_summary == "CNY 350 including tax"
-    assert returned.accommodations[0].room_summary == "Deluxe room available"
-    assert returned.accommodations[0].cancellation_note == ""
 
 
-def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
+def test_run_agent_with_repair_validates_required_evidence_before_accepting_first_output():
     report = sample_report()
-    report.transport = [
-        verified_transport_option("outbound", "G123"),
-        verified_transport_option("return", "G456"),
-    ]
-    output = {
-        "messages": live_ticket_messages() + successful_price_messages("G123", "G456")
-    }
-
-    validate_live_transport_evidence(output, sample_request(), report)
-
-
-def test_live_transport_evidence_accepts_mcp_train_date_argument():
-    request = sample_request()
-    report = sample_report()
-    report.transport = [
-        verified_transport_option("outbound", "G123"),
-        verified_transport_option("return", "G456"),
-    ]
-    output = {
-        "messages": [
-            {
-                "tool_calls": [
-                    {
-                        "id": "outbound-ticket",
-                        "name": "12306_query-tickets",
-                        "args": {
-                            "from_station": request.departure_city,
-                            "to_station": request.destination_city,
-                            "train_date": request.departure_date.isoformat(),
-                        },
-                    }
-                ]
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "outbound-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            {
-                "tool_calls": [
-                    {
-                        "id": "return-ticket",
-                        "name": "12306_query-tickets",
-                        "args": {
-                            "from_station": request.destination_city,
-                            "to_station": request.departure_city,
-                            "train_date": request.return_date.isoformat(),
-                        },
-                    }
-                ]
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "return-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            *successful_price_messages("G123", "G456"),
-        ]
-    }
-
-    validate_live_transport_evidence(output, request, report)
-
-
-def test_live_transport_evidence_accepts_city_station_mcp_arguments():
-    request = sample_request()
-    request.departure_city = "上海"
-    request.destination_city = "杭州"
-    report = sample_report()
-    report.transport = [
-        verified_transport_option("outbound", "G123"),
-        verified_transport_option("return", "G456"),
-    ]
-    output = {
-        "messages": [
-            {
-                "tool_calls": [
-                    {
-                        "id": "outbound-ticket",
-                        "name": "12306_query-tickets",
-                        "args": {
-                            "from_station": "上海虹桥",
-                            "to_station": "杭州东",
-                            "train_date": request.departure_date.isoformat(),
-                        },
-                    }
-                ]
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "outbound-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            {
-                "tool_calls": [
-                    {
-                        "id": "return-ticket",
-                        "name": "12306_query-tickets",
-                        "args": {
-                            "from_station": "杭州东",
-                            "to_station": "上海虹桥",
-                            "train_date": request.return_date.isoformat(),
-                        },
-                    }
-                ]
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "return-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            *successful_price_messages("G123", "G456"),
-        ]
-    }
-
-    validate_live_transport_evidence(output, request, report)
-
-
-def test_live_transport_evidence_accepts_json_string_tool_arguments():
-    request = sample_request()
-    report = sample_report()
-    report.transport = [
-        verified_transport_option("outbound", "G123"),
-        verified_transport_option("return", "G456"),
-    ]
-    output = {
-        "messages": [
-            {
-                "additional_kwargs": {
-                    "tool_calls": [
-                        {
-                            "id": "outbound-ticket",
-                            "function": {
-                                "name": "12306_query-tickets",
-                                "arguments": (
-                                    f'{{"from_station":"{request.departure_city}",'
-                                    f'"to_station":"{request.destination_city}",'
-                                    f'"train_date":"{request.departure_date.isoformat()}"}}'
-                                ),
-                            },
-                        }
-                    ]
-                }
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "outbound-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            {
-                "additional_kwargs": {
-                    "tool_calls": [
-                        {
-                            "id": "return-ticket",
-                            "function": {
-                                "name": "12306_query-tickets",
-                                "arguments": (
-                                    f'{{"from_station":"{request.destination_city}",'
-                                    f'"to_station":"{request.departure_city}",'
-                                    f'"train_date":"{request.return_date.isoformat()}"}}'
-                                ),
-                            },
-                        }
-                    ]
-                }
-            },
-            {
-                "type": "tool",
-                "name": "12306_query-tickets",
-                "tool_call_id": "return-ticket",
-                "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
-            },
-            *successful_price_messages("G123", "G456"),
-        ]
-    }
-
-    validate_live_transport_evidence(output, request, report)
-
-
-def test_live_transport_evidence_rejects_one_direction_only():
-    report = sample_report()
-    report.transport = [verified_transport_option("outbound", "G123")]
-    output = {"messages": live_ticket_messages(include_return=False) + successful_price_messages("G123")}
-
-    with pytest.raises(RuntimeError, match="outbound=True, return=False"):
-        validate_live_transport_evidence(output, sample_request(), report)
-
-
-@pytest.mark.parametrize(
-    ("ticket_status", "ticket_content"),
-    [("error", {"error": "unavailable"}), ("success", [])],
-)
-def test_live_transport_evidence_rejects_failed_or_empty_ticket_results(ticket_status, ticket_content):
-    report = sample_report()
-    report.transport = [verified_transport_option("outbound", "G123")]
-    output = {
-        "messages": live_ticket_messages(
-            ticket_status=ticket_status, ticket_content=ticket_content
-        )
-        + successful_price_messages("G123")
-    }
-
-    with pytest.raises(RuntimeError, match="successful 12306 ticket evidence"):
-        validate_live_transport_evidence(output, sample_request(), report)
-
-
-def test_live_transport_evidence_rejects_verified_candidate_without_matching_price_lookup():
-    report = sample_report()
-    report.transport = [verified_transport_option("outbound", "G123")]
-
-    with pytest.raises(RuntimeError, match="G123"):
-        validate_live_transport_evidence(
-            {"messages": live_ticket_messages()}, sample_request(), report
-        )
-
-
-def test_live_transport_evidence_accepts_non_verified_transport_fallback():
-    report = sample_report()
-    fallback = verified_transport_option("outbound", "G123")
-    fallback.realtime_verified = False
-    report.transport = [fallback]
-
-    validate_live_transport_evidence({"messages": []}, sample_request(), report)
-
-
-def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
-    report = sample_report()
-    fallback = verified_transport_option("outbound", "G123")
-    fallback.realtime_verified = True
-    report.transport = [fallback]
-
-    class FakeAgent:
-        requires_live_transport_evidence = True
-
-        def invoke(self, payload, config=None):
-            return {
-                "structured_response": report,
-                "messages": [
-                    {"type": "tool_call", "name": "get_weather_context"},
-                    {"type": "tool_call", "name": "get_transport_context"},
-                    {"type": "tool_call", "name": "search_baidu_places"},
-                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-                ],
-            }
-
-    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
-
-    assert returned is report
-    assert returned.transport[0].realtime_verified is True
-
-
-def test_run_agent_with_repair_returns_valid_report_when_evidence_is_incomplete():
-    report = sample_report()
-    calls = []
 
     class FakeAgent:
         def invoke(self, payload, config=None):
-            calls.append(payload)
             return {
                 "structured_response": report,
-                "messages": [{"type": "tool_call", "name": "get_weather_context"}],
+                "messages": required_tool_messages(include_train=False),
             }
 
-    returned = run_agent_with_repair(
-        FakeAgent(), sample_request(), lambda stage, message: None
-    )
-
-    assert returned is report
-    assert len(calls) == 1
+    with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
+        run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
 
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():
@@ -2168,12 +579,7 @@ def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output()
                 return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
             return {
                 "structured_response": report,
-                "messages": [
-                    {"type": "tool_call", "name": "get_weather_context"},
-                    {"type": "tool_call", "name": "get_transport_context"},
-                    {"type": "tool_call", "name": "search_baidu_places"},
-                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-                ],
+                "messages": successful_required_evidence_messages(),
             }
 
     stages = []
