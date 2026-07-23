@@ -101,6 +101,46 @@ class AccommodationOption(BaseModel):
     cancellation_note: str = ""
 
 
+class TrainCandidateBundle(BaseModel):
+    outbound: list[TransportOption] = Field(default_factory=list, max_length=3)
+    return_: list[TransportOption] = Field(
+        default_factory=list,
+        max_length=3,
+        alias="return",
+        serialization_alias="return",
+    )
+    evidence_status: Literal["available", "partial", "unavailable"]
+    message: str = ""
+
+    model_config = {"populate_by_name": True}
+
+    @field_validator("outbound", "return_", mode="before")
+    @classmethod
+    def limit_train_candidates(cls, value: list[TransportOption]) -> list[TransportOption]:
+        return value[:3]
+
+
+class HotelCandidateOption(AccommodationOption):
+    evidence_level: Literal[
+        "search_only",
+        "search_and_detail",
+        "unavailable_fallback",
+    ] = "search_only"
+
+
+class HotelCandidateBundle(BaseModel):
+    candidates: list[HotelCandidateOption] = Field(default_factory=list, max_length=6)
+    evidence_status: Literal["available", "partial", "unavailable"]
+    message: str = ""
+
+    @field_validator("candidates", mode="before")
+    @classmethod
+    def limit_hotel_candidates(
+        cls, value: list[HotelCandidateOption]
+    ) -> list[HotelCandidateOption]:
+        return value[:6]
+
+
 class DayPlan(BaseModel):
     day: int = Field(ge=1)
     date: str
