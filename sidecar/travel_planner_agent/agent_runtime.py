@@ -79,7 +79,11 @@ class ToolResultEvidence:
 
 
 def build_agent_user_message(request: PlanRequest) -> str:
-    preferences = ", ".join(request.preference_tags) if request.preference_tags else "none"
+    preferences = (
+        ", ".join(request.preference_tags)
+        if request.preference_tags
+        else "未提供偏好，按常规休闲出行节奏安排"
+    )
     freeform = request.freeform_requirements.strip() or "none"
     return "\n".join(
         [

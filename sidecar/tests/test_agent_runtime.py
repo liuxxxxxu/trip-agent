@@ -216,6 +216,15 @@ def test_build_agent_user_message_contains_structured_request_fields():
     assert "return_departure_time_end: 19:00" in message
 
 
+def test_build_agent_user_message_uses_neutral_summary_for_empty_preferences():
+    request = sample_request().model_copy(update={"preference_tags": []})
+
+    message = build_agent_user_message(request)
+
+    assert "未提供偏好，按常规休闲出行节奏安排" in message
+    assert "preference_tags: 未提供偏好，按常规休闲出行节奏安排" in message
+
+
 def test_extract_plan_report_accepts_langchain_structured_response():
     report = sample_report()
 
@@ -227,6 +236,21 @@ def test_extract_plan_report_accepts_plan_report_instance():
     report = sample_report()
 
     assert extract_plan_report(report) is report
+
+
+def test_travel_butler_system_prompt_requires_six_hotels_and_attraction_details():
+    from pathlib import Path
+
+    prompt_text = (
+        Path(__file__).resolve().parents[1]
+        / "travel_planner_agent"
+        / "agent_factory.py"
+    ).read_text(encoding="utf-8")
+
+    assert "6 组住宿推荐" in prompt_text
+    assert "location_note" in prompt_text
+    assert "attractions" in prompt_text
+    assert "reason" in prompt_text
 
 
 def test_extract_plan_report_accepts_assistant_message_json_content():
