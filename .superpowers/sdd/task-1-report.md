@@ -1,19 +1,9 @@
 # Task 1 Report
 
-## Status
-Completed.
+Implemented the review fix in `sidecar/travel_planner_agent/agent_runtime.py` by keeping the existing `preference_tags` line and adding a separate `preference_instruction` line for both empty and non-empty preferences.
 
-## Changes
-- Tightened `TRAVEL_BUTLER_SYSTEM_PROMPT` so empty `preference_tags` yield a neutral Chinese `preference_fit`, accommodations target six recommendations, and attractions must include both `location_note` and `reason`.
-- Updated `build_agent_user_message(request)` to emit a neutral Chinese summary when `preference_tags` is empty instead of `none`.
-- Added focused tests for the empty-preference message path and the system prompt constraints.
+Updated `sidecar/tests/test_agent_runtime.py` with focused assertions that cover both branches of `build_agent_user_message(request)` and keep the prompt-detail regression check in place.
 
-## Tests
-- `pytest sidecar/tests/test_agent_runtime.py -q`
-- Result: `36 passed`
+Verification: `python -m pytest sidecar/tests/test_agent_runtime.py -q` -> `36 passed`
 
-## Commit
-- Pending at report write time.
-
-## Concerns
-- The system prompt still relies on the model following instructions for hotel and attraction richness; the new tests lock the prompt text, but they do not validate live model output.
+Concern: the runtime now tells the model exactly what to do, but the final report quality still depends on the model following the updated instruction.

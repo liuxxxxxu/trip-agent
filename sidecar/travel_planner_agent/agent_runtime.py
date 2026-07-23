@@ -84,6 +84,11 @@ def build_agent_user_message(request: PlanRequest) -> str:
         if request.preference_tags
         else "未提供偏好，按常规休闲出行节奏安排"
     )
+    preference_instruction = (
+        "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
+        if not request.preference_tags
+        else "preference_instruction: use the provided preference tags naturally"
+    )
     freeform = request.freeform_requirements.strip() or "none"
     return "\n".join(
         [
@@ -99,10 +104,10 @@ def build_agent_user_message(request: PlanRequest) -> str:
             f"budget_min: {request.budget_min}",
             f"budget_max: {request.budget_max}",
             f"preference_tags: {preferences}",
+            preference_instruction,
             f"freeform_requirements: {freeform}",
         ]
     )
-
 
 def extract_plan_report(agent_output: object) -> PlanReport:
     if isinstance(agent_output, PlanReport):
