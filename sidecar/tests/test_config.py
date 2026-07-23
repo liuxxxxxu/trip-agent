@@ -73,6 +73,18 @@ def test_loads_app_owned_config_from_the_rust_supplied_path(tmp_path, monkeypatc
     assert has_real_api_configuration() is True
 
 
+def test_loads_app_owned_config_with_utf8_bom(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        "\ufeff" + json.dumps({"llm_model_name": "openai:GLM-4.7-Flash"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TRAVEL_PLANNER_CONFIG_PATH", str(config_path))
+
+    assert load_app_config() == {"llm_model_name": "openai:GLM-4.7-Flash"}
+    assert load_service_config().llm_model == "openai:GLM-4.7-Flash"
+
+
 def test_loads_desktop_model_and_embedding_config_aliases(tmp_path, monkeypatch):
     config_path = tmp_path / "config.json"
     config_path.write_text(

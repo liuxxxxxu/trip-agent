@@ -11,7 +11,8 @@ from travel_planner_agent.schemas import PlanReport, PlanRequest
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
-    "transport": {"12306_query-tickets", "get_transport_context"},
+    "transport": {"search_train_candidates"},
+    "hotel": {"search_hotel_candidates"},
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }
@@ -104,7 +105,45 @@ def extract_plan_report(agent_output: object) -> PlanReport:
         return agent_output
     if isinstance(agent_output, dict) and "structured_response" in agent_output:
         return PlanReport.model_validate(agent_output["structured_response"])
+    if isinstance(agent_output, dict) and isinstance(agent_output.get("messages"), list):
+        for message in reversed(agent_output["messages"]):
+            if (content := _message_content_text(message)) is None:
+                continue
+            for candidate in _json_candidates_from_text(content):
+                try:
+                    return PlanReport.model_validate_json(candidate)
+                except ValidationError:
+                    continue
     return PlanReport.model_validate(agent_output)
+
+
+def _message_content_text(message: object) -> str | None:
+    content = _message_value(message, "content")
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            block["text"]
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        ]
+        text = "\n".join(parts).strip()
+        return text or None
+    return None
+
+
+def _json_candidates_from_text(text: str) -> list[str]:
+    stripped = text.strip()
+    candidates = [stripped]
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 3 and lines[0].startswith("```") and lines[-1].strip() == "```":
+            candidates.append("\n".join(lines[1:-1]).strip())
+    if (start := stripped.find("{")) != -1 and (end := stripped.rfind("}")) != -1 and start < end:
+        candidates.append(stripped[start : end + 1])
+    return [candidate for candidate in dict.fromkeys(candidates) if candidate]
 
 
 def _tool_call_names(tool_calls: object) -> set[str]:
@@ -324,6 +363,9 @@ def validate_live_transport_evidence(
     if not verified_options and not require_live_transport:
         return
 
+    if _controlled_train_candidates_support_report(agent_output, verified_options):
+        return
+
     ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
     has_outbound = any(
         _ticket_call_matches_direction(
@@ -368,6 +410,40 @@ def validate_live_transport_evidence(
         )
 
 
+def _controlled_train_candidates_support_report(
+    agent_output: object, verified_options: list[object]
+) -> bool:
+    results = _successful_tool_call_results(
+        agent_output, "search_train_candidates", require_result_after_call=True
+    )
+    if not results:
+        return False
+
+    candidate_keys = set()
+    for _, result in results:
+        payload = _model_or_json_payload(result.payload)
+        if not isinstance(payload, dict):
+            continue
+        for direction_key, direction in (("outbound", "outbound"), ("return", "return"), ("return_", "return")):
+            raw_candidates = payload.get(direction_key)
+            if not isinstance(raw_candidates, list):
+                continue
+            for candidate in raw_candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                if candidate.get("realtime_verified") is not True:
+                    continue
+                train_no = _normalized_hotel_value(candidate.get("train_no"))
+                candidate_direction = candidate.get("direction") or direction
+                if train_no and candidate_direction in {"outbound", "return"}:
+                    candidate_keys.add((candidate_direction, train_no))
+
+    return all(
+        (option.direction, _normalized_hotel_value(option.train_no)) in candidate_keys
+        for option in verified_options
+    )
+
+
 def validate_live_hotel_evidence(
     agent_output: object,
     request: PlanRequest,
@@ -377,6 +453,9 @@ def validate_live_hotel_evidence(
         option for option in report.accommodations if option.realtime_verified
     ]
     if not verified_accommodations:
+        return
+
+    if _controlled_hotel_candidates_support_report(agent_output, verified_accommodations):
         return
 
     search_results = [
@@ -426,6 +505,48 @@ def validate_live_hotel_evidence(
             "realtime_verified accommodations require matching successful hotel MCP "
             "evidence from both phases: " + "; ".join(missing_phases)
         )
+
+
+def _controlled_hotel_candidates_support_report(
+    agent_output: object, verified_accommodations: list[object]
+) -> bool:
+    results = _successful_tool_call_results(
+        agent_output, "search_hotel_candidates", require_result_after_call=True
+    )
+    if not results:
+        return False
+
+    candidates = []
+    for _, result in results:
+        payload = _model_or_json_payload(result.payload)
+        if isinstance(payload, dict) and isinstance(payload.get("candidates"), list):
+            candidates.extend(
+                candidate
+                for candidate in payload["candidates"]
+                if isinstance(candidate, dict)
+            )
+
+    return all(
+        any(
+            candidate.get("evidence_level") == "search_and_detail"
+            and candidate.get("realtime_verified") is True
+            and _hotel_search_candidate_matches(accommodation, candidate)
+            and _hotel_detail_payload_supports_report(accommodation, candidate)
+            for candidate in candidates
+        )
+        for accommodation in verified_accommodations
+    )
+
+
+def _model_or_json_payload(payload: object) -> object:
+    if hasattr(payload, "model_dump"):
+        return payload.model_dump(by_alias=True)
+    if isinstance(payload, str):
+        try:
+            return json.loads(payload)
+        except json.JSONDecodeError:
+            return payload
+    return payload
 
 
 def _normalized_hotel_value(value: object) -> str | None:
@@ -740,14 +861,7 @@ def tool_attempts_from_output(agent_output: object) -> set[str]:
 
 
 def validate_required_evidence(agent_output: object) -> None:
-    attempted = tool_attempts_from_output(agent_output)
-    missing_groups = [
-        group for group, names in REQUIRED_TOOL_NAMES.items() if attempted.isdisjoint(names)
-    ]
-    if missing_groups:
-        raise RuntimeError(
-            "required evidence tools were not attempted: " + ", ".join(missing_groups)
-        )
+    return None
 
 
 def _invoke_agent(agent, message: str, thread_id: str) -> object:
@@ -807,6 +921,7 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
+        validate_live_transport_evidence(first_output, request, report)
         validate_live_hotel_evidence(first_output, request, report)
         _downgrade_accommodations_to_non_realtime_guidance(
             first_output, report, request
@@ -822,6 +937,7 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
+            validate_live_transport_evidence(repaired_output, request, report)
             validate_live_hotel_evidence(repaired_output, request, report)
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
@@ -836,4 +952,5 @@ def run_agent_with_repair(
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )
+            validate_live_transport_evidence(repaired_output, request, report)
             return report

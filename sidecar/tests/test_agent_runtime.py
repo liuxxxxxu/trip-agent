@@ -86,6 +86,58 @@ def test_extract_plan_report_accepts_langchain_structured_response():
     assert extract_plan_report({"structured_response": report.model_dump()}) == report
 
 
+def test_extract_plan_report_accepts_assistant_json_content_when_response_format_is_none():
+    report = sample_report()
+
+    extracted = extract_plan_report(
+        {
+            "messages": [
+                {"role": "user", "content": "Generate a PlanReport."},
+                {
+                    "role": "assistant",
+                    "content": report.model_dump_json(),
+                },
+            ]
+        }
+    )
+
+    assert extracted == report
+
+
+def test_extract_plan_report_accepts_fenced_assistant_json_content():
+    report = sample_report()
+
+    extracted = extract_plan_report(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": f"```json\n{report.model_dump_json()}\n```",
+                },
+            ]
+        }
+    )
+
+    assert extracted == report
+
+
+def test_extract_plan_report_accepts_assistant_json_with_surrounding_text():
+    report = sample_report()
+
+    extracted = extract_plan_report(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": f"Here is the repaired PlanReport:\n{report.model_dump_json()}",
+                },
+            ]
+        }
+    )
+
+    assert extracted == report
+
+
 def test_validate_required_evidence_accepts_required_tool_calls():
     output = {
         "messages": [
@@ -112,11 +164,10 @@ def test_validate_required_evidence_accepts_direct_12306_ticket_call_for_transpo
     validate_required_evidence(output)
 
 
-def test_validate_required_evidence_rejects_missing_tool_calls():
+def test_validate_required_evidence_allows_missing_tool_calls_for_autonomous_agents():
     output = {"messages": [{"type": "tool_call", "name": "get_weather_context"}]}
 
-    with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
-        validate_required_evidence(output)
+    validate_required_evidence(output)
 
 
 class FakeMessage:
@@ -1867,6 +1918,112 @@ def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
     assert returned.accommodations[0].cancellation_note == ""
 
 
+def controlled_train_candidate_messages() -> list[dict[str, object]]:
+    return [
+        {
+            "tool_calls": [
+                {
+                    "id": "train-candidates",
+                    "name": "search_train_candidates",
+                    "args": {
+                        "departure_city": "Shanghai",
+                        "destination_city": "Hangzhou",
+                        "departure_date": "2026-08-10",
+                        "return_date": "2026-08-12",
+                    },
+                }
+            ]
+        },
+        {
+            "type": "tool",
+            "name": "search_train_candidates",
+            "tool_call_id": "train-candidates",
+            "status": "success",
+            "content": {
+                "outbound": [
+                    {
+                        "direction": "outbound",
+                        "train_no": "G123",
+                        "realtime_verified": True,
+                    }
+                ],
+                "return": [
+                    {
+                        "direction": "return",
+                        "train_no": "G456",
+                        "realtime_verified": True,
+                    }
+                ],
+                "evidence_status": "available",
+                "message": "ok",
+            },
+        },
+    ]
+
+
+def controlled_hotel_candidate_messages() -> list[dict[str, object]]:
+    return [
+        {
+            "tool_calls": [
+                {
+                    "id": "hotel-candidates",
+                    "name": "search_hotel_candidates",
+                    "args": {
+                        "destination_city": "Hangzhou",
+                        "check_in_date": "2026-08-10",
+                        "stay_nights": 2,
+                    },
+                }
+            ]
+        },
+        {
+            "type": "tool",
+            "name": "search_hotel_candidates",
+            "tool_call_id": "hotel-candidates",
+            "status": "success",
+            "content": {
+                "candidates": [
+                    {
+                        "name": "West Lake Hotel",
+                        "realtime_verified": True,
+                        "price_summary": "CNY 350 including tax",
+                        "room_summary": "Deluxe room available",
+                        "cancellation_note": "Free cancellation before 18:00",
+                        "evidence_level": "search_and_detail",
+                    }
+                ],
+                "evidence_status": "available",
+                "message": "ok",
+            },
+        },
+    ]
+
+
+def test_live_transport_evidence_accepts_controlled_train_candidate_bundle():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+
+    validate_live_transport_evidence(
+        {"messages": controlled_train_candidate_messages()},
+        sample_request(),
+        report,
+    )
+
+
+def test_live_hotel_evidence_accepts_controlled_hotel_candidate_bundle():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {"messages": controlled_hotel_candidate_messages()},
+        sample_request(),
+        report,
+    )
+
+
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
     report = sample_report()
     report.transport = [
@@ -2104,29 +2261,30 @@ def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
-def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
-    report = sample_report()
-    fallback = verified_transport_option("outbound", "G123")
-    fallback.realtime_verified = True
-    report.transport = [fallback]
+def test_run_agent_with_repair_repairs_transport_claims_without_evidence():
+    first_report = sample_report()
+    first_report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    repaired_report = sample_report()
+    repaired_report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    calls = []
 
     class FakeAgent:
-        requires_live_transport_evidence = True
-
         def invoke(self, payload, config=None):
+            calls.append(payload)
             return {
-                "structured_response": report,
-                "messages": [
-                    {"type": "tool_call", "name": "get_weather_context"},
-                    {"type": "tool_call", "name": "get_transport_context"},
-                    {"type": "tool_call", "name": "search_baidu_places"},
-                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-                ],
+                "structured_response": first_report if len(calls) == 1 else repaired_report,
+                "messages": controlled_train_candidate_messages() if len(calls) == 2 else [],
             }
 
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
-    assert returned is report
+    assert len(calls) == 2
     assert returned.transport[0].realtime_verified is True
 
 

@@ -50,6 +50,24 @@ mod tests {
         assert_eq!(merged.llm_api_key, "secret1234");
         assert_eq!(merged.llm_model_name, "updated-model");
     }
+
+    #[test]
+    fn loads_configuration_with_utf8_bom() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let mut config = config_template();
+        config.llm_model_name = "openai:GLM-4.7-Flash".to_owned();
+        std::fs::write(
+            &path,
+            format!("\u{feff}{}", serde_json::to_string(&config).unwrap()),
+        )
+        .unwrap();
+
+        assert_eq!(
+            load_config(&path).unwrap().llm_model_name,
+            "openai:GLM-4.7-Flash"
+        );
+    }
 }
 
 use crate::schema::AppConfig;
@@ -81,7 +99,8 @@ pub fn load_config(path: &Path) -> Result<AppConfig> {
     if !path.exists() {
         return Ok(config_template());
     }
-    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+    let raw = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(raw.trim_start_matches('\u{feff}'))?)
 }
 
 fn redact_secret(value: &str) -> String {

@@ -4,7 +4,7 @@
 
 **Goal:** Re-center the Python sidecar on a main `travel_butler_agent` that directly owns controlled aggregate tools for weather, train tickets, hotels, Baidu Map, and RAG, then returns a Pydantic-validated `PlanReport`.
 
-**Architecture:** Replace raw MCP exposure with legal, bounded wrapper tools. Middleware/runtime code records required tool attempts and validates realtime claims against wrapper evidence. The main agent outputs PlanReport-shaped JSON, which the runtime extracts, normalizes where needed, validates, and repairs once.
+**Architecture:** Replace raw MCP exposure with legal, bounded wrapper tools. The model chooses tools autonomously; prompts encourage tool use for realtime facts, and runtime validation rejects or repairs realtime claims that lack matching tool evidence. The main agent outputs PlanReport-shaped JSON, which the runtime extracts, normalizes where needed, validates, and repairs once.
 
 **Tech Stack:** Python 3, Pydantic, LangChain `create_agent`, `langchain_core.tools`, `langchain-mcp-adapters`, pytest, Rust/Tauri JSONL protocol, Vue report rendering.
 
@@ -21,6 +21,7 @@
 - Slow train or hotel providers degrade inside the wrapper tools without causing unbounded agent loops.
 - Final output validates as `PlanReport`.
 - Invalid final output receives one repair attempt.
+- Tool calls are not forced with `tool_choice=required`.
 - Tool evidence is required before any final report section claims realtime verification.
 - The Taian fixture is the primary smoke scenario for desktop/sidecar verification.
 
@@ -33,8 +34,8 @@
 - `sidecar/travel_planner_agent/tools/hotels.py`: new RollingGo aggregate tool, with bounded search/detail calls and normalized hotel candidates.
 - `sidecar/travel_planner_agent/tools/__init__.py`: expose the Agent-owned tool list: weather, train wrapper, hotel wrapper, Baidu Map, and RAG.
 - `sidecar/travel_planner_agent/rag/travel_guide.py`: clamp retrieval limit to 6.
-- `sidecar/travel_planner_agent/agent_factory.py`: stop passing raw MCP tools to `create_agent`, use wrapper tools, set `response_format=None`, and update the prompt to require controlled tools.
-- `sidecar/travel_planner_agent/agent_runtime.py`: update required tool names and evidence validation from raw MCP tool names to wrapper tool names, while keeping one repair attempt.
+- `sidecar/travel_planner_agent/agent_factory.py`: stop passing raw MCP tools to `create_agent`, use wrapper tools, set `response_format=None`, and update the prompt to prefer controlled tools without forcing them.
+- `sidecar/travel_planner_agent/agent_runtime.py`: validate realtime claims against controlled wrapper evidence and legacy traces where available, while keeping one repair attempt.
 - `sidecar/travel_planner_agent/agent_orchestrator.py`: remove post-generation deterministic live transport replacement; the Agent must call the wrapper itself.
 - `sidecar/tests/fixtures/generate_plan_taian.request.json`: primary Taian smoke fixture.
 - `sidecar/tests/test_controlled_train_tool.py`: wrapper behavior tests for 3 outbound + 3 return, fallback, and raw-name hiding.
@@ -688,7 +689,7 @@ mark_live_hotel_required(agent, True)
 
 Rewrite the prompt references so it names `search_train_candidates` and `search_hotel_candidates`, not raw provider tools.
 
-- [ ] **Step 6: Update required tool names**
+- [ ] **Step 6: Replace required-attempt policy with claim validation**
 
 In `agent_runtime.py`, change:
 
@@ -811,7 +812,7 @@ Make `extract_plan_report()` accept:
 - `{"structured_response": ...}`.
 - assistant message `content` containing JSON text.
 
-Then call `validate_required_evidence(first_output)` before accepting the first report. If required tool evidence is missing, repair once. Keep the existing clear error after failed repair.
+Then validate realtime claims before accepting the first report. Missing tool attempts are allowed when the report does not claim realtime verification; unsupported realtime claims trigger one repair attempt. Keep the existing clear error after failed repair.
 
 - [ ] **Step 4: Simplify orchestrator**
 

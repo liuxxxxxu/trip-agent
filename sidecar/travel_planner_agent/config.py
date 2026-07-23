@@ -68,7 +68,7 @@ def load_app_config(path: Path | None = None) -> dict[str, str]:
     if configured_path is None or not configured_path.is_file():
         return {}
     try:
-        raw = json.loads(configured_path.read_text(encoding="utf-8"))
+        raw = json.loads(configured_path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return {}
     if not isinstance(raw, dict):

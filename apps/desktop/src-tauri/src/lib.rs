@@ -9,8 +9,7 @@ pub mod sidecar_protocol;
 
 use app_paths::AppPaths;
 use config_manager::{
-    load_config as load_config_file, merge_redacted_config, redact_config,
-    save_config as save_config_file,
+    load_config as load_config_file, merge_redacted_config, save_config as save_config_file,
 };
 use history_store::{
     delete_history_report, history_title, list_history as list_history_files,
@@ -34,14 +33,12 @@ fn save_config(app: tauri::AppHandle, config: AppConfig) -> Result<AppConfig, St
     let existing = load_config_file(&path).map_err(|error| error.to_string())?;
     let merged = merge_redacted_config(&existing, &config);
     save_config_file(&path, &merged).map_err(|error| error.to_string())?;
-    Ok(redact_config(&merged))
+    Ok(merged)
 }
 
 #[tauri::command]
 fn load_config(app: tauri::AppHandle) -> Result<AppConfig, String> {
-    load_config_file(&app_paths(&app)?.config_file)
-        .map(|config| redact_config(&config))
-        .map_err(|error| error.to_string())
+    load_config_file(&app_paths(&app)?.config_file).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
