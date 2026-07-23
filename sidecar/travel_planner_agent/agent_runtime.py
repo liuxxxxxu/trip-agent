@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 from collections.abc import Callable
@@ -20,6 +20,7 @@ REQUIRED_TOOL_NAMES = {
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
 DEFAULT_EMPTY_PREFERENCE_FIT = "\u6309\u5e38\u89c4\u4f11\u95f2\u8282\u594f\u5b89\u6392\u884c\u7a0b\uff0c\u517c\u987e\u4ea4\u901a\u4fbf\u5229\u4e0e\u6e38\u89c8\u8212\u9002\u5ea6"
+TARGET_ACCOMMODATION_COUNT = 6
 PLACEHOLDER_PHRASES = (
     "No specific preferences; general leisure trip",
     "general leisure trip",
@@ -87,7 +88,7 @@ def build_agent_user_message(request: PlanRequest) -> str:
     preferences = (
         ", ".join(request.preference_tags)
         if request.preference_tags
-        else "未提供偏好，按常规休闲出行节奏安排行程"
+        else "常规休闲出行"
     )
     preference_instruction = (
         "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
@@ -128,7 +129,7 @@ def normalize_plan_report_for_display(
     if not request.preference_tags:
         report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT
 
-    report.accommodations = report.accommodations[:6]
+    report.accommodations = report.accommodations[:TARGET_ACCOMMODATION_COUNT]
 
     for accommodation in report.accommodations:
         accommodation.location_note = _normalize_display_text(accommodation.location_note)
@@ -186,6 +187,30 @@ def extract_plan_report(agent_output: object) -> PlanReport:
                         except ValidationError:
                             continue
     return PlanReport.model_validate(agent_output)
+
+
+def validate_report_display_completeness(report: PlanReport) -> None:
+    if len(report.accommodations) < TARGET_ACCOMMODATION_COUNT:
+        raise RuntimeError(
+            "accommodations must include 6 recommendations before display "
+            f"normalization; got {len(report.accommodations)}"
+        )
+
+    if not report.attractions:
+        raise RuntimeError("attractions must include at least one recommendation")
+
+    missing_attraction_fields = []
+    for index, attraction in enumerate(report.attractions, start=1):
+        location_note = _normalize_display_text(attraction.location_note)
+        reason = _normalize_display_text(attraction.reason)
+        if not location_note or not reason:
+            missing_attraction_fields.append(f"{index}:{attraction.name}")
+
+    if missing_attraction_fields:
+        raise RuntimeError(
+            "attractions must include location_note and reason for: "
+            + ", ".join(missing_attraction_fields)
+        )
 
 
 def _tool_call_names(tool_calls: object) -> set[str]:
@@ -990,7 +1015,7 @@ def _downgrade_accommodation_to_non_realtime_guidance(
         "Hotel availability, room types, prices, and cancellation terms were "
         "not verified in real time; compare current options before booking."
     )
-    accommodation.location_note = ""
+    accommodation.location_note = f"{request.destination_city}交通便利或主要商圈周边"
     accommodation.realtime_verified = False
     _clear_accommodation_verified_details(accommodation)
 
@@ -1023,6 +1048,7 @@ def _validate_agent_output(
     _downgrade_accommodations_to_non_realtime_guidance(
         agent_output, report, request
     )
+    validate_report_display_completeness(report)
     return normalize_plan_report_for_display(report, request)
 
 
@@ -1065,5 +1091,5 @@ def run_agent_with_repair(
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )
+            validate_report_display_completeness(report)
             return normalize_plan_report_for_display(report, request)
-

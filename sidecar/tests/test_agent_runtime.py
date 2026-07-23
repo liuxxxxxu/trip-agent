@@ -1,4 +1,4 @@
-﻿from datetime import date
+from datetime import date
 
 import pytest
 from pydantic import ValidationError
@@ -58,8 +58,21 @@ def sample_report() -> PlanReport:
                 "summary": "unavailable",
                 "packing_notes": [],
             },
-            "accommodations": [],
-            "attractions": [],
+            "accommodations": [
+                {
+                    "name": f"Hotel {index}",
+                    "reason": f"Convenient option {index}",
+                    "location_note": f"Area {index}",
+                }
+                for index in range(6)
+            ],
+            "attractions": [
+                {
+                    "name": "West Lake",
+                    "reason": "Easy to visit at a relaxed pace",
+                    "location_note": "West Lake scenic area",
+                }
+            ],
             "daily_itinerary": [],
             "budget_estimate": [],
             "practical_reminders": ["weather unavailable", "RAG unavailable"],
@@ -226,6 +239,9 @@ def test_build_agent_user_message_uses_neutral_summary_for_empty_preferences():
     message = build_agent_user_message(request)
 
     assert "preference_tags:" in message
+    assert "preference_tags: 常规休闲出行" in message
+    assert "未提供偏好" not in message
+    assert "No specific preferences" not in message
     assert (
         "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
         in message
@@ -644,9 +660,15 @@ def test_run_agent_with_repair_raises_clear_error_after_repaired_required_eviden
 
 def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_evidence_attempts():
     first_report = sample_report()
-    first_report.accommodations = [verified_accommodation(), verified_accommodation()]
+    first_report.accommodations = [
+        verified_accommodation().model_copy(update={"name": f"Verified Hotel {index}"})
+        for index in range(6)
+    ]
     repaired_report = sample_report()
-    repaired_report.accommodations = [verified_accommodation(), verified_accommodation()]
+    repaired_report.accommodations = [
+        verified_accommodation().model_copy(update={"name": f"Verified Hotel {index}"})
+        for index in range(6)
+    ]
     calls = []
 
     class FakeAgent:
@@ -687,7 +709,7 @@ def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodatio
             room_summary="Presidential suite available",
             cancellation_note="Free cancellation forever",
         )
-    ]
+    ] + report.accommodations[1:]
 
     class FakeAgent:
         def invoke(self, payload, config=None):
@@ -712,7 +734,7 @@ def test_run_agent_with_repair_preserves_verified_wrapper_hotel_candidate():
     first_report = sample_report()
     first_report.accommodations = [verified_accommodation()]
     repaired_report = sample_report()
-    repaired_report.accommodations = [verified_accommodation()]
+    repaired_report.accommodations = [verified_accommodation()] + repaired_report.accommodations[1:]
     calls = []
 
     class FakeAgent:
@@ -786,6 +808,59 @@ def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output()
         configs[0]["configurable"]["thread_id"]
     }
     assert stages == ["agent_startup", "agent_generation", "validation", "repair", "validation"]
+
+
+def test_run_agent_with_repair_repairs_underfilled_hotels_and_missing_attraction_detail():
+    calls = []
+    invalid_report = sample_report()
+    invalid_report.accommodations = invalid_report.accommodations[:5]
+    invalid_report.attractions = [
+        Recommendation(name="West Lake", reason="Easy to visit", location_note="")
+    ]
+    repaired_report = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload["messages"][0]["content"])
+            report = invalid_report if len(calls) == 1 else repaired_report
+            return {
+                "structured_response": report,
+                "messages": successful_required_evidence_messages(),
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert returned == repaired_report
+    assert len(calls) == 2
+    assert "accommodations must include 6 recommendations" in calls[1]
+
+
+def test_run_agent_with_repair_repairs_missing_attraction_location():
+    calls = []
+    invalid_report = sample_report()
+    invalid_report.attractions = [
+        Recommendation(name="West Lake", reason="Easy to visit", location_note="")
+    ]
+    repaired_report = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload["messages"][0]["content"])
+            report = invalid_report if len(calls) == 1 else repaired_report
+            return {
+                "structured_response": report,
+                "messages": successful_required_evidence_messages(),
+            }
+
+    returned = run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+    assert returned == repaired_report
+    assert len(calls) == 2
+    assert "attractions must include location_note and reason" in calls[1]
 
 
 def test_run_agent_with_repair_raises_clear_error_after_repair_failure():
@@ -869,4 +944,3 @@ def test_normalize_plan_report_leaves_attraction_location_and_reason_intact():
 
     assert normalized.attractions[0].location_note == "Broken Bridge"
     assert normalized.attractions[0].reason == "Easy to visit"
-

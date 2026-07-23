@@ -38,8 +38,21 @@ def sample_report() -> PlanReport:
                 "summary": "unavailable",
                 "packing_notes": [],
             },
-            "accommodations": [],
-            "attractions": [],
+            "accommodations": [
+                {
+                    "name": f"Hotel {index}",
+                    "reason": f"Convenient option {index}",
+                    "location_note": f"Area {index}",
+                }
+                for index in range(6)
+            ],
+            "attractions": [
+                {
+                    "name": "West Lake",
+                    "reason": "Easy to visit",
+                    "location_note": "West Lake scenic area",
+                }
+            ],
             "daily_itinerary": [],
             "budget_estimate": [],
             "practical_reminders": ["downgraded data labeled"],
