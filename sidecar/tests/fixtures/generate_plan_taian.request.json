@@ -1,1 +1,22 @@
-{"id":"smoke_taian_001","type":"generate_plan","payload":{"departure_city":"涓婃捣","destination_city":"娉板畨","departure_date":"2026-07-24","return_date":"2026-07-26","outbound_departure_time_start":"08:00","outbound_departure_time_end":"12:00","return_departure_time_start":"11:00","return_departure_time_end":"14:00","budget_min":2000,"budget_max":5000,"preference_tags":["娉板北","鍘嗗彶鏂囧寲","杞绘澗"],"freeform_requirements":"甯屾湜鍥寸粫娉板北鍜屽脖搴欏畨鎺掕绋嬶紝浣忓浜ら€氭柟渚匡紝鐖北涓嶈澶刀銆?"}}
+{
+  "id": "smoke_taian_001",
+  "type": "generate_plan",
+  "payload": {
+    "departure_city": "\u4e0a\u6d77",
+    "destination_city": "\u6cf0\u5b89",
+    "departure_date": "2026-07-24",
+    "return_date": "2026-07-26",
+    "outbound_departure_time_start": "08:00",
+    "outbound_departure_time_end": "12:00",
+    "return_departure_time_start": "11:00",
+    "return_departure_time_end": "14:00",
+    "budget_min": 2000,
+    "budget_max": 5000,
+    "preference_tags": [
+      "\u6cf0\u5c71",
+      "\u5386\u53f2\u6587\u5316",
+      "\u8f7b\u677e"
+    ],
+    "freeform_requirements": "\u8bf7\u56f4\u7ed5\u6cf0\u5c71\u548c\u5cb1\u5e99\u5b89\u6392\u884c\u7a0b\uff0c\u4f4f\u5bbf\u548c\u5e02\u5185\u4ea4\u901a\u5c3d\u91cf\u65b9\u4fbf\uff0c\u722c\u5c71\u8282\u594f\u4e0d\u8981\u592a\u8d76\uff0c\u7559\u51fa\u8f7b\u677e\u4f11\u6574\u65f6\u95f4\u3002"
+  }
+}
