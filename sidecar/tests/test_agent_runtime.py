@@ -8,6 +8,7 @@ from travel_planner_agent.agent_runtime import (
     build_agent_user_message,
     extract_plan_report,
     mark_live_hotel_required,
+    normalize_plan_report_for_display,
     run_agent_with_repair,
     tool_attempts_from_output,
     validate_live_hotel_evidence,
@@ -18,6 +19,7 @@ from travel_planner_agent.schemas import (
     AccommodationOption,
     PlanReport,
     PlanRequest,
+    Recommendation,
     TransportOption,
 )
 
@@ -798,3 +800,56 @@ def test_run_agent_with_repair_error_includes_repair_failure_reason_for_invalid_
         run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
     assert "Field required" in str(exc_info.value)
+
+
+def test_normalize_plan_report_replaces_placeholder_preference_text():
+    request = sample_request().model_copy(update={"preference_tags": []})
+    report = sample_report()
+    report.overview.preference_fit = "No specific preferences; general leisure trip"
+
+    normalized = normalize_plan_report_for_display(report, request)
+
+    assert (
+        normalized.overview.preference_fit
+        == "按常规休闲节奏安排行程，兼顾交通便利与游览舒适度"
+    )
+
+
+def test_normalize_plan_report_trims_hotels_to_six_and_keeps_order():
+    request = sample_request()
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name=f"Hotel {index}",
+            reason=f"Reason {index}",
+            location_note=f"Area {index}",
+            price_summary=f"About {600 + index} CNY/night",
+            room_summary=f"Room {index}",
+            cancellation_note=f"Rule {index}",
+        )
+        for index in range(7)
+    ]
+
+    normalized = normalize_plan_report_for_display(report, request)
+
+    assert len(normalized.accommodations) == 6
+    assert normalized.accommodations[0].name == "Hotel 0"
+    assert normalized.accommodations[5].name == "Hotel 5"
+
+
+def test_normalize_plan_report_leaves_attraction_location_and_reason_intact():
+    request = sample_request()
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Broken Bridge",
+            reason="Easy to visit",
+            location_note="Broken Bridge",
+            realtime_verified=True,
+        )
+    ]
+
+    normalized = normalize_plan_report_for_display(report, request)
+
+    assert normalized.attractions[0].location_note == "Broken Bridge"
+    assert normalized.attractions[0].reason == "Easy to visit"

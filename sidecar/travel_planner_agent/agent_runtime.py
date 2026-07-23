@@ -19,6 +19,11 @@ REQUIRED_TOOL_NAMES = {
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
+DEFAULT_EMPTY_PREFERENCE_FIT = "按常规休闲节奏安排行程，兼顾交通便利与游览舒适度"
+PLACEHOLDER_PHRASES = (
+    "No specific preferences; general leisure trip",
+    "general leisure trip",
+)
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -108,6 +113,42 @@ def build_agent_user_message(request: PlanRequest) -> str:
             f"freeform_requirements: {freeform}",
         ]
     )
+
+
+def _normalize_display_text(value: str) -> str:
+    text = value.strip()
+    for phrase in PLACEHOLDER_PHRASES:
+        text = text.replace(phrase, "")
+    return " ".join(text.split())
+
+
+def normalize_plan_report_for_display(
+    report: PlanReport, request: PlanRequest
+) -> PlanReport:
+    if not request.preference_tags:
+        preference_fit = report.overview.preference_fit.strip()
+        if not preference_fit or any(
+            phrase in preference_fit for phrase in PLACEHOLDER_PHRASES
+        ):
+            report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT
+
+    report.accommodations = report.accommodations[:6]
+
+    for accommodation in report.accommodations:
+        accommodation.location_note = _normalize_display_text(accommodation.location_note)
+        accommodation.reason = _normalize_display_text(accommodation.reason)
+        accommodation.price_summary = _normalize_display_text(accommodation.price_summary)
+        accommodation.room_summary = _normalize_display_text(accommodation.room_summary)
+        accommodation.cancellation_note = _normalize_display_text(
+            accommodation.cancellation_note
+        )
+
+    for attraction in report.attractions:
+        attraction.location_note = _normalize_display_text(attraction.location_note)
+        attraction.reason = _normalize_display_text(attraction.reason)
+
+    return report
+
 
 def extract_plan_report(agent_output: object) -> PlanReport:
     if isinstance(agent_output, PlanReport):
@@ -986,7 +1027,7 @@ def _validate_agent_output(
     _downgrade_accommodations_to_non_realtime_guidance(
         agent_output, report, request
     )
-    return report
+    return normalize_plan_report_for_display(report, request)
 
 
 def run_agent_with_repair(
@@ -1028,4 +1069,4 @@ def run_agent_with_repair(
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )
-            return report
+            return normalize_plan_report_for_display(report, request)
