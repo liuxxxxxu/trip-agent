@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 from collections.abc import Callable
@@ -19,11 +19,12 @@ REQUIRED_TOOL_NAMES = {
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
-DEFAULT_EMPTY_PREFERENCE_FIT = "按常规休闲节奏安排行程，兼顾交通便利与游览舒适度"
+DEFAULT_EMPTY_PREFERENCE_FIT = "\u6309\u5e38\u89c4\u4f11\u95f2\u8282\u594f\u5b89\u6392\u884c\u7a0b\uff0c\u517c\u987e\u4ea4\u901a\u4fbf\u5229\u4e0e\u6e38\u89c8\u8212\u9002\u5ea6"
 PLACEHOLDER_PHRASES = (
     "No specific preferences; general leisure trip",
     "general leisure trip",
 )
+DEFAULT_EMPTY_PREFERENCE_FIT_CN = "\u6309\u5e38\u89c4\u4f11\u95f2\u8282\u594f\u5b89\u6392\u884c\u7a0b\uff0c\u517c\u987e\u4ea4\u901a\u4fbf\u5229\u4e0e\u6e38\u89c8\u8212\u9002\u5ea6"
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -87,7 +88,7 @@ def build_agent_user_message(request: PlanRequest) -> str:
     preferences = (
         ", ".join(request.preference_tags)
         if request.preference_tags
-        else "未提供偏好，按常规休闲出行节奏安排"
+        else "未提供偏好，按常规休闲出行节奏安排行程"
     )
     preference_instruction = (
         "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
@@ -126,11 +127,7 @@ def normalize_plan_report_for_display(
     report: PlanReport, request: PlanRequest
 ) -> PlanReport:
     if not request.preference_tags:
-        preference_fit = report.overview.preference_fit.strip()
-        if not preference_fit or any(
-            phrase in preference_fit for phrase in PLACEHOLDER_PHRASES
-        ):
-            report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT
+        report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT_CN
 
     report.accommodations = report.accommodations[:6]
 
@@ -413,7 +410,7 @@ def _argument_string_list_matches(
 
 
 def _normalize_station_or_city(value: str) -> str:
-    return value.strip().removesuffix("市")
+    return value.strip().removesuffix("\u57ce")
 
 
 def _station_matches_requested_place(actual: str | None, requested: str) -> bool:
@@ -1070,3 +1067,4 @@ def run_agent_with_repair(
                 repaired_output, report, request
             )
             return normalize_plan_report_for_display(report, request)
+

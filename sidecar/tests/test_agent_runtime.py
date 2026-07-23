@@ -1,4 +1,4 @@
-from datetime import date
+﻿from datetime import date
 
 import pytest
 from pydantic import ValidationError
@@ -805,7 +805,7 @@ def test_run_agent_with_repair_error_includes_repair_failure_reason_for_invalid_
 def test_normalize_plan_report_replaces_placeholder_preference_text():
     request = sample_request().model_copy(update={"preference_tags": []})
     report = sample_report()
-    report.overview.preference_fit = "No specific preferences; general leisure trip"
+    report.overview.preference_fit = "Any neutral boilerplate the model might emit"
 
     normalized = normalize_plan_report_for_display(report, request)
 
@@ -813,6 +813,16 @@ def test_normalize_plan_report_replaces_placeholder_preference_text():
         normalized.overview.preference_fit
         == "按常规休闲节奏安排行程，兼顾交通便利与游览舒适度"
     )
+
+
+def test_normalize_plan_report_keeps_non_empty_preference_fit():
+    request = sample_request()
+    report = sample_report()
+    report.overview.preference_fit = "  food and relaxed pace  "
+
+    normalized = normalize_plan_report_for_display(report, request)
+
+    assert normalized.overview.preference_fit == "  food and relaxed pace  "
 
 
 def test_normalize_plan_report_trims_hotels_to_six_and_keeps_order():
@@ -853,3 +863,4 @@ def test_normalize_plan_report_leaves_attraction_location_and_reason_intact():
 
     assert normalized.attractions[0].location_note == "Broken Bridge"
     assert normalized.attractions[0].reason == "Easy to visit"
+
