@@ -239,7 +239,7 @@ def test_build_agent_user_message_uses_neutral_summary_for_empty_preferences():
     message = build_agent_user_message(request)
 
     assert "preference_tags:" in message
-    assert "preference_tags: 常规休闲出行" in message
+    assert "preference_tags: []" in message
     assert "未提供偏好" not in message
     assert "No specific preferences" not in message
     assert (
@@ -861,6 +861,40 @@ def test_run_agent_with_repair_repairs_missing_attraction_location():
     assert returned == repaired_report
     assert len(calls) == 2
     assert "attractions must include location_note and reason" in calls[1]
+
+
+def test_run_agent_with_repair_accepts_empty_preference_hotel_evidence_args():
+    request = sample_request().model_copy(update={"preference_tags": []})
+    report = sample_report()
+    report.accommodations = [verified_accommodation()] + report.accommodations[1:]
+    calls = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload["messages"][0]["content"])
+            return {
+                "structured_response": report,
+                "messages": [
+                    *required_tool_messages(),
+                    *successful_tool_messages(
+                        "search_train_candidates",
+                        train_bundle_payload(),
+                        train_bundle_args(),
+                    ),
+                    *successful_tool_messages(
+                        "search_hotel_candidates",
+                        hotel_bundle_payload(),
+                        hotel_bundle_args(preference_tags=[]),
+                    ),
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), request, lambda stage, message: None)
+
+    assert len(calls) == 1
+    assert "preference_tags: []" in calls[0]
+    assert returned.accommodations[0].realtime_verified is True
+    assert returned.accommodations[0].price_summary == "CNY 350 including tax"
 
 
 def test_run_agent_with_repair_raises_clear_error_after_repair_failure():

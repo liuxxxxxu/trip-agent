@@ -88,7 +88,7 @@ def build_agent_user_message(request: PlanRequest) -> str:
     preferences = (
         ", ".join(request.preference_tags)
         if request.preference_tags
-        else "常规休闲出行"
+        else "[]"
     )
     preference_instruction = (
         "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
