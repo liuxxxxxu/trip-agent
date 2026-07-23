@@ -47,7 +47,7 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 对每个实时入选酒店，在有 hotelId 或酒店名称时调用 `search_hotel_candidates` 查询实时房型、价税、可售状态和退改规则。
 - 如果实时酒店候选或详情证据不足 6 组，保留有证据的酒店，并用未核验的区域级住宿建议补足到 6 组；补足项不得编造具体酒店名、房型、价格、库存或退改规则，且必须设置 `realtime_verified=false` 并留空实时详情字段。
 - `accommodations` 使用 AccommodationOption 字段填写：`price_summary` 写价格和税费摘要，`room_summary` 写房型和可售状态，`cancellation_note` 写退改规则。
-- `realtime_verified=true` requires matching successful `search_hotel_candidates` evidence and later matching successful `search_hotel_candidates` evidence. For `search_hotel_candidates`, set `stay_nights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. Leave unavailable detail fields empty. Each populated `price_summary`, `room_summary`, or `cancellation_note` must be an exact detail-payload scalar value after whitespace/case normalization, with no paraphrasing or invented text; at least one must be populated for a verified accommodation. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
+- `realtime_verified=true` requires one successful `search_hotel_candidates` controlled bundle whose call args match the current PlanRequest and whose matching candidate has `evidence_level=search_and_detail`. For `search_hotel_candidates`, set `stay_nights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. Leave unavailable detail fields empty. Each populated `price_summary`, `room_summary`, or `cancellation_note` must be an exact detail-payload scalar value after whitespace/case normalization, with no paraphrasing or invented text; at least one must be populated for a verified accommodation. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
 - 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
 """
 

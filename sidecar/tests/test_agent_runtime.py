@@ -155,9 +155,48 @@ def hotel_bundle_payload() -> dict[str, object]:
 def successful_required_evidence_messages():
     return [
         *required_tool_messages(),
-        *successful_tool_messages("search_train_candidates", train_bundle_payload()),
-        *successful_tool_messages("search_hotel_candidates", hotel_bundle_payload()),
+        *successful_tool_messages(
+            "search_train_candidates",
+            train_bundle_payload(),
+            train_bundle_args(),
+        ),
+        *successful_tool_messages(
+            "search_hotel_candidates",
+            hotel_bundle_payload(),
+            hotel_bundle_args(),
+        ),
     ]
+
+
+def train_bundle_args(**overrides) -> dict[str, object]:
+    request = sample_request()
+    args = {
+        "departure_city": request.departure_city,
+        "destination_city": request.destination_city,
+        "departure_date": request.departure_date.isoformat(),
+        "return_date": request.return_date.isoformat(),
+        "outbound_departure_time_start": request.outbound_departure_time_start,
+        "outbound_departure_time_end": request.outbound_departure_time_end,
+        "return_departure_time_start": request.return_departure_time_start,
+        "return_departure_time_end": request.return_departure_time_end,
+    }
+    args.update(overrides)
+    return args
+
+
+def hotel_bundle_args(**overrides) -> dict[str, object]:
+    request = sample_request()
+    args = {
+        "destination_city": request.destination_city,
+        "check_in_date": request.departure_date.isoformat(),
+        "stay_nights": max(1, (request.return_date - request.departure_date).days),
+        "budget_min": request.budget_min,
+        "budget_max": request.budget_max,
+        "preference_tags": request.preference_tags,
+        "freeform_requirements": request.freeform_requirements,
+    }
+    args.update(overrides)
+    return args
 
 
 def test_build_agent_user_message_contains_structured_request_fields():
@@ -309,11 +348,39 @@ def test_live_transport_evidence_accepts_successful_controlled_train_bundle():
     ]
 
     validate_live_transport_evidence(
-        {"messages": successful_tool_messages("search_train_candidates", train_bundle_payload())},
+        {
+            "messages": successful_tool_messages(
+                "search_train_candidates",
+                train_bundle_payload(),
+                train_bundle_args(),
+            )
+        },
         sample_request(),
         report,
         require_live_transport=True,
     )
+
+
+def test_live_transport_evidence_rejects_wrong_trip_train_wrapper_bundle():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+
+    with pytest.raises(RuntimeError, match="current PlanRequest"):
+        validate_live_transport_evidence(
+            {
+                "messages": successful_tool_messages(
+                    "search_train_candidates",
+                    train_bundle_payload(),
+                    train_bundle_args(destination_city="Suzhou"),
+                )
+            },
+            sample_request(),
+            report,
+            require_live_transport=True,
+        )
 
 
 def test_live_transport_evidence_rejects_raw_mcp_ticket_evidence():
@@ -336,7 +403,13 @@ def test_live_transport_evidence_rejects_verified_candidate_missing_from_bundle(
 
     with pytest.raises(RuntimeError, match="G999"):
         validate_live_transport_evidence(
-            {"messages": successful_tool_messages("search_train_candidates", train_bundle_payload())},
+            {
+                "messages": successful_tool_messages(
+                    "search_train_candidates",
+                    train_bundle_payload(),
+                    train_bundle_args(),
+                )
+            },
             sample_request(),
             report,
         )
@@ -356,10 +429,34 @@ def test_live_hotel_evidence_accepts_successful_controlled_hotel_bundle():
     report.accommodations = [verified_accommodation()]
 
     validate_live_hotel_evidence(
-        {"messages": successful_tool_messages("search_hotel_candidates", hotel_bundle_payload())},
+        {
+            "messages": successful_tool_messages(
+                "search_hotel_candidates",
+                hotel_bundle_payload(),
+                hotel_bundle_args(),
+            )
+        },
         sample_request(),
         report,
     )
+
+
+def test_live_hotel_evidence_rejects_wrong_destination_hotel_wrapper_bundle():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    with pytest.raises(RuntimeError, match="current PlanRequest"):
+        validate_live_hotel_evidence(
+            {
+                "messages": successful_tool_messages(
+                    "search_hotel_candidates",
+                    hotel_bundle_payload(),
+                    hotel_bundle_args(destination_city="Suzhou"),
+                )
+            },
+            sample_request(),
+            report,
+        )
 
 
 def test_live_hotel_evidence_rejects_raw_mcp_hotel_evidence():
@@ -384,7 +481,13 @@ def test_live_hotel_evidence_rejects_search_only_controlled_candidate():
 
     with pytest.raises(RuntimeError, match="search_and_detail"):
         validate_live_hotel_evidence(
-            {"messages": successful_tool_messages("search_hotel_candidates", payload)},
+            {
+                "messages": successful_tool_messages(
+                    "search_hotel_candidates",
+                    payload,
+                    hotel_bundle_args(),
+                )
+            },
             sample_request(),
             report,
         )
@@ -537,7 +640,9 @@ def test_run_agent_with_repair_preserves_verified_wrapper_hotel_candidate():
                     [
                         *required_tool_messages(),
                         *successful_tool_messages(
-                            "search_hotel_candidates", hotel_bundle_payload()
+                            "search_hotel_candidates",
+                            hotel_bundle_payload(),
+                            hotel_bundle_args(),
                         ),
                     ]
                     if len(calls) == 2

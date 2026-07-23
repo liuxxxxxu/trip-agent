@@ -302,6 +302,32 @@ def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | Non
     return None
 
 
+def _argument_text_matches(
+    args: dict[str, object], keys: tuple[str, ...], expected: str
+) -> bool:
+    for key in keys:
+        value = args.get(key)
+        if value is not None and str(value).strip() == expected:
+            return True
+    return False
+
+
+def _argument_int_matches(
+    args: dict[str, object], keys: tuple[str, ...], expected: int
+) -> bool:
+    return _integer_argument_value(args, keys) == expected
+
+
+def _argument_string_list_matches(
+    args: dict[str, object], keys: tuple[str, ...], expected: list[str]
+) -> bool:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return value == expected
+    return False
+
+
 def _normalize_station_or_city(value: str) -> str:
     return value.strip().removesuffix("市")
 
@@ -337,6 +363,51 @@ def _ticket_call_matches_direction(
     )
 
 
+def _train_candidate_call_matches_request(
+    call: ToolCallEvidence, request: PlanRequest
+) -> bool:
+    return (
+        _station_matches_requested_place(
+            _argument_value(call.args, ("departure_city", "from_city", "from")),
+            request.departure_city,
+        )
+        and _station_matches_requested_place(
+            _argument_value(call.args, ("destination_city", "to_city", "to")),
+            request.destination_city,
+        )
+        and _argument_text_matches(
+            call.args,
+            ("departure_date", "date", "travel_date", "train_date"),
+            request.departure_date.isoformat(),
+        )
+        and _argument_text_matches(
+            call.args,
+            ("return_date",),
+            request.return_date.isoformat(),
+        )
+        and _argument_text_matches(
+            call.args,
+            ("outbound_departure_time_start", "outbound_time_start"),
+            request.outbound_departure_time_start,
+        )
+        and _argument_text_matches(
+            call.args,
+            ("outbound_departure_time_end", "outbound_time_end"),
+            request.outbound_departure_time_end,
+        )
+        and _argument_text_matches(
+            call.args,
+            ("return_departure_time_start", "return_time_start"),
+            request.return_departure_time_start,
+        )
+        and _argument_text_matches(
+            call.args,
+            ("return_departure_time_end", "return_time_end"),
+            request.return_departure_time_end,
+        )
+    )
+
+
 def validate_live_transport_evidence(
     agent_output: object,
     request: PlanRequest,
@@ -357,12 +428,23 @@ def validate_live_transport_evidence(
             "search_train_candidates evidence"
         )
 
+    matching_bundle_results = [
+        (call, result)
+        for call, result in bundle_results
+        if _train_candidate_call_matches_request(call, request)
+    ]
+    if not matching_bundle_results:
+        raise RuntimeError(
+            "realtime_verified transport requires successful "
+            "search_train_candidates evidence matching the current PlanRequest"
+        )
+
     if not verified_options:
         return
 
     candidate_records = [
         candidate
-        for _, result in bundle_results
+        for _, result in matching_bundle_results
         for key in ("outbound", "return", "return_")
         for candidate in _candidate_records_from_key(result.payload, key)
     ]
@@ -406,9 +488,20 @@ def validate_live_hotel_evidence(
             "search_hotel_candidates evidence"
         )
 
+    matching_bundle_results = [
+        (call, result)
+        for call, result in bundle_results
+        if _hotel_search_call_matches_request(call, request)
+    ]
+    if not matching_bundle_results:
+        raise RuntimeError(
+            "realtime_verified accommodations require successful "
+            "search_hotel_candidates evidence matching the current PlanRequest"
+        )
+
     candidates = [
         candidate
-        for _, result in bundle_results
+        for _, result in matching_bundle_results
         for candidate in _candidate_records_from_key(result.payload, "candidates")
     ]
     missing_candidates = []
@@ -474,7 +567,23 @@ def _hotel_search_call_matches_request(
     stay_nights = _integer_argument_value(
         call.args, ("stayNights", "stay_nights")
     )
-    return stay_nights == max(1, (request.return_date - request.departure_date).days)
+    return (
+        stay_nights == max(1, (request.return_date - request.departure_date).days)
+        and _argument_int_matches(
+            call.args, ("budget_min", "budgetMin"), request.budget_min
+        )
+        and _argument_int_matches(
+            call.args, ("budget_max", "budgetMax"), request.budget_max
+        )
+        and _argument_string_list_matches(
+            call.args, ("preference_tags", "preferenceTags"), request.preference_tags
+        )
+        and _argument_text_matches(
+            call.args,
+            ("freeform_requirements", "freeform", "preference_freeform"),
+            request.freeform_requirements,
+        )
+    )
 
 
 def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:

@@ -125,3 +125,47 @@ rg -n "replace\(|12306_query-tickets|12306_query-ticket-price|hotel_searchHotels
 Result: no matches.
 
 Concerns: None.
+
+---
+
+## Remaining Review Fix Report
+
+Status: DONE
+
+Fixes applied:
+
+- `validate_live_transport_evidence()` now filters successful `search_train_candidates` wrapper results to calls whose args match the current `PlanRequest`: departure city, destination city, departure date, return date, and outbound/return departure time windows. Verified report train options are matched only against those request-matching bundle candidates.
+- `validate_live_hotel_evidence()` now filters successful `search_hotel_candidates` wrapper results to calls whose args match the current `PlanRequest`: destination city, check-in date, `stay_nights=max(1, (return_date - departure_date).days)`, budget range, preference tags, and freeform requirements. Verified accommodation claims are matched only against those request-matching bundle candidates and still require `evidence_level=search_and_detail`.
+- Added focused negative tests proving wrong-trip train wrapper evidence and wrong-destination hotel wrapper evidence cannot support realtime verified report claims.
+- Cleaned the hotel prompt wording to describe one controlled hotel bundle contract instead of duplicating successful search evidence language.
+
+Red check:
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_agent_runtime.py -q
+```
+
+Result before implementation: `2 failed, 28 passed in 3.46s`.
+
+Expected failing tests:
+
+- `test_live_transport_evidence_rejects_wrong_trip_train_wrapper_bundle`
+- `test_live_hotel_evidence_rejects_wrong_destination_hotel_wrapper_bundle`
+
+Verification:
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_agent_factory.py tests/test_agent_runtime.py tests/test_rag.py tests/test_controlled_train_tool.py tests/test_controlled_hotel_tool.py -q
+```
+
+Result: `70 passed in 29.74s`.
+
+Additional registry focused test:
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_tools.py::test_travel_butler_tools_contains_required_agent_tools -q
+```
+
+Result: `1 passed in 0.68s`.
+
+Concerns: None.
