@@ -1,6 +1,7 @@
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 
 from travel_planner_agent.agent_runtime import (
     agent_requires_live_hotel,
@@ -231,7 +232,18 @@ def test_extract_plan_report_accepts_plan_report_instance():
 def test_extract_plan_report_accepts_assistant_message_json_content():
     report = sample_report()
 
-    assert extract_plan_report({"messages": [{"content": report.model_dump_json()}]}) == report
+    assert extract_plan_report(
+        {"messages": [{"role": "assistant", "content": report.model_dump_json()}]}
+    ) == report
+
+
+def test_extract_plan_report_ignores_tool_message_json_content():
+    report = sample_report()
+
+    with pytest.raises(ValidationError):
+        extract_plan_report(
+            {"messages": [{"type": "tool", "content": report.model_dump_json()}]}
+        )
 
 
 def test_validate_required_evidence_requires_controlled_train_and_hotel_tools():

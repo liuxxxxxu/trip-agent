@@ -108,7 +108,11 @@ def extract_plan_report(agent_output: object) -> PlanReport:
     if isinstance(agent_output, dict):
         messages = agent_output.get("messages")
         if isinstance(messages, list):
-            for message in messages:
+            for message in reversed(messages):
+                role = _message_value(message, "role")
+                message_type = _message_value(message, "type")
+                if role not in {"assistant", "ai"} and message_type not in {"assistant", "ai"}:
+                    continue
                 content = _message_value(message, "content")
                 if isinstance(content, str):
                     try:

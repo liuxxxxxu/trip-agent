@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import traceback
 from pathlib import Path
 from collections.abc import Callable
 
@@ -73,8 +72,7 @@ def process_line(line: str, generate: GenerateFn, emit: EmitFn) -> None:
     except Exception as exc:
         error_code, error_message = classify_generation_error(exc)
         error_detail = sanitize_generation_error(str(exc))
-        print(f"generation failed: {exc}", file=sys.stderr)
-        traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        print(f"generation failed: {error_detail}", file=sys.stderr)
         emit(
             encode_event(
                 ErrorEvent(

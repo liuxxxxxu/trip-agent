@@ -193,6 +193,42 @@ def test_handle_line_returns_generation_failed_when_agent_runtime_fails():
     assert "Agent did not return a valid PlanReport" in event["details"]["error"]
 
 
+def test_process_line_sanitizes_stderr_for_provider_tool_name_errors(monkeypatch):
+    stderr = io.StringIO()
+    monkeypatch.setattr("sys.stderr", stderr)
+
+    def generate(request, progress):
+        raise RuntimeError("Provider rejected tool name 12306_query-tickets; hotel_searchHotels is unsupported")
+
+    line = json.dumps(
+        {
+            "id": "req_tool_name_error",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "Shanghai",
+                "destination_city": "Taian",
+                "departure_date": "2026-08-10",
+                "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
+                "budget_min": 1500,
+                "budget_max": 3000,
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    output_lines = handle_line(line, generate)
+    event = json.loads(output_lines[0])
+
+    assert event["type"] == "error"
+    assert "provider tool-name error" in event["details"]["error"]
+    assert "12306_query-tickets" not in stderr.getvalue()
+    assert "hotel_searchHotels" not in stderr.getvalue()
+
+
 def test_handle_line_does_not_expose_raw_mcp_provider_tool_name_errors():
     def generate(request, progress):
         raise RuntimeError(
