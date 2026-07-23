@@ -9,6 +9,7 @@ from travel_planner_agent.agent_runtime import (
     extract_plan_report,
     mark_live_hotel_required,
     normalize_plan_report_for_display,
+    _station_matches_requested_place,
     run_agent_with_repair,
     tool_attempts_from_output,
     validate_live_hotel_evidence,
@@ -257,6 +258,11 @@ def test_travel_butler_system_prompt_requires_six_hotels_and_attraction_details(
     assert "location_note" in prompt_text
     assert "attractions" in prompt_text
     assert "reason" in prompt_text
+
+
+def test_station_matches_requested_place_ignores_city_suffix():
+    assert _station_matches_requested_place("上海市", "上海")
+    assert _station_matches_requested_place("杭州东站", "杭州")
 
 
 def test_extract_plan_report_accepts_assistant_message_json_content():

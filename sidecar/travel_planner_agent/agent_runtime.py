@@ -24,7 +24,6 @@ PLACEHOLDER_PHRASES = (
     "No specific preferences; general leisure trip",
     "general leisure trip",
 )
-DEFAULT_EMPTY_PREFERENCE_FIT_CN = "\u6309\u5e38\u89c4\u4f11\u95f2\u8282\u594f\u5b89\u6392\u884c\u7a0b\uff0c\u517c\u987e\u4ea4\u901a\u4fbf\u5229\u4e0e\u6e38\u89c8\u8212\u9002\u5ea6"
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -127,7 +126,7 @@ def normalize_plan_report_for_display(
     report: PlanReport, request: PlanRequest
 ) -> PlanReport:
     if not request.preference_tags:
-        report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT_CN
+        report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT
 
     report.accommodations = report.accommodations[:6]
 
@@ -410,7 +409,7 @@ def _argument_string_list_matches(
 
 
 def _normalize_station_or_city(value: str) -> str:
-    return value.strip().removesuffix("\u57ce")
+    return value.strip().removesuffix("\u5e02")
 
 
 def _station_matches_requested_place(actual: str | None, requested: str) -> bool:

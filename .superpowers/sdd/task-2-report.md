@@ -29,3 +29,14 @@ Follow-up fix:
 
 Concerns:
 - The normalization is still applied to model output after generation, so malformed upstream reports can still limit how much display cleanup can do.
+
+Follow-up fix:
+- Restored `_normalize_station_or_city()` to strip the `"市"` suffix instead of `"城"` so request and evidence matching works for inputs like `上海市`.
+- Removed the duplicate empty-preference constant and now use `DEFAULT_EMPTY_PREFERENCE_FIT` directly for the neutral fallback summary.
+- Added a focused test that exercises city suffix normalization without broadening the test surface.
+
+Test:
+- `python -m pytest sidecar/tests/test_agent_runtime.py -q` -> `41 passed`
+
+Concern:
+- The fix is intentionally narrow and still depends on the existing report normalization path, so it does not change unrelated matching behavior outside the Task 2 scope.
