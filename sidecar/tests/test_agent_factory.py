@@ -27,20 +27,18 @@ def test_system_prompt_prioritizes_structured_plan_report_over_markdown_layout()
     assert "强制使用表格" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
-def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
-    assert "12306_query-tickets" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "12306_query-ticket-price" in TRAVEL_BUTLER_SYSTEM_PROMPT
+def test_system_prompt_requires_controlled_train_candidate_evidence():
+    assert "search_train_candidates" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "12306_query-tickets" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "12306_query-ticket-price" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "时段外备选" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "每程最多 3 个" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
-def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
-    assert (
-        "`realtime_verified=true` requires matching successful "
-        "`hotel_searchHotels` evidence and later matching successful "
-        "`hotel_getHotelDetail` evidence."
-    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "Leave unavailable detail fields empty" in TRAVEL_BUTLER_SYSTEM_PROMPT
+def test_system_prompt_requires_controlled_hotel_candidate_evidence():
+    assert "search_hotel_candidates" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel_searchHotels" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel_getHotelDetail" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
@@ -51,10 +49,10 @@ def test_system_prompt_requests_six_hotel_recommendations():
 
 
 def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
-    assert "`hotel_searchHotels`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`place` 设置为匹配 `destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`checkInDate` 设置为 `departure_date`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`stayNights` 设置为 `max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`search_hotel_candidates`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`check_in_date`" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "`stay_nights`" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "`max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "目的地或用户指定住宿区域" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "行程天数减一且至少为 1 晚" not in TRAVEL_BUTLER_SYSTEM_PROMPT
@@ -103,17 +101,23 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     assert agent is fake_agent
     assert captured["model"] is fake_model
-    assert captured["tools"] == []
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert {
+        "get_weather_context",
+        "search_train_candidates",
+        "search_hotel_candidates",
+        "search_baidu_places",
+        "retrieve_travel_guide_context",
+    } == tool_names
     assert "资深、务实且亲切的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
-    assert captured["response_format"] is PlanReport
+    assert captured["response_format"] is None
     assert captured["name"] == "travel_butler_agent"
 
 
-def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch):
+def test_create_travel_butler_agent_does_not_load_12306_mcp_tools_for_model(monkeypatch):
     captured = {}
-    remote_tool = type("Tool", (), {"name": "12306_query-tickets"})()
     fake_agent = type("Agent", (), {})()
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
@@ -122,7 +126,10 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
         "travel_planner_agent.agent_factory.build_plan_report_checkpointer",
         lambda: object(),
     )
-    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [remote_tool])
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_12306_mcp_tools",
+        lambda url: pytest.fail("raw 12306 MCP tools must not be model-facing"),
+    )
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",
         lambda **kwargs: captured.update(kwargs) or fake_agent,
@@ -130,12 +137,11 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool not in captured["tools"]
-    assert captured["tools"] == []
+    assert "12306_query-tickets" not in {tool.name for tool in captured["tools"]}
     assert agent.requires_live_transport_evidence is True
 
 
-def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty(monkeypatch):
+def test_create_travel_butler_agent_owns_controlled_tools(monkeypatch):
     captured = {}
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
@@ -144,15 +150,18 @@ def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty
         "travel_planner_agent.agent_factory.build_plan_report_checkpointer",
         lambda: object(),
     )
-    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",
         lambda **kwargs: captured.update(kwargs) or object(),
     )
 
-    create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
+    create_travel_butler_agent(ServiceConfig(llm_model="openai:gpt-4.1-mini"))
 
-    assert captured["tools"] == []
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert {"get_weather_context", "search_train_candidates", "search_hotel_candidates", "search_baidu_places", "retrieve_travel_guide_context"} <= tool_names
+    assert "12306_query-tickets" not in tool_names
+    assert "hotel_searchHotels" not in tool_names
+    assert captured["response_format"] is None
 
 
 class _FakeTool:
@@ -160,16 +169,12 @@ class _FakeTool:
         self.name = name
 
 
-def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
+def test_create_agent_does_not_load_hotel_mcp_tools_for_model(monkeypatch):
     captured = {}
     fake_agent = type("Agent", (), {})()
 
-    def fake_load_12306(url):
-        return []
-
     def fake_load_hotel(url):
-        captured["hotel_url"] = url
-        return [_FakeTool("hotel_searchHotels"), _FakeTool("hotel_getHotelDetail")]
+        pytest.fail("raw hotel MCP tools must not be model-facing")
 
     def fake_create_agent(**kwargs):
         captured["tools"] = kwargs["tools"]
@@ -177,7 +182,6 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
         captured["system_prompt"] = kwargs["system_prompt"]
         return fake_agent
 
-    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", fake_load_12306)
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", fake_load_hotel)
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
     monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
@@ -191,9 +195,9 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     )
 
     tool_names = {tool.name for tool in captured["tools"]}
-    assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
-    assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
-    assert "hotel_searchHotels" in captured["system_prompt"]
+    assert "search_hotel_candidates" in tool_names
+    assert "hotel_searchHotels" not in tool_names
+    assert "search_hotel_candidates" in captured["system_prompt"]
     assert fake_agent.requires_live_hotel_evidence is True
 
 

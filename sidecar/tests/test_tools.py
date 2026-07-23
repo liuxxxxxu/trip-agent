@@ -468,10 +468,10 @@ def test_accommodation_tool_wrapper_delegates_to_ranker(monkeypatch):
 def test_travel_butler_tools_contains_required_agent_tools():
     tool_names = {tool.name for tool in travel_butler_tools()}
 
-    assert {
+    assert tool_names == {
         "get_weather_context",
-        "get_transport_context",
+        "search_train_candidates",
+        "search_hotel_candidates",
         "search_baidu_places",
         "retrieve_travel_guide_context",
-        "rank_accommodation_candidates",
-    }.issubset(tool_names)
+    }

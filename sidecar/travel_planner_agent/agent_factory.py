@@ -20,6 +20,7 @@ from travel_planner_agent.agent_runtime import (
     mark_live_transport_required,
 )
 from travel_planner_agent.schemas import PlanReport
+from travel_planner_agent.tools import travel_butler_tools
 
 TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 你是一位资深、务实且亲切的人文旅行规划师。请调用可用工具收集依据，并返回完整且可校验的 PlanReport。
@@ -49,6 +50,15 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - `realtime_verified=true` requires matching successful `hotel_searchHotels` evidence and later matching successful `hotel_getHotelDetail` evidence. For `hotel_searchHotels`, set `stayNights` to `max(1, (return_date - departure_date).days)`, never from `overview.trip_days`. Leave unavailable detail fields empty. Each populated `price_summary`, `room_summary`, or `cancellation_note` must be an exact detail-payload scalar value after whitespace/case normalization, with no paraphrasing or invented text; at least one must be populated for a verified accommodation. 本地排序、区域建议、RAG 或模型常识不得标为实时核验。
 - 不得编造酒店名、房型、价格、库存或退改规则；酒店工具不可用时给出区域级住宿建议。
 """
+TRAVEL_BUTLER_SYSTEM_PROMPT = (
+    TRAVEL_BUTLER_SYSTEM_PROMPT
+    .replace("12306_query-tickets", "search_train_candidates")
+    .replace("12306_query-ticket-price", "search_train_candidates")
+    .replace("hotel_searchHotels", "search_hotel_candidates")
+    .replace("hotel_getHotelDetail", "search_hotel_candidates")
+    .replace("checkInDate", "check_in_date")
+    .replace("stayNights", "stay_nights")
+)
 
 
 def build_chat_model(config: ServiceConfig):
@@ -129,29 +139,16 @@ def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
 
 def create_travel_butler_agent(config: ServiceConfig | None = None):
     loaded_config = config or load_service_config()
-    mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
-    hotel_mcp_tools = (
-        load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
-        if loaded_config.mcp_hotel_url
-        else []
-    )
-    requires_live_transport_evidence = any(
-        getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
-    )
-    requires_live_hotel_evidence = any(
-        getattr(tool, "name", None) in {"hotel_searchHotels", "hotel_getHotelDetail"}
-        for tool in hotel_mcp_tools
-    )
-    tools = [*hotel_mcp_tools]
+    tools = travel_butler_tools()
     agent = create_agent(
         model=build_chat_model(loaded_config),
         tools=tools,
         system_prompt=TRAVEL_BUTLER_SYSTEM_PROMPT,
         middleware=build_travel_butler_middleware(),
         checkpointer=build_plan_report_checkpointer(),
-        response_format=PlanReport,
+        response_format=None,
         name="travel_butler_agent",
     )
-    mark_live_transport_required(agent, requires_live_transport_evidence)
-    mark_live_hotel_required(agent, requires_live_hotel_evidence)
+    mark_live_transport_required(agent, True)
+    mark_live_hotel_required(agent, True)
     return agent

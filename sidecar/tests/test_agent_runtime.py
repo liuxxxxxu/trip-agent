@@ -90,7 +90,8 @@ def test_validate_required_evidence_accepts_required_tool_calls():
     output = {
         "messages": [
             {"type": "tool_call", "name": "get_weather_context"},
-            {"type": "tool_call", "name": "get_transport_context"},
+            {"type": "tool_call", "name": "search_train_candidates"},
+            {"type": "tool_call", "name": "search_hotel_candidates"},
             {"type": "tool_call", "name": "search_baidu_places"},
             {"type": "tool_call", "name": "retrieve_travel_guide_context"},
         ]
@@ -99,17 +100,18 @@ def test_validate_required_evidence_accepts_required_tool_calls():
     validate_required_evidence(output)
 
 
-def test_validate_required_evidence_accepts_direct_12306_ticket_call_for_transport():
-    output = {
-        "messages": [
-            {"type": "tool_call", "name": "get_weather_context"},
-            {"type": "tool_call", "name": "12306_query-tickets"},
-            {"type": "tool_call", "name": "search_baidu_places"},
-            {"type": "tool_call", "name": "retrieve_travel_guide_context"},
-        ]
-    }
-
-    validate_required_evidence(output)
+def test_validate_required_evidence_requires_controlled_train_and_hotel_tools():
+    validate_required_evidence(
+        {
+            "messages": [
+                {"type": "tool_call", "name": "get_weather_context"},
+                {"type": "tool_call", "name": "search_train_candidates"},
+                {"type": "tool_call", "name": "search_hotel_candidates"},
+                {"type": "tool_call", "name": "search_baidu_places"},
+                {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+            ]
+        }
+    )
 
 
 def test_validate_required_evidence_rejects_missing_tool_calls():
@@ -129,7 +131,8 @@ def test_validate_required_evidence_accepts_message_objects():
         {
             "messages": [
                 FakeMessage("get_weather_context"),
-                FakeMessage("get_transport_context"),
+                FakeMessage("search_train_candidates"),
+                FakeMessage("search_hotel_candidates"),
                 FakeMessage("search_baidu_places"),
                 FakeMessage("retrieve_travel_guide_context"),
             ]
@@ -145,7 +148,8 @@ def test_validate_required_evidence_accepts_openai_style_tool_calls():
                     "additional_kwargs": {
                         "tool_calls": [
                             {"function": {"name": "get_weather_context"}},
-                            {"function": {"name": "get_transport_context"}},
+                            {"function": {"name": "search_train_candidates"}},
+                            {"function": {"name": "search_hotel_candidates"}},
                             {"function": {"name": "search_baidu_places"}},
                             {"function": {"name": "retrieve_travel_guide_context"}},
                         ]
@@ -161,10 +165,11 @@ def test_tool_attempts_from_output_collects_all_message_tool_names():
         {
             "messages": [
                 {"name": "get_weather_context"},
-                {"tool_calls": [{"name": "get_transport_context"}]},
+                {"tool_calls": [{"name": "search_train_candidates"}]},
                 {
                     "additional_kwargs": {
                         "tool_calls": [
+                            {"function": {"name": "search_hotel_candidates"}},
                             {"function": {"name": "search_baidu_places"}},
                             {"function": {"name": "retrieve_travel_guide_context"}},
                         ]
@@ -174,7 +179,8 @@ def test_tool_attempts_from_output_collects_all_message_tool_names():
         }
     ) == {
         "get_weather_context",
-        "get_transport_context",
+        "search_train_candidates",
+        "search_hotel_candidates",
         "search_baidu_places",
         "retrieve_travel_guide_context",
     }
@@ -189,12 +195,13 @@ def test_validate_required_evidence_extracts_every_langchain_tool_call_shape():
             {
                 "tool_calls": [
                     {"name": "get_weather_context"},
-                    {"name": "get_transport_context"},
+                    {"name": "search_train_candidates"},
                 ]
             },
             {
                 "additional_kwargs": {
                     "tool_calls": [
+                        {"function": {"name": "search_hotel_candidates"}},
                         {"function": {"name": "search_baidu_places"}},
                     ]
                 }

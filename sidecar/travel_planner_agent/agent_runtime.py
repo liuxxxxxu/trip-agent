@@ -11,7 +11,8 @@ from travel_planner_agent.schemas import PlanReport, PlanRequest
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
-    "transport": {"12306_query-tickets", "get_transport_context"},
+    "transport": {"search_train_candidates"},
+    "hotel": {"search_hotel_candidates"},
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }

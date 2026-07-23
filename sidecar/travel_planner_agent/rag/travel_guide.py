@@ -215,7 +215,8 @@ def search_guide_rows(destination_city: str, limit: int, config: ServiceConfig) 
 @tool
 def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> GuideRetrievalResult:
     """Retrieve prepared travel-guide snippets from Milvus for a destination."""
-    return retrieve_guide_context(destination_city, limit=limit)
+    bounded_limit = min(max(1, int(limit)), 6)
+    return retrieve_guide_context(destination_city, limit=bounded_limit)
 
 
 def guide_row_to_document(row: GuideRow, source_metadata: dict[str, str]) -> Document:
