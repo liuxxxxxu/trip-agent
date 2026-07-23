@@ -222,6 +222,18 @@ def test_extract_plan_report_accepts_langchain_structured_response():
     assert extract_plan_report({"structured_response": report.model_dump()}) == report
 
 
+def test_extract_plan_report_accepts_plan_report_instance():
+    report = sample_report()
+
+    assert extract_plan_report(report) is report
+
+
+def test_extract_plan_report_accepts_assistant_message_json_content():
+    report = sample_report()
+
+    assert extract_plan_report({"messages": [{"content": report.model_dump_json()}]}) == report
+
+
 def test_validate_required_evidence_requires_controlled_train_and_hotel_tools():
     validate_required_evidence({"messages": required_tool_messages()})
 
@@ -544,6 +556,30 @@ def test_run_agent_with_repair_repairs_missing_required_evidence_on_first_output
     assert len(calls) == 2
 
 
+def test_run_agent_with_repair_repairs_invalid_plan_report_once():
+    calls = []
+    valid = sample_report()
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            calls.append(payload)
+            if len(calls) == 1:
+                return {"messages": [{"content": '{"overview": {"destination": "Taian"}}'}]}
+            return {
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "search_train_candidates"},
+                    {"type": "tool_call", "name": "search_hotel_candidates"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+                "structured_response": valid,
+            }
+
+    assert run_agent_with_repair(FakeAgent(), sample_request(), lambda *_: None) == valid
+    assert len(calls) == 2
+
+
 def test_run_agent_with_repair_raises_clear_error_after_repaired_required_evidence_failure():
     report = sample_report()
 
@@ -661,16 +697,19 @@ def test_run_agent_with_repair_preserves_verified_wrapper_hotel_candidate():
 
 def test_run_agent_with_repair_validates_required_evidence_before_accepting_first_output():
     report = sample_report()
+    calls = []
 
     class FakeAgent:
         def invoke(self, payload, config=None):
+            calls.append(payload)
             return {
                 "structured_response": report,
                 "messages": required_tool_messages(include_train=False),
             }
 
-    with pytest.raises(RuntimeError, match="required evidence tools were not attempted"):
+    with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
         run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+    assert len(calls) == 2
 
 
 def test_run_agent_with_repair_returns_valid_report_after_first_invalid_output():

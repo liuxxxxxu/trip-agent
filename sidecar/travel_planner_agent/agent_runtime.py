@@ -105,6 +105,36 @@ def extract_plan_report(agent_output: object) -> PlanReport:
         return agent_output
     if isinstance(agent_output, dict) and "structured_response" in agent_output:
         return PlanReport.model_validate(agent_output["structured_response"])
+    if isinstance(agent_output, dict):
+        messages = agent_output.get("messages")
+        if isinstance(messages, list):
+            for message in messages:
+                content = _message_value(message, "content")
+                if isinstance(content, str):
+                    try:
+                        decoded = json.loads(content)
+                    except json.JSONDecodeError:
+                        continue
+                    try:
+                        return PlanReport.model_validate(decoded)
+                    except ValidationError:
+                        continue
+                if isinstance(content, list):
+                    for block in content:
+                        if not (
+                            isinstance(block, dict)
+                            and block.get("type") == "text"
+                            and isinstance(block.get("text"), str)
+                        ):
+                            continue
+                        try:
+                            decoded = json.loads(block["text"])
+                        except json.JSONDecodeError:
+                            continue
+                        try:
+                            return PlanReport.model_validate(decoded)
+                        except ValidationError:
+                            continue
     return PlanReport.model_validate(agent_output)
 
 

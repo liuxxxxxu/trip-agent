@@ -33,7 +33,11 @@ def sample_report() -> PlanReport:
                 "preference_fit": "food",
             },
             "transport": [],
-            "weather": {"mode": "unavailable", "summary": "unavailable", "packing_notes": []},
+            "weather": {
+                "mode": "unavailable",
+                "summary": "unavailable",
+                "packing_notes": [],
+            },
             "accommodations": [],
             "attractions": [],
             "daily_itinerary": [],
@@ -48,7 +52,10 @@ def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
     fake_agent = object()
     report = sample_report()
 
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.load_service_config",
+        lambda: "config",
+    )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.create_travel_butler_agent",
         lambda config: created.update(agent_config=config) or fake_agent,
@@ -60,119 +67,102 @@ def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
         progress("validation", "validated")
         return report
 
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.run_agent_with_repair", fake_run)
     monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
-        lambda request, config, progress: [],
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
-        lambda request, progress: None,
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        fake_run,
     )
 
     stages = []
-    assert generate_plan(sample_request(), lambda stage, message: stages.append(stage)) == report
+    assert (
+        generate_plan(sample_request(), lambda stage, message: stages.append(stage))
+        == report
+    )
     assert created["agent_config"] == "config"
     assert created["agent"] is fake_agent
     assert created["request"] == sample_request()
     assert stages == ["validation"]
 
 
-def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
+def test_generate_plan_does_not_replace_agent_transport_after_generation(monkeypatch):
     report = sample_report()
-    report.practical_reminders.append("实时交通证据不足，交通方案已按未实时验证处理")
-    live_transport = [
-        {
-            "direction": "outbound",
-            "train_no": "G1252",
-            "departure_station": "上海虹桥",
-            "arrival_station": "天津西",
-            "departure_time": "11:10",
-            "arrival_time": "16:57",
-            "duration": "05:47",
-            "seat_summary": "second_class: 有",
-            "price_summary": "二等座: 745.0元",
-            "reason": "12306实时返回车次",
-            "realtime_verified": True,
-        }
-    ]
-    live_transport = [PlanReport.model_validate({**report.model_dump(), "transport": live_transport}).transport[0]]
+    report.transport = []
+    stages = []
 
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {"type": "tool_call", "name": "get_weather_context"},
+                    {"type": "tool_call", "name": "search_train_candidates"},
+                    {"type": "tool_call", "name": "search_hotel_candidates"},
+                    {"type": "tool_call", "name": "search_baidu_places"},
+                    {"type": "tool_call", "name": "retrieve_travel_guide_context"},
+                ],
+            }
+
     monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress: report,
+        "travel_planner_agent.agent_orchestrator.load_service_config",
+        lambda: object(),
     )
     monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
-        lambda request, config, progress: live_transport,
+        "travel_planner_agent.agent_orchestrator.create_travel_butler_agent",
+        lambda config: FakeAgent(),
     )
 
-    generated = generate_plan(sample_request(), lambda stage, message: None)
+    returned = generate_plan(
+        sample_request(), lambda stage, message: stages.append(stage)
+    )
 
-    assert generated.transport == live_transport
-    assert not any("实时交通证据不足" in reminder for reminder in generated.practical_reminders)
+    assert returned.transport == []
+    assert stages == ["agent_startup", "agent_generation", "validation"]
 
 
-def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
+def test_generate_plan_does_not_override_agent_weather_after_generation(monkeypatch):
     report = sample_report()
     report.weather = PlanReport.model_validate(
         {
             **report.model_dump(),
             "weather": {
                 "mode": "seasonal_guidance",
-                "summary": "天气为季节性参考，出发前请重新查询实时天气预报以调整行程。",
-                "packing_notes": ["带伞"],
+                "summary": "agent weather guidance",
+                "packing_notes": ["umbrella"],
             },
         }
     ).weather
-    report.practical_reminders.append("天气为季节性参考，出发前请重新查询实时天气预报以调整行程。")
-    live_weather = PlanReport.model_validate(
-        {
-            **report.model_dump(),
-            "weather": {
-                "mode": "real_forecast",
-                "summary": "南京实时天气预报：2026-07-24: 小雨；2026-07-25: 阴；2026-07-26: 多云",
-                "packing_notes": ["根据实时预报调整衣物"],
-            },
-        }
-    ).weather
-    captured = {}
 
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.load_service_config",
+        lambda: "config",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.create_travel_butler_agent",
+        lambda config: object(),
+    )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress: report,
     )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
-        lambda request, config, progress: [],
-    )
 
-    def fake_weather(request, progress):
-        captured["request"] = request
-        progress("weather", "weather queried")
-        return live_weather
+    generated = generate_plan(sample_request(), lambda stage, message: None)
 
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.fetch_weather_section", fake_weather)
-
-    stages = []
-    generated = generate_plan(sample_request(), lambda stage, message: stages.append(stage))
-
-    assert captured["request"] == sample_request()
-    assert generated.weather == live_weather
-    assert "weather" in stages
-    assert not any("天气为季节性参考" in reminder for reminder in generated.practical_reminders)
+    assert generated.weather == report.weather
 
 
 def test_generate_plan_surfaces_clear_agent_runtime_error(monkeypatch):
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.load_service_config",
+        lambda: "config",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.create_travel_butler_agent",
+        lambda config: object(),
+    )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress: (_ for _ in ()).throw(RuntimeError("Agent did not return a valid PlanReport")),
+        lambda agent, request, progress: (_ for _ in ()).throw(
+            RuntimeError("Agent did not return a valid PlanReport")
+        ),
     )
 
     with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
