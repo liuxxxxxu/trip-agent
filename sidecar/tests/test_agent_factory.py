@@ -268,3 +268,46 @@ def test_build_chat_model_splits_provider_prefixed_model(monkeypatch):
     assert captured["kwargs"]["model_provider"] == "openai"
     assert captured["kwargs"]["base_url"] == "https://api.siliconflow.cn/v1"
     assert captured["kwargs"]["api_key"] == "secret"
+
+
+def test_build_chat_model_disables_kimi_thinking_for_tool_choice(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    model = build_chat_model(
+        ServiceConfig(
+            llm_model="openai:kimi-k2.6",
+            llm_url="https://api.moonshot.cn/v1",
+            llm_api_key="secret",
+        )
+    )
+
+    assert model == "model"
+    assert captured["model"] == "kimi-k2.6"
+    assert captured["kwargs"]["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
+def test_build_chat_model_leaves_other_openai_compatible_models_unchanged(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    build_chat_model(
+        ServiceConfig(
+            llm_model="openai:zai-org/GLM-5.2",
+            llm_url="https://api.siliconflow.cn/v1",
+            llm_api_key="secret",
+        )
+    )
+
+    assert "extra_body" not in captured["kwargs"]

@@ -61,7 +61,16 @@ def build_chat_model(config: ServiceConfig):
         kwargs["base_url"] = config.llm_url
     if config.llm_api_key:
         kwargs["api_key"] = config.llm_api_key
+    if _requires_disabled_thinking_for_tool_choice(config, model_name):
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     return init_chat_model(model_name, **kwargs)
+
+
+def _requires_disabled_thinking_for_tool_choice(
+    config: ServiceConfig, model_name: str
+) -> bool:
+    base_url = (config.llm_url or "").lower()
+    return "moonshot" in base_url and model_name.lower().startswith("kimi-k2.6")
 
 
 def build_travel_butler_middleware() -> tuple[object, ...]:
