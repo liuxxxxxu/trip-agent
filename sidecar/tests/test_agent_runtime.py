@@ -1715,7 +1715,7 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert len(returned.accommodations) == 1
 
 
-def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodation_without_evidence():
+def test_run_agent_with_repair_removes_unverified_accommodation_without_evidence():
     report = sample_report()
     report.accommodations = [
         AccommodationOption(
@@ -1745,12 +1745,7 @@ def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodatio
         FakeAgent(), sample_request(), lambda stage, message: None
     )
 
-    accommodation = returned.accommodations[0]
-    assert accommodation.realtime_verified is False
-    assert accommodation.hotel_id == ""
-    assert accommodation.price_summary == ""
-    assert accommodation.room_summary == ""
-    assert accommodation.cancellation_note == ""
+    assert returned.accommodations == []
 
 
 def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call():

@@ -781,7 +781,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
     report.accommodations[:] = [
         accommodation
         for accommodation in report.accommodations
-        if not is_generic_accommodation_name(accommodation.name)
+        if accommodation.realtime_verified
     ]
 
 

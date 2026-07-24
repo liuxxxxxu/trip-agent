@@ -185,8 +185,8 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
   });
 
-  test("filters generic accommodation guidance and shows an empty hotel state", async () => {
-    const genericName = "station area chain hotel";
+  test("hides unverified concrete-looking accommodations and shows an empty hotel state", async () => {
+    const unverifiedName = "Fabricated Hotel";
     const wrapper = mount(PlanReportView, {
       props: {
         report: {
@@ -194,9 +194,10 @@ describe("PlanReportView", () => {
           accommodations: [
             {
               ...completeReport.accommodations[0],
-              name: genericName,
+              name: unverifiedName,
               location_note: "Station area",
               reason: "Choose a verified hotel nearby",
+              realtime_verified: false,
               hotel_id: "generic-hotel",
               price_summary: "CNY 500",
               room_summary: "Generic room",
@@ -211,7 +212,7 @@ describe("PlanReportView", () => {
 
     expect(wrapper.findAll('[data-testid="hotel-card"]').length).toBe(0);
     expect(wrapper.get('[data-testid="hotel-empty-state"]').isVisible()).toBe(true);
-    expect(wrapper.text()).not.toContain(genericName);
+    expect(wrapper.text()).not.toContain(unverifiedName);
     expect(wrapper.text()).not.toContain("Station area");
     expect(wrapper.text()).not.toContain("Generic room");
     expect(wrapper.text()).not.toContain("CNY 500");

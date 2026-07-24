@@ -63,3 +63,28 @@ git diff --check
 
 Results: 79 focused Python tests passed; 10 desktop tests passed; `git diff --check`
 completed with no whitespace errors.
+
+## Re-review Fix: Evidence-Backed Hotel Cards Only
+
+- Updated runtime report filtering so only accommodations with
+  `realtime_verified=True` remain in final report data. This removes unverified
+  concrete-looking entries such as `Fabricated Hotel`, rather than merely
+  clearing their metadata.
+- Strengthened the desktop accommodation filter with the same verification
+  condition as a defensive display guard.
+- Updated the runtime regression to expect `Fabricated Hotel` to be removed,
+  and updated the desktop regression to confirm an unverified
+  concrete-looking hotel produces no `hotel-card` and shows the empty state.
+- Hotel cards continue to contain only name, location, and reason. No booking,
+  reservation, or MCP lifecycle behavior was added.
+
+### Re-review Verification
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_tools.py::test_generic_accommodation_names_are_detected sidecar\tests\test_tools.py::test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel sidecar\tests\test_agent_runtime.py -v
+npm.cmd --prefix apps/desktop run test -- PlanReportView.test.ts
+git diff --check
+```
+
+Results: 79 focused Python tests passed; 10 desktop tests passed; `git diff --check`
+completed with no whitespace errors.

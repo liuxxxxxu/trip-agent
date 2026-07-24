@@ -26,7 +26,7 @@ function isGenericAccommodationName(name: string): boolean {
 
 const visibleAccommodations = computed(() =>
   props.accommodations
-    .filter((item) => !isGenericAccommodationName(item.name))
+    .filter((item) => item.realtime_verified && !isGenericAccommodationName(item.name))
     .slice(0, 6),
 );
 </script>
