@@ -151,7 +151,7 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("返程出发站4 -> 返程到达站4");
     expect(wrapper.text()).not.toContain("余票字段0");
     expect(wrapper.text()).not.toContain("去程推荐理由0");
-    expect(wrapper.text()).not.toContain("G100");
+    expect(wrapper.text()).toContain("G100 出发站0 -> 到达站0");
     expect(wrapper.text()).not.toContain("时段外备选");
   });
 

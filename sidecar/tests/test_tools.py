@@ -518,3 +518,12 @@ def test_travel_butler_tools_contains_required_agent_tools():
         "retrieve_travel_guide_context",
         "rank_accommodation_candidates",
     }.issubset(tool_names)
+def test_transport_fallback_does_not_invent_train_numbers():
+    options = get_transport_context.invoke(
+        {"departure_city": "上海", "destination_city": "淮南"}
+    )
+
+    assert len(options) == 2
+    assert all(option.realtime_verified is False for option in options)
+    assert all(option.train_no == "未取得实时车次" for option in options)
+    assert all("G" not in option.train_no and "D" not in option.train_no for option in options)

@@ -7,8 +7,9 @@ from travel_planner_agent.live_transport import (
     _fetch_live_transport_options_async,
     _mcp_text_payload,
     _select_trains,
+    format_transport_evidence_context,
 )
-from travel_planner_agent.schemas import PlanRequest
+from travel_planner_agent.schemas import PlanRequest, TransportOption
 
 
 def sample_request() -> PlanRequest:
@@ -30,6 +31,42 @@ def test_mcp_text_payload_parses_first_text_block_json():
     assert _mcp_text_payload([{"type": "text", "text": "{\"success\": true}"}]) == {
         "success": True
     }
+
+
+def test_format_transport_evidence_context_includes_train_numbers_and_times():
+    options = [
+        TransportOption(
+            direction="outbound",
+            train_no="G1252",
+            departure_station="上海虹桥",
+            arrival_station="淮南南",
+            departure_time="11:10",
+            arrival_time="16:57",
+            duration="05:47",
+            seat_summary="二等座: 有",
+            price_summary="二等座: 245元",
+            reason="实时返回",
+            realtime_verified=True,
+        ),
+        TransportOption(
+            direction="return",
+            train_no="D5561",
+            departure_station="淮南南",
+            arrival_station="上海虹桥",
+            departure_time="14:20",
+            arrival_time="19:10",
+            duration="04:50",
+            seat_summary="二等座: 有",
+            price_summary="二等座: 230元",
+            reason="实时返回",
+            realtime_verified=True,
+        ),
+    ]
+
+    context = format_transport_evidence_context(options)
+
+    assert "outbound G1252 上海虹桥->淮南南 11:10-16:57" in context
+    assert "return D5561 淮南南->上海虹桥 14:20-19:10" in context
 
 
 def test_select_trains_prefers_available_in_window_high_speed_options():

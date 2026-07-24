@@ -9,6 +9,8 @@ from travel_planner_agent.agent_factory import _load_12306_mcp_tools
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.schemas import PlanRequest, TransportOption
 
+NO_SEAT_TEXT = {"", "无", "--"}
+
 
 def _mcp_text_payload(result: object) -> dict[str, Any] | None:
     if not isinstance(result, list) or not result:
@@ -30,7 +32,7 @@ def _has_available_seat(train: dict[str, Any]) -> bool:
     seats = train.get("seats")
     if not isinstance(seats, dict):
         return False
-    return any(str(value).strip() not in {"", "无", "--"} for value in seats.values())
+    return any(str(value).strip() not in NO_SEAT_TEXT for value in seats.values())
 
 
 def _duration_minutes(duration: str) -> int:
@@ -85,7 +87,7 @@ def _seat_summary(seats: object) -> str:
     available = [
         f"{seat}: {count}"
         for seat, count in seats.items()
-        if str(count).strip() not in {"", "无", "--"}
+        if str(count).strip() not in NO_SEAT_TEXT
     ]
     return "；".join(available[:4]) or "当前席别暂无可售余票"
 
@@ -210,3 +212,18 @@ def fetch_live_transport_options(
         if progress is not None:
             progress("transport", f"Live 12306 transport query unavailable: {exc}")
         return []
+
+
+def format_transport_evidence_context(options: list[TransportOption]) -> str:
+    verified = [option for option in options if option.realtime_verified]
+    if not verified:
+        return "No live 12306 train options were verified."
+    return "\n".join(
+        (
+            f"{option.direction} {option.train_no} "
+            f"{option.departure_station}->{option.arrival_station} "
+            f"{option.departure_time}-{option.arrival_time} "
+            f"duration {option.duration}; seats {option.seat_summary}; price {option.price_summary}"
+        )
+        for option in verified[:6]
+    )
