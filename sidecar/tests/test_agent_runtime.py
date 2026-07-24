@@ -104,6 +104,51 @@ def test_extract_plan_report_accepts_assistant_json_content_when_response_format
     assert extracted == report
 
 
+def test_extract_plan_report_accepts_langchain_plan_report_tool_call():
+    report = sample_report()
+
+    class FakeAIMessage:
+        content = ""
+        tool_calls = [{"name": "PlanReport", "args": report.model_dump()}]
+        invalid_tool_calls = []
+
+    extracted = extract_plan_report(
+        {
+            "messages": [
+                {"role": "user", "content": "Generate a PlanReport."},
+                FakeAIMessage(),
+            ]
+        }
+    )
+
+    assert extracted == report
+
+
+def test_extract_plan_report_accepts_openai_style_plan_report_arguments():
+    report = sample_report()
+
+    extracted = extract_plan_report(
+        {
+            "messages": [
+                {
+                    "additional_kwargs": {
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "PlanReport",
+                                    "arguments": report.model_dump_json(),
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+
+    assert extracted == report
+
+
 def test_extract_plan_report_accepts_fenced_assistant_json_content():
     report = sample_report()
 

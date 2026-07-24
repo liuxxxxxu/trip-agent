@@ -107,6 +107,8 @@ def extract_plan_report(agent_output: object) -> PlanReport:
         return PlanReport.model_validate(agent_output["structured_response"])
     if isinstance(agent_output, dict) and isinstance(agent_output.get("messages"), list):
         for message in reversed(agent_output["messages"]):
+            if (report := _message_plan_report_tool_call(message)) is not None:
+                return report
             if (content := _message_content_text(message)) is None:
                 continue
             for candidate in _json_candidates_from_text(content):
@@ -115,6 +117,45 @@ def extract_plan_report(agent_output: object) -> PlanReport:
                 except ValidationError:
                     continue
     return PlanReport.model_validate(agent_output)
+
+
+def _message_plan_report_tool_call(message: object) -> PlanReport | None:
+    for tool_calls in (
+        _message_value(message, "tool_calls"),
+        _message_value(message, "invalid_tool_calls"),
+        _message_value(_message_value(message, "additional_kwargs"), "tool_calls"),
+        _message_value(_message_value(message, "additional_kwargs"), "invalid_tool_calls"),
+    ):
+        if not isinstance(tool_calls, list):
+            continue
+        for call in tool_calls:
+            name, args = _tool_call_name_and_args(call)
+            if name not in {"PlanReport", "plan_report"}:
+                continue
+            if (report := _plan_report_from_tool_args(args)) is not None:
+                return report
+    return None
+
+
+def _tool_call_name_and_args(call: object) -> tuple[str | None, object]:
+    name = _message_value(call, "name")
+    args = _message_value(call, "args")
+    if args is None:
+        args = _message_value(call, "arguments")
+    function = _message_value(call, "function")
+    if function is not None:
+        name = _message_value(function, "name") or name
+        args = _message_value(function, "arguments") or args
+    return name if isinstance(name, str) else None, args
+
+
+def _plan_report_from_tool_args(args: object) -> PlanReport | None:
+    try:
+        if isinstance(args, str):
+            return PlanReport.model_validate_json(args)
+        return PlanReport.model_validate(args)
+    except (TypeError, ValueError, ValidationError):
+        return None
 
 
 def _message_content_text(message: object) -> str | None:
