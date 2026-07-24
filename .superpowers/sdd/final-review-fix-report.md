@@ -88,3 +88,11 @@ Implementation commit: `1bd001a45e93b6367f88edfa8eefb172c2d87d5e`
 - `npm.cmd install --package-lock-only` reported 5 dependency audit findings
   (3 moderate, 1 high, 1 critical); resolving them may require dependency
   upgrades beyond this bounded review pass.
+
+## Trip Evidence Quality Follow-up
+
+- Agent-generated verified transport now requires matching 12306 ticket and fare evidence; unsupported verified options are removed after repair failure.
+- Deterministic weather is authoritative for all modes, with distinct unavailable, beyond-window, partial, and zero-overlap states.
+- Verified hotel locations must be nonempty and match hotel search/detail payload values; the desktop also hides empty-location cards.
+- Nameless Baidu POIs are filtered, and provider-backed chain hotel names are not rejected solely for containing `连锁酒店`.
+- Verification: sidecar 190 passed; desktop 24 passed; `git diff --check` passed.

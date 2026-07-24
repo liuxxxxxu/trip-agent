@@ -10,7 +10,6 @@ GENERIC_ACCOMMODATION_MARKERS = (
     "商圈酒店",
     "住宿策略",
     "住宿建议",
-    "连锁酒店",
     "未命名住宿",
     "可核验酒店",
     "station area chain hotel",

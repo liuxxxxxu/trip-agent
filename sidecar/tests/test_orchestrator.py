@@ -167,6 +167,92 @@ def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
     assert not any("天气为季节性参考" in reminder for reminder in generated.practical_reminders)
 
 
+def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_unavailable(
+    monkeypatch,
+):
+    report = sample_report()
+    report.weather.summary = "Agent-generated weather"
+    deterministic_weather = PlanReport.model_validate(
+        {
+            **report.model_dump(),
+            "weather": {
+                "mode": "unavailable",
+                "summary": "Provider weather is unavailable",
+                "packing_notes": ["Check again before departure"],
+            },
+        }
+    ).weather
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="": report,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress: deterministic_weather,
+    )
+
+    generated = generate_plan(sample_request(), lambda stage, message: None)
+
+    assert generated.weather == deterministic_weather
+
+
+def test_generate_plan_removes_fabricated_verified_train_when_prefetch_is_empty(
+    monkeypatch,
+):
+    report = sample_report()
+    report.transport = [
+        PlanReport.model_validate(
+            {
+                **report.model_dump(),
+                "transport": [
+                    {
+                        "direction": "outbound",
+                        "train_no": "G9999",
+                        "departure_station": "Shanghai Hongqiao",
+                        "arrival_station": "Hangzhou East",
+                        "departure_time": "09:00",
+                        "arrival_time": "10:00",
+                        "duration": "01:00",
+                        "seat_summary": "Available",
+                        "price_summary": "CNY 1",
+                        "reason": "Fabricated verified train",
+                        "realtime_verified": True,
+                    }
+                ],
+            }
+        ).transport[0]
+    ]
+    invocations = []
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            invocations.append(payload)
+            return {"structured_response": report, "messages": []}
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: FakeAgent())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress: None,
+    )
+
+    generated = generate_plan(sample_request(), lambda stage, message: None)
+
+    assert generated.transport == []
+    assert len(invocations) == 2
+
+
 def test_generate_plan_surfaces_clear_agent_runtime_error(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())

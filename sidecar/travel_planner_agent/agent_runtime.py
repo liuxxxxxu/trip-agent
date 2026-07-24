@@ -638,8 +638,8 @@ def _hotel_detail_matches_candidate(
     ]
     if canonical_hotel_id is not None:
         return (
-            _hotel_detail_payload_supports_report(
-                accommodation, detail_result.payload
+            _hotel_detail_payloads_support_report(
+                accommodation, candidate, detail_result.payload
             )
             and _hotel_id_matches(canonical_hotel_id, detail_args)
             and _hotel_name_matches_or_is_missing(accommodation.name, detail_args)
@@ -663,8 +663,8 @@ def _hotel_detail_matches_candidate(
 
     if not _hotel_name_matches(accommodation.name, detail_args):
         return False
-    return _hotel_detail_payload_supports_report(
-        accommodation, detail_result.payload
+    return _hotel_detail_payloads_support_report(
+        accommodation, candidate, detail_result.payload
     ) and (
         not identity_records
         or all(
@@ -675,11 +675,16 @@ def _hotel_detail_matches_candidate(
     )
 
 
-def _hotel_detail_payload_supports_report(
-    accommodation, payload: object
+def _hotel_detail_payloads_support_report(
+    accommodation, *payloads: object
 ) -> bool:
-    payload_values = _hotel_detail_scalar_payload_values(payload)
-    populated_summaries = [
+    payload_values = [
+        value
+        for payload in payloads
+        for value in _hotel_detail_scalar_payload_values(payload)
+    ]
+    location = _normalized_hotel_value(accommodation.location_note)
+    populated_details = [
         normalized_summary
         for summary in (
             accommodation.price_summary,
@@ -688,8 +693,8 @@ def _hotel_detail_payload_supports_report(
         )
         if (normalized_summary := _normalized_hotel_value(summary)) is not None
     ]
-    return bool(populated_summaries) and all(
-        summary in payload_values for summary in populated_summaries
+    return location is not None and bool(populated_details) and all(
+        detail in payload_values for detail in [location, *populated_details]
     )
 
 
@@ -801,6 +806,19 @@ def _clear_accommodation_verified_details(accommodation) -> None:
     accommodation.cancellation_note = ""
 
 
+def _remove_unsupported_verified_transport(
+    agent_output: object, report: PlanReport, request: PlanRequest
+) -> None:
+    if not any(option.realtime_verified for option in report.transport):
+        return
+    try:
+        validate_live_transport_evidence(agent_output, request, report)
+    except RuntimeError:
+        report.transport[:] = [
+            option for option in report.transport if not option.realtime_verified
+        ]
+
+
 def run_agent_with_repair(
     agent,
     request: PlanRequest,
@@ -816,6 +834,7 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
+        validate_live_transport_evidence(first_output, request, report)
         validate_live_hotel_evidence(first_output, request, report)
         _downgrade_accommodations_to_non_realtime_guidance(
             first_output, report, request
@@ -831,6 +850,7 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
+            validate_live_transport_evidence(repaired_output, request, report)
             validate_live_hotel_evidence(repaired_output, request, report)
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
@@ -842,6 +862,9 @@ def run_agent_with_repair(
                 f"{repair_error}"
             ) from repair_error
         except RuntimeError:
+            _remove_unsupported_verified_transport(
+                repaired_output, report, request
+            )
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )

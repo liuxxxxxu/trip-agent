@@ -9,7 +9,6 @@ const genericAccommodationMarkers = [
   "商圈酒店",
   "住宿策略",
   "住宿建议",
-  "连锁酒店",
   "未命名住宿",
   "可核验酒店",
   "station area chain hotel",
@@ -26,7 +25,12 @@ function isGenericAccommodationName(name: string): boolean {
 
 const visibleAccommodations = computed(() =>
   props.accommodations
-    .filter((item) => item.realtime_verified && !isGenericAccommodationName(item.name))
+    .filter(
+      (item) =>
+        item.realtime_verified &&
+        Boolean(item.location_note.trim()) &&
+        !isGenericAccommodationName(item.name),
+    )
     .slice(0, 6),
 );
 </script>

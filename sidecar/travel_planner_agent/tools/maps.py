@@ -189,8 +189,11 @@ def fetch_baidu_attractions(
         results = [item for item in raw_results if isinstance(item, dict)]
 
     recommendations: list[Recommendation] = []
-    for item in results[:5]:
-        name = str(item.get("name") or f"{destination_city} attraction")
+    for item in results:
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        name = raw_name.strip()
         location_note = str(item.get("address") or item.get("area") or "")
         rating = _extract_rating(item)
         history_culture_metadata = _extract_history_culture_metadata(item)
@@ -208,6 +211,8 @@ def fetch_baidu_attractions(
                 realtime_verified=True,
             )
         )
+        if len(recommendations) == 5:
+            break
 
     return recommendations or build_area_level_attractions(destination_city, preference_tags)
 

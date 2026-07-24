@@ -15,9 +15,12 @@ def build_weather_section(
     return_date: date,
     forecast_days: list[dict[str, str]],
     today: date | None = None,
+    forecast_window_exceeded: bool = False,
 ) -> WeatherSection:
     current_day = today or date.today()
-    forecast_limit = current_day + timedelta(days=15)
+    forecast_window_exceeded = forecast_window_exceeded or (
+        _forecast_days_for_trip(departure_date, return_date, current_day) is None
+    )
     trip_dates = _trip_dates(departure_date, return_date)
     forecast_by_date = {
         forecast_date: item
@@ -31,7 +34,14 @@ def build_weather_section(
         for trip_date in covered_trip_dates
     ]
 
-    if forecast_days and return_date <= forecast_limit and not missing_trip_dates:
+    if forecast_window_exceeded:
+        return WeatherSection(
+            mode="seasonal_guidance",
+            summary=f"{destination_city}\u884c\u7a0b\u65e5\u671f\u8d85\u51fa\u5b9e\u65f6\u9884\u62a5\u7a97\u53e3\uff0c\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae\u3002",
+            packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u51fa\u53d1\u524d\u91cd\u65b0\u6838\u5bf9\u5b9e\u65f6\u9884\u62a5"],
+        )
+
+    if forecast_days and not missing_trip_dates:
         return WeatherSection(
             mode="real_forecast",
             summary=f"{destination_city}\u65c5\u884c\u65e5\u671f\u5929\u6c14\uff1a" + "\uff1b".join(covered_summaries),
@@ -50,19 +60,23 @@ def build_weather_section(
             packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u6309\u5df2\u8986\u76d6\u65e5\u671f\u5929\u6c14\u8c03\u6574\u8863\u7269", "\u7f3a\u5931\u65e5\u671f\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2"],
         )
 
+    if forecast_days:
+        missing = "\u3001".join(day.isoformat() for day in missing_trip_dates)
+        return WeatherSection(
+            mode="seasonal_guidance",
+            summary=(
+                f"{destination_city}\u672a\u53d6\u5f97\u65c5\u884c\u65e5\u671f\u5185\u7684\u5929\u6c14\uff1b"
+                f"\u7f3a\u5c11 {missing}\uff0c\u8bf7\u51fa\u53d1\u524d\u590d\u6838\u5b9e\u65f6\u9884\u62a5\u3002"
+            ),
+            packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u7f3a\u5931\u65e5\u671f\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2"],
+        )
+
     if not forecast_days:
         return WeatherSection(
             mode="unavailable",
             summary=f"{destination_city}\u5b9e\u65f6\u5929\u6c14\u6570\u636e\u5f53\u524d\u4e0d\u53ef\u7528\uff0c\u8bf7\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2\u3002",
             packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2\u5b9e\u65f6\u9884\u62a5"],
         )
-
-    return WeatherSection(
-        mode="seasonal_guidance",
-        summary=f"{destination_city}\u884c\u7a0b\u65e5\u671f\u8d85\u51fa\u5b9e\u65f6\u9884\u62a5\u7a97\u53e3\uff0c\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae\u3002",
-        packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u51fa\u53d1\u524d\u91cd\u65b0\u6838\u5bf9\u5b9e\u65f6\u9884\u62a5"],
-    )
-
 
 def _trip_dates(departure_date: date, return_date: date) -> list[date]:
     return [
@@ -217,6 +231,7 @@ def get_weather_context(
     return_date: date,
 ) -> WeatherSection:
     """Return normalized weather context for a destination and travel window."""
+    current_day = date.today()
     forecast_days = fetch_hefeng_forecast(
         destination_city,
         load_service_config(),
@@ -228,4 +243,8 @@ def get_weather_context(
         departure_date=departure_date,
         return_date=return_date,
         forecast_days=forecast_days,
+        today=current_day,
+        forecast_window_exceeded=(
+            _forecast_days_for_trip(departure_date, return_date, current_day) is None
+        ),
     )

@@ -51,7 +51,7 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
             and "12306实时余票" not in reminder
         ]
     weather = fetch_weather_section(request, progress)
-    if weather and weather.mode != "unavailable":
+    if weather is not None:
         report.weather = weather
         report.practical_reminders = [
             reminder

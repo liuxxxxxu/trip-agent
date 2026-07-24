@@ -219,6 +219,27 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("Generic cancellation");
   });
 
+  test("hides verified accommodations without a location", async () => {
+    const wrapper = mount(PlanReportView, {
+      props: {
+        report: {
+          ...completeReport,
+          accommodations: [
+            {
+              ...completeReport.accommodations[0],
+              location_note: "",
+            },
+          ],
+        },
+      },
+    });
+
+    await wrapper.get('[data-testid="report-nav-hotels"]').trigger("click");
+
+    expect(wrapper.findAll('[data-testid="hotel-card"]').length).toBe(0);
+    expect(wrapper.get('[data-testid="hotel-empty-state"]').isVisible()).toBe(true);
+  });
+
   test("renders each report page from the report navigation", async () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
 

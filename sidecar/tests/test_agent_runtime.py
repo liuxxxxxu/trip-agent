@@ -331,6 +331,7 @@ def successful_price_messages(*train_numbers: str):
 def verified_accommodation() -> AccommodationOption:
     return AccommodationOption(
         name="West Lake Hotel",
+        location_note="West Lake District",
         reason="Live option",
         realtime_verified=True,
         price_summary="CNY 350 including tax",
@@ -387,7 +388,14 @@ def matching_hotel_evidence_messages() -> list[dict[str, object]]:
         *successful_hotel_messages(
             "hotel_searchHotels",
             args=matching_hotel_search_args(),
-            payload={"results": [{"hotelName": "West Lake Hotel"}]},
+            payload={
+                "results": [
+                    {
+                        "hotelName": "West Lake Hotel",
+                        "address": "West Lake District",
+                    }
+                ]
+            },
             call_id="hotel-search",
         ),
         *successful_hotel_messages(
@@ -414,6 +422,34 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
     )
 
 
+def test_live_hotel_evidence_rejects_fabricated_location_note():
+    report = sample_report()
+    accommodation = verified_accommodation()
+    accommodation.location_note = "Fabricated station area"
+    report.accommodations = [accommodation]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {"messages": matching_hotel_evidence_messages()},
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_empty_location_note():
+    report = sample_report()
+    accommodation = verified_accommodation()
+    accommodation.location_note = ""
+    report.accommodations = [accommodation]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {"messages": matching_hotel_evidence_messages()},
+            sample_request(),
+            report,
+        )
+
+
 @pytest.mark.parametrize(
     "search_payload",
     [
@@ -438,6 +474,7 @@ def test_live_hotel_evidence_accepts_nested_search_envelope_records(search_paylo
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -512,6 +549,7 @@ def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
                         "data": {
                             "hotel": {
                                 "hotelName": "West Lake Hotel",
+                                "address": "West Lake District",
                                 "price": "CNY 350 including tax",
                                 "rooms": ["Deluxe room available"],
                                 "cancellationPolicy": "Free cancellation before 18:00",
@@ -551,7 +589,7 @@ def test_live_hotel_evidence_accepts_json_text_content_blocks():
                     payload=[
                         {
                             "type": "text",
-                            "text": '{"price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
+                            "text": '{"address": "West Lake District", "price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
                         }
                     ],
                     call_id="hotel-detail",
@@ -617,6 +655,7 @@ def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -640,6 +679,7 @@ def test_live_hotel_evidence_rejects_verified_accommodation_with_all_detail_summ
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             **summaries,
@@ -828,6 +868,7 @@ def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -849,6 +890,7 @@ def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -867,6 +909,7 @@ def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_pay
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -888,6 +931,7 @@ def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_pay
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                     },
@@ -905,6 +949,7 @@ def test_live_hotel_evidence_rejects_populated_cancellation_note_absent_from_pay
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1098,6 +1143,7 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1129,7 +1175,8 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
                         {
                             "type": "text",
                             "text": (
-                                '{"price": "CNY 350 including tax", '
+                                '{"address": "West Lake District", '
+                                '"price": "CNY 350 including tax", '
                                 '"rooms": ["Deluxe room"], '
                                 '"cancellationPolicy": "Free cancellation before 18:00"}'
                             ),
@@ -1248,6 +1295,7 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
         AccommodationOption(
             name="West Lake Hotel",
             hotel_id="hotel-123",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1270,6 +1318,7 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
                     args={"hotelId": "hotel-123"},
                     payload={
                         "hotelId": "hotel-123",
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -1837,6 +1886,7 @@ def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
     repaired_report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -2108,7 +2158,7 @@ def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
-def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
+def test_run_agent_with_repair_removes_verified_transport_without_live_evidence():
     report = sample_report()
     fallback = verified_transport_option("outbound", "G123")
     fallback.realtime_verified = True
@@ -2131,7 +2181,7 @@ def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
     assert returned is report
-    assert returned.transport[0].realtime_verified is True
+    assert returned.transport == []
 
 
 def test_run_agent_with_repair_returns_valid_report_when_evidence_is_incomplete():

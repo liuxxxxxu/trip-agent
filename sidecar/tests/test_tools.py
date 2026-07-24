@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from travel_planner_agent.tools import travel_butler_tools
 from travel_planner_agent.tools.accommodation import (
@@ -304,6 +304,28 @@ def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_mis
     assert "游览价值：请结合开放时间、交通和个人行程安排游览时长" in reason
 
 
+def test_fetch_baidu_attractions_filters_nameless_provider_results(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {"address": "Unknown Road", "uid": "poi-without-name"},
+                    {"name": "West Lake", "address": "Xihu District", "uid": "poi-1"},
+                ],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert [item.name for item in recommendations] == ["West Lake"]
+    assert all(item.realtime_verified for item in recommendations)
+
+
 def test_fetch_baidu_attractions_ignores_generic_history_category_metadata(monkeypatch):
     monkeypatch.setattr(
         "travel_planner_agent.tools.maps.requests.get",
@@ -506,6 +528,7 @@ def test_weather_marks_missing_forecast_data_as_unavailable():
         departure_date=date(2027, 8, 10),
         return_date=date(2027, 8, 12),
         forecast_days=[],
+        today=date(2027, 8, 1),
     )
 
     assert weather.mode == "unavailable"
@@ -525,6 +548,27 @@ def test_weather_marks_dates_beyond_available_forecast_as_seasonal_guidance():
     assert "\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae" in weather.summary
 
 
+def test_weather_tool_marks_empty_forecast_beyond_window_as_seasonal_guidance(monkeypatch):
+    today = date.today()
+    departure_date = today + timedelta(days=20)
+    return_date = departure_date + timedelta(days=2)
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.weather.fetch_hefeng_forecast",
+        lambda *args, **kwargs: [],
+    )
+
+    weather = get_weather_context.invoke(
+        {
+            "destination_city": "Hangzhou",
+            "departure_date": departure_date,
+            "return_date": return_date,
+        }
+    )
+
+    assert weather.mode == "seasonal_guidance"
+    assert "超出实时预报窗口" in weather.summary
+
+
 def test_weather_downgrades_trip_outside_returned_three_day_forecast():
     weather = build_weather_section(
         destination_city="Hangzhou",
@@ -539,6 +583,8 @@ def test_weather_downgrades_trip_outside_returned_three_day_forecast():
     )
 
     assert weather.mode == "seasonal_guidance"
+    assert "缺少 2026-08-05、2026-08-06、2026-08-07" in weather.summary
+    assert "超出实时预报窗口" not in weather.summary
 
 
 def test_accommodation_ranking_prefers_budget_and_location_fit():
@@ -567,7 +613,7 @@ def test_generic_accommodation_names_are_detected():
     assert is_generic_accommodation_name("湖山商圈住宿策略")
     assert is_generic_accommodation_name("淮南 accommodation guidance")
     assert is_generic_accommodation_name("station area chain hotel")
-    assert is_generic_accommodation_name("淮南连锁酒店")
+    assert not is_generic_accommodation_name("如家连锁酒店淮南火车站店")
     assert is_generic_accommodation_name("")
     assert is_generic_accommodation_name("未命名住宿")
     assert not is_generic_accommodation_name("全季酒店淮南火车站店")
