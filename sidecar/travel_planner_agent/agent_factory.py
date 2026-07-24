@@ -62,6 +62,8 @@ def build_chat_model(config: ServiceConfig):
         kwargs["base_url"] = config.llm_url
     if config.llm_api_key:
         kwargs["api_key"] = config.llm_api_key
+    if model_name.startswith("kimi-"):
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     return init_chat_model(model_name, **kwargs)
 
 

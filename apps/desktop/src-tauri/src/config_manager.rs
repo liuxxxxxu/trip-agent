@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::{config_template, load_config, merge_redacted_config, redact_config, save_config};
+    use std::fs;
 
     #[test]
     fn redacts_long_api_keys_but_keeps_the_last_four_characters() {
@@ -36,6 +37,19 @@ mod tests {
             load_config(&directory.path().join("missing.json")).unwrap(),
             config_template()
         );
+    }
+
+    #[test]
+    fn loads_configuration_with_utf8_bom() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        fs::write(
+            &path,
+            format!("\u{feff}{}", serde_json::to_string(&config_template()).unwrap()),
+        )
+        .unwrap();
+
+        assert_eq!(load_config(&path).unwrap(), config_template());
     }
 
     #[test]
@@ -81,7 +95,8 @@ pub fn load_config(path: &Path) -> Result<AppConfig> {
     if !path.exists() {
         return Ok(config_template());
     }
-    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+    let contents = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(contents.trim_start_matches('\u{feff}'))?)
 }
 
 fn redact_secret(value: &str) -> String {
