@@ -8,6 +8,10 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.tools.accommodation import (
+    downgrade_to_accommodation_guidance,
+    is_generic_accommodation_name,
+)
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
@@ -761,6 +765,9 @@ def _downgrade_accommodations_to_non_realtime_guidance(
     agent_output: object, report: PlanReport, request: PlanRequest
 ) -> None:
     for accommodation in report.accommodations:
+        if is_generic_accommodation_name(accommodation.name):
+            downgrade_to_accommodation_guidance(accommodation, request.destination_city)
+            continue
         if not accommodation.realtime_verified:
             _clear_accommodation_verified_details(accommodation)
             continue
@@ -776,14 +783,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
 def _downgrade_accommodation_to_non_realtime_guidance(
     accommodation, request: PlanRequest
 ) -> None:
-    accommodation.name = f"{request.destination_city} accommodation guidance"
-    accommodation.reason = (
-        "Hotel availability, room types, prices, and cancellation terms were "
-        "not verified in real time; compare current options before booking."
-    )
-    accommodation.location_note = ""
-    accommodation.realtime_verified = False
-    _clear_accommodation_verified_details(accommodation)
+    downgrade_to_accommodation_guidance(accommodation, request.destination_city)
 
 
 def _clear_accommodation_verified_details(accommodation) -> None:

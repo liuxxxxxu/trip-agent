@@ -173,15 +173,16 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).not.toContain("酒店6");
   });
 
-  test("switches to hotel page and renders room price cancellation details", async () => {
+  test("switches to hotel page and renders only hotel recommendation details", async () => {
     const wrapper = mount(PlanReportView, { props: { report: completeReport } });
 
     await wrapper.get('[data-testid="report-nav-hotels"]').trigger("click");
 
     expect(wrapper.get('[data-testid="report-page-hotels"]').isVisible()).toBe(true);
-    expect(wrapper.text()).toContain("\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e");
-    expect(wrapper.text()).toContain("\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39");
-    expect(wrapper.text()).toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
+    expect(wrapper.text()).toContain("住宿推荐");
+    expect(wrapper.text()).not.toContain("\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e");
+    expect(wrapper.text()).not.toContain("\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39");
+    expect(wrapper.text()).not.toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
   });
 
   test("renders each report page from the report navigation", async () => {

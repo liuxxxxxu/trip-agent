@@ -2,6 +2,8 @@ from datetime import date
 
 from travel_planner_agent.tools import travel_butler_tools
 from travel_planner_agent.tools.accommodation import (
+    downgrade_to_accommodation_guidance,
+    is_generic_accommodation_name,
     rank_accommodation_candidates,
     rank_accommodations,
 )
@@ -458,10 +460,44 @@ def test_accommodation_ranking_prefers_budget_and_location_fit():
     assert ranked[0].name == "\u6e56\u6ee8\u4fbf\u6377\u9152\u5e97"
     assert isinstance(ranked[0], AccommodationOption)
     assert ranked[0].realtime_verified is False
-    assert "not real-time verified" in ranked[0].reason
+    assert "非实时住宿建议" in ranked[0].reason
     assert ranked[0].price_summary == ""
     assert ranked[0].room_summary == ""
     assert ranked[0].cancellation_note == ""
+
+
+def test_generic_accommodation_names_are_detected():
+    assert is_generic_accommodation_name("淮南火车站附近连锁酒店")
+    assert is_generic_accommodation_name("湖山商圈住宿策略")
+    assert is_generic_accommodation_name("淮南 accommodation guidance")
+    assert not is_generic_accommodation_name("全季酒店淮南火车站店")
+    assert not is_generic_accommodation_name("淮南万达嘉华酒店")
+
+
+def test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel():
+    option = AccommodationOption(
+        name="淮南火车站附近连锁酒店",
+        location_note="淮南火车站、湖山附近",
+        reason="交通方便",
+        realtime_verified=True,
+        hotel_id="fake",
+        price_summary="300元",
+        room_summary="大床房",
+        cancellation_note="免费取消",
+    )
+
+    downgrade_to_accommodation_guidance(option, "淮南")
+
+    assert option.name == "未取得淮南可核验酒店"
+    assert option.location_note == "淮南火车站、湖山附近"
+    assert option.reason == (
+        "未取得具体酒店证据；建议优先在该区域筛选真实酒店名称、评分和交通距离后再预订。"
+    )
+    assert option.realtime_verified is False
+    assert option.hotel_id == ""
+    assert option.price_summary == ""
+    assert option.room_summary == ""
+    assert option.cancellation_note == ""
 
 
 def test_transport_tool_wrapper_delegates_to_fallback_builder(monkeypatch):

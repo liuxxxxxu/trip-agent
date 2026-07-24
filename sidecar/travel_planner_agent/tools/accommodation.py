@@ -4,6 +4,41 @@ from langchain_core.tools import tool
 
 from travel_planner_agent.schemas import AccommodationOption
 
+GENERIC_ACCOMMODATION_MARKERS = (
+    "附近连锁酒店",
+    "周边酒店",
+    "商圈酒店",
+    "住宿策略",
+    "住宿建议",
+    "accommodation guidance",
+    "hotel guidance",
+)
+
+
+def is_generic_accommodation_name(name: str) -> bool:
+    normalized = "".join(name.split()).casefold()
+    return any(
+        "".join(marker.split()).casefold() in normalized
+        for marker in GENERIC_ACCOMMODATION_MARKERS
+    )
+
+
+def downgrade_to_accommodation_guidance(
+    accommodation: AccommodationOption,
+    destination_city: str,
+) -> None:
+    original_location = accommodation.location_note.strip()
+    accommodation.name = f"未取得{destination_city}可核验酒店"
+    accommodation.location_note = original_location or f"{destination_city}核心交通或商圈区域"
+    accommodation.reason = (
+        "未取得具体酒店证据；建议优先在该区域筛选真实酒店名称、评分和交通距离后再预订。"
+    )
+    accommodation.realtime_verified = False
+    accommodation.hotel_id = ""
+    accommodation.price_summary = ""
+    accommodation.room_summary = ""
+    accommodation.cancellation_note = ""
+
 
 def rank_accommodations(
     candidates: list[dict[str, object]],
@@ -27,8 +62,8 @@ def rank_accommodations(
         AccommodationOption(
             name=str(item.get("name", "未命名住宿")),
             reason=(
-                f"Area-level fallback recommendation for {item.get('area', 'unknown area')}; "
-                "not real-time verified."
+                f"{item.get('area', '推荐区域')}位置与预算较匹配；"
+                "该条为非实时住宿建议，预订前请核对真实酒店。"
             ),
             location_note=str(item.get("area", "")),
             realtime_verified=False,
