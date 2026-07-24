@@ -163,3 +163,92 @@ async def test_fetch_live_transport_options_builds_realtime_transport(monkeypatc
     assert all(option.realtime_verified for option in options)
     assert options[0].train_no == "G1252"
     assert "二等座: 745.0元" in options[0].price_summary
+
+
+@pytest.mark.asyncio
+async def test_fetch_live_transport_options_marks_unverified_when_fare_is_missing(monkeypatch):
+    class FakeTool:
+        def __init__(self, name):
+            self.name = name
+
+        async def ainvoke(self, args):
+            if self.name == "12306_query-tickets":
+                return [
+                    {
+                        "type": "text",
+                        "text": (
+                            "{\"success\": true, \"trains\": ["
+                            "{\"train_no\":\"G1252\",\"start_time\":\"11:10\","
+                            "\"arrive_time\":\"16:57\",\"duration\":\"05:47\","
+                            "\"seats\":{\"second_class\":\"available\"}}"
+                            "]}"
+                        ),
+                    }
+                ]
+            return [
+                {
+                    "type": "text",
+                    "text": "{\"success\": true, \"data\": []}",
+                }
+            ]
+
+    async def fake_load_tools(url):
+        return [FakeTool("12306_query-tickets"), FakeTool("12306_query-ticket-price")]
+
+    monkeypatch.setattr(
+        "travel_planner_agent.live_transport._load_12306_mcp_tools", fake_load_tools
+    )
+
+    options = await _fetch_live_transport_options_async(
+        sample_request(), ServiceConfig(mcp_12306_url="http://mcp.example")
+    )
+
+    assert len(options) == 2
+    assert all(not option.realtime_verified for option in options)
+
+
+@pytest.mark.asyncio
+async def test_fetch_live_transport_options_marks_unverified_when_fare_has_no_price_value(monkeypatch):
+    class FakeTool:
+        def __init__(self, name):
+            self.name = name
+
+        async def ainvoke(self, args):
+            if self.name == "12306_query-tickets":
+                return [
+                    {
+                        "type": "text",
+                        "text": (
+                            "{\"success\": true, \"trains\": ["
+                            "{\"train_no\":\"G1252\",\"start_time\":\"11:10\","
+                            "\"arrive_time\":\"16:57\",\"duration\":\"05:47\","
+                            "\"seats\":{\"second_class\":\"available\"}}"
+                            "]}"
+                        ),
+                    }
+                ]
+            return [
+                {
+                    "type": "text",
+                    "text": (
+                        "{\"success\": true, \"data\": ["
+                        "{\"train_code\":\"G1252\","
+                        "\"prices\":{\"second_class\":\"available\"}}"
+                        "]}"
+                    ),
+                }
+            ]
+
+    async def fake_load_tools(url):
+        return [FakeTool("12306_query-tickets"), FakeTool("12306_query-ticket-price")]
+
+    monkeypatch.setattr(
+        "travel_planner_agent.live_transport._load_12306_mcp_tools", fake_load_tools
+    )
+
+    options = await _fetch_live_transport_options_async(
+        sample_request(), ServiceConfig(mcp_12306_url="http://mcp.example")
+    )
+
+    assert len(options) == 2
+    assert all(not option.realtime_verified for option in options)

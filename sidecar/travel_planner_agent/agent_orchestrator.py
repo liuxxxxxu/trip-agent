@@ -30,7 +30,11 @@ def fetch_weather_section(
     except Exception as exc:
         if progress is not None:
             progress("weather", f"Weather forecast query unavailable: {exc}")
-        return None
+        return WeatherSection(
+            mode="unavailable",
+            summary=f"{request.destination_city}实时天气数据当前不可用，请出发前重新查询。",
+            packing_notes=["准备轻便雨具", "携带舒适步行鞋", "出发前重新查询实时预报"],
+        )
 
 
 def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) -> PlanReport:
@@ -41,8 +45,11 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
     report = run_agent_with_repair(
         agent, request, progress, evidence_context=evidence_context
     )
-    if live_transport:
-        report.transport = live_transport
+    verified_live_transport = [
+        option for option in live_transport if option.realtime_verified
+    ]
+    if verified_live_transport:
+        report.transport = verified_live_transport
         report.practical_reminders = [
             reminder
             for reminder in report.practical_reminders

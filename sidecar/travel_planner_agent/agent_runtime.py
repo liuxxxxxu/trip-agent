@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
@@ -331,7 +332,7 @@ def validate_live_transport_evidence(
     if not verified_options and not require_live_transport:
         return
 
-    ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
+    ticket_results = _successful_tool_call_results(agent_output, "12306_query-tickets")
     has_outbound = any(
         _ticket_call_matches_direction(
             call,
@@ -339,7 +340,7 @@ def validate_live_transport_evidence(
             request.destination_city,
             request.departure_date.isoformat(),
         )
-        for call in ticket_calls
+        for call, _ in ticket_results
     )
     has_return = any(
         _ticket_call_matches_direction(
@@ -348,31 +349,217 @@ def validate_live_transport_evidence(
             request.departure_city,
             request.return_date.isoformat(),
         )
-        for call in ticket_calls
+        for call, _ in ticket_results
     )
     if not (has_outbound and has_return):
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 ticket evidence "
             "for both outbound and return directions "
             f"(recognized outbound={has_outbound}, return={has_return}, "
-            f"ticket_call_count={len(ticket_calls)})"
+            f"ticket_call_count={len(ticket_results)})"
         )
 
     if not verified_options:
         return
 
-    priced_train_numbers = {
-        _argument_value(call.args, ("train_no", "train_number", "train_code"))
-        for call in _successful_tool_calls(agent_output, "12306_query-ticket-price")
-    }
+    missing_tickets = sorted(
+        {
+            option.train_no
+            for option in verified_options
+            if not _transport_option_has_ticket_result(option, request, ticket_results)
+        }
+    )
+    if missing_tickets:
+        raise RuntimeError(
+            "realtime_verified transport requires returned 12306 ticket records for: "
+            + ", ".join(missing_tickets)
+        )
+
+    price_results = _successful_tool_call_results(agent_output, "12306_query-ticket-price")
     missing_prices = sorted(
-        {option.train_no for option in verified_options if option.train_no not in priced_train_numbers}
+        {
+            option.train_no
+            for option in verified_options
+            if not _transport_option_has_price_result(option, price_results)
+        }
     )
     if missing_prices:
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 fare evidence for: "
             + ", ".join(missing_prices)
         )
+
+
+def _transport_option_has_ticket_result(
+    option,
+    request: PlanRequest,
+    ticket_results: list[tuple[ToolCallEvidence, ToolResultEvidence]],
+) -> bool:
+    if option.direction == "outbound":
+        departure_city = request.departure_city
+        destination_city = request.destination_city
+        travel_date = request.departure_date.isoformat()
+    else:
+        departure_city = request.destination_city
+        destination_city = request.departure_city
+        travel_date = request.return_date.isoformat()
+
+    return any(
+        _ticket_call_matches_direction(call, departure_city, destination_city, travel_date)
+        and _provider_payload_successful(result.payload)
+        and option.train_no in _ticket_payload_train_numbers(result.payload)
+        for call, result in ticket_results
+    )
+
+
+def _transport_option_has_price_result(
+    option,
+    price_results: list[tuple[ToolCallEvidence, ToolResultEvidence]],
+) -> bool:
+    return any(
+        _argument_value(call.args, ("train_no", "train_number", "train_code")) == option.train_no
+        and _price_payload_supports_train(result.payload, option.train_no)
+        for call, result in price_results
+    )
+
+
+def _price_payload_supports_train(payload: object, train_no: str) -> bool:
+    train_numbers = _price_payload_train_numbers(payload)
+    return (
+        _provider_payload_successful(payload)
+        and _price_payload_has_any_prices(payload)
+        and train_no in train_numbers
+    )
+
+
+def _provider_payload_successful(payload: object) -> bool:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return True
+    if isinstance(payload, list):
+        return all(_provider_payload_successful(item) for item in payload)
+    if not isinstance(payload, dict):
+        return True
+
+    success = payload.get("success")
+    if isinstance(success, bool) and not success:
+        return False
+    if isinstance(success, str) and success.strip().casefold() in {"false", "0", "no"}:
+        return False
+    status = payload.get("status")
+    if isinstance(status, str) and status.strip().casefold() in {"failed", "fail", "error"}:
+        return False
+    if isinstance(status, int) and not isinstance(status, bool) and status != 0:
+        return False
+    code = payload.get("code")
+    if isinstance(code, str) and code.strip() not in {"", "0", "200"}:
+        return False
+    if isinstance(code, int) and not isinstance(code, bool) and code not in {0, 200}:
+        return False
+    return True
+
+
+def _ticket_payload_train_numbers(payload: object) -> set[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return set()
+    if isinstance(payload, dict):
+        train_numbers = {
+            str(value)
+            for key in ("train_no", "train_number", "train_code", "code")
+            if (value := payload.get(key)) is not None
+        }
+        for key in ("trains", "data", "results"):
+            train_numbers.update(_ticket_payload_train_numbers(payload.get(key)))
+        return train_numbers
+    if isinstance(payload, list):
+        train_numbers: set[str] = set()
+        for item in payload:
+            train_numbers.update(_ticket_payload_train_numbers(item))
+        return train_numbers
+    return set()
+
+
+def _price_payload_train_numbers(payload: object) -> set[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return set()
+    if isinstance(payload, dict):
+        train_numbers = {
+            str(value)
+            for key in ("train_no", "train_number", "train_code", "code")
+            if (value := payload.get(key)) is not None
+            and _price_payload_has_prices(payload)
+        }
+        for key in ("prices", "data", "results", "fares"):
+            train_numbers.update(_price_payload_train_numbers(payload.get(key)))
+        return train_numbers
+    if isinstance(payload, list):
+        train_numbers: set[str] = set()
+        for item in payload:
+            train_numbers.update(_price_payload_train_numbers(item))
+        return train_numbers
+    return set()
+
+
+def _price_payload_has_prices(payload: dict[str, object]) -> bool:
+    prices = payload.get("prices")
+    return _prices_value_has_actual_price(prices)
+
+
+def _prices_value_has_actual_price(prices: object) -> bool:
+    if isinstance(prices, dict):
+        return any(_is_actual_price_value(value) for value in prices.values())
+    if isinstance(prices, list):
+        return any(_price_record_has_actual_price(item) for item in prices)
+    return False
+
+
+def _price_record_has_actual_price(record: object) -> bool:
+    if isinstance(record, dict):
+        for key in ("price", "amount", "value", "fare"):
+            if _is_actual_price_value(record.get(key)):
+                return True
+        return any(
+            _price_record_has_actual_price(value)
+            for value in record.values()
+            if isinstance(value, (dict, list))
+        )
+    if isinstance(record, list):
+        return any(_price_record_has_actual_price(item) for item in record)
+    return _is_actual_price_value(record)
+
+
+def _is_actual_price_value(value: object) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value > 0
+    if isinstance(value, str):
+        stripped = value.strip()
+        return bool(stripped) and bool(re.search(r"\d", stripped))
+    return False
+
+
+def _price_payload_has_any_prices(payload: object) -> bool:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return False
+    if isinstance(payload, dict):
+        return _price_payload_has_prices(payload) or any(
+            _price_payload_has_any_prices(child) for child in payload.values()
+        )
+    if isinstance(payload, list):
+        return any(_price_payload_has_any_prices(item) for item in payload)
+    return False
 
 
 def validate_live_hotel_evidence(
@@ -675,13 +862,28 @@ def _hotel_detail_matches_candidate(
     )
 
 
-def _hotel_detail_payloads_support_report(
-    accommodation, *payloads: object
-) -> bool:
+_HOTEL_LOCATION_KEYS = (
+    "address",
+    "hotelAddress",
+    "hotel_address",
+    "location",
+    "location_note",
+    "area",
+    "businessArea",
+    "business_area",
+)
+
+
+def _hotel_detail_payloads_support_report(accommodation, *payloads: object) -> bool:
     payload_values = [
         value
         for payload in payloads
         for value in _hotel_detail_scalar_payload_values(payload)
+    ]
+    location_values = [
+        value
+        for payload in payloads
+        for value in _hotel_location_payload_values(payload)
     ]
     location = _normalized_hotel_value(accommodation.location_note)
     populated_details = [
@@ -693,9 +895,41 @@ def _hotel_detail_payloads_support_report(
         )
         if (normalized_summary := _normalized_hotel_value(summary)) is not None
     ]
-    return location is not None and bool(populated_details) and all(
-        detail in payload_values for detail in [location, *populated_details]
+    return (
+        location is not None
+        and location in location_values
+        and bool(populated_details)
+        and all(
+            detail in payload_values for detail in populated_details
+        )
     )
+
+
+def _hotel_location_payload_values(payload: object) -> list[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return []
+
+    if isinstance(payload, dict):
+        values = [
+            normalized
+            for key in _HOTEL_LOCATION_KEYS
+            if (normalized := _normalized_hotel_value(payload.get(key))) is not None
+        ]
+        return values + [
+            value
+            for child in payload.values()
+            for value in _hotel_location_payload_values(child)
+        ]
+    if isinstance(payload, list):
+        return [
+            value
+            for child in payload
+            for value in _hotel_location_payload_values(child)
+        ]
+    return []
 
 
 def _hotel_detail_scalar_payload_values(payload: object) -> list[str]:
@@ -806,17 +1040,70 @@ def _clear_accommodation_verified_details(accommodation) -> None:
     accommodation.cancellation_note = ""
 
 
-def _remove_unsupported_verified_transport(
+_CONCRETE_TRAIN_NUMBER_RE = re.compile(
+    r"(?i)(?:^|[^a-z0-9])(?:[gdczykts]?\d{1,5})(?:$|[^a-z0-9])"
+)
+
+
+def _remove_unsupported_transport(
     agent_output: object, report: PlanReport, request: PlanRequest
 ) -> None:
-    if not any(option.realtime_verified for option in report.transport):
-        return
     try:
         validate_live_transport_evidence(agent_output, request, report)
     except RuntimeError:
         report.transport[:] = [
             option for option in report.transport if not option.realtime_verified
         ]
+    report.transport[:] = [
+        option
+        for option in report.transport
+        if option.realtime_verified
+        or not _looks_like_concrete_train_number(option.train_no)
+    ]
+
+
+def _looks_like_concrete_train_number(train_no: str) -> bool:
+    return bool(_CONCRETE_TRAIN_NUMBER_RE.match(train_no.strip()))
+
+
+def _remove_unsupported_verified_attractions(agent_output: object, report: PlanReport) -> None:
+    verified_names = _verified_baidu_attraction_names(agent_output)
+    report.attractions[:] = [
+        attraction
+        for attraction in report.attractions
+        if not attraction.realtime_verified or attraction.name in verified_names
+    ]
+
+
+def _verified_baidu_attraction_names(agent_output: object) -> set[str]:
+    names: set[str] = set()
+    for _, result in _successful_tool_call_results(agent_output, "search_baidu_places"):
+        if _provider_payload_successful(result.payload):
+            names.update(_recommendation_names_from_payload(result.payload))
+    return names
+
+
+def _recommendation_names_from_payload(payload: object) -> set[str]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return set()
+    if isinstance(payload, dict):
+        names = {
+            str(value)
+            for key in ("name", "title")
+            if (value := payload.get(key)) is not None
+        }
+        for key in ("results", "recommendations", "data", "attractions"):
+            names.update(_recommendation_names_from_payload(payload.get(key)))
+        return names
+    if isinstance(payload, list):
+        names: set[str] = set()
+        for item in payload:
+            names.update(_recommendation_names_from_payload(item))
+        return names
+    return set()
 
 
 def run_agent_with_repair(
@@ -836,6 +1123,8 @@ def run_agent_with_repair(
         report = extract_plan_report(first_output)
         validate_live_transport_evidence(first_output, request, report)
         validate_live_hotel_evidence(first_output, request, report)
+        _remove_unsupported_transport(first_output, report, request)
+        _remove_unsupported_verified_attractions(first_output, report)
         _downgrade_accommodations_to_non_realtime_guidance(
             first_output, report, request
         )
@@ -852,6 +1141,8 @@ def run_agent_with_repair(
             report = extract_plan_report(repaired_output)
             validate_live_transport_evidence(repaired_output, request, report)
             validate_live_hotel_evidence(repaired_output, request, report)
+            _remove_unsupported_transport(repaired_output, report, request)
+            _remove_unsupported_verified_attractions(repaired_output, report)
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )
@@ -862,9 +1153,8 @@ def run_agent_with_repair(
                 f"{repair_error}"
             ) from repair_error
         except RuntimeError:
-            _remove_unsupported_verified_transport(
-                repaired_output, report, request
-            )
+            _remove_unsupported_transport(repaired_output, report, request)
+            _remove_unsupported_verified_attractions(repaired_output, report)
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )

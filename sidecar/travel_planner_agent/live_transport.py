@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -105,6 +106,30 @@ def _price_summary(price_payload: dict[str, Any] | None, train_code: str) -> str
     return "实时票价未返回，请以12306为准"
 
 
+def _has_price_for_train(price_payload: dict[str, Any] | None, train_code: str) -> bool:
+    rows = price_payload.get("data") if isinstance(price_payload, dict) else None
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or row.get("train_code") != train_code:
+            continue
+        prices = row.get("prices")
+        return isinstance(prices, dict) and any(
+            _is_actual_price_value(value) for value in prices.values()
+        )
+    return False
+
+
+def _is_actual_price_value(value: object) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value > 0
+    if isinstance(value, str):
+        return bool(re.search(r"\d", value.strip()))
+    return False
+
+
 async def _fetch_direction(
     tools: dict[str, object],
     *,
@@ -146,6 +171,7 @@ async def _fetch_direction(
                 }
             )
         )
+        has_price = _has_price_for_train(price_payload, train_code)
         options.append(
             TransportOption(
                 direction=direction,
@@ -162,7 +188,7 @@ async def _fetch_direction(
                     f"{'为时段外备选，' if outside_window else '在请求窗口内，'}"
                     "按可售席别、车次类型和耗时排序。"
                 ),
-                realtime_verified=True,
+                realtime_verified=has_price,
                 outside_requested_time_window=outside_window,
             )
         )

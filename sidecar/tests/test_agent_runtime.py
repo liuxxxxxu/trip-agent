@@ -17,6 +17,7 @@ from travel_planner_agent.schemas import (
     AccommodationOption,
     PlanReport,
     PlanRequest,
+    Recommendation,
     TransportOption,
 )
 
@@ -250,7 +251,7 @@ def verified_transport_option(direction: str, train_no: str) -> TransportOption:
 
 def live_ticket_messages(*, include_return: bool = True, ticket_status: str = "success", ticket_content=None):
     request = sample_request()
-    ticket_content = {"trains": [{"train_no": "G123"}]} if ticket_content is None else ticket_content
+    ticket_content = {"trains": [{"train_no": "G123"}, {"train_no": "G456"}]} if ticket_content is None else ticket_content
     messages = [
         {
             "tool_calls": [
@@ -321,7 +322,14 @@ def successful_price_messages(*train_numbers: str):
                     "name": "12306_query-ticket-price",
                     "tool_call_id": call_id,
                     "status": "success",
-                    "content": {"prices": [{"seat": "second", "price": 73}]},
+                    "content": {
+                        "data": [
+                            {
+                                "train_code": train_no,
+                                "prices": [{"seat": "second", "price": 73}],
+                            }
+                        ]
+                    },
                 },
             ]
         )
@@ -1961,7 +1969,12 @@ def test_live_transport_evidence_accepts_mcp_train_date_argument():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "tool_calls": [
@@ -1981,7 +1994,12 @@ def test_live_transport_evidence_accepts_mcp_train_date_argument():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -2019,7 +2037,12 @@ def test_live_transport_evidence_accepts_city_station_mcp_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "tool_calls": [
@@ -2039,7 +2062,12 @@ def test_live_transport_evidence_accepts_city_station_mcp_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -2079,7 +2107,12 @@ def test_live_transport_evidence_accepts_json_string_tool_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "additional_kwargs": {
@@ -2103,7 +2136,12 @@ def test_live_transport_evidence_accepts_json_string_tool_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -2149,6 +2187,123 @@ def test_live_transport_evidence_rejects_verified_candidate_without_matching_pri
         )
 
 
+def test_live_transport_evidence_rejects_ticket_payload_without_reported_train():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages(
+            ticket_content={"trains": [{"train_no": "G999"}, {"train_no": "G456"}]}
+        )
+        + successful_price_messages("G123", "G456")
+    }
+
+    with pytest.raises(RuntimeError, match="returned 12306 ticket records.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_provider_failed_ticket_payload_with_train():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages(
+            ticket_content={
+                "success": False,
+                "trains": [{"train_no": "G123"}, {"train_no": "G456"}],
+            }
+        )
+        + successful_price_messages("G123", "G456")
+    }
+
+    with pytest.raises(RuntimeError, match="returned 12306 ticket records"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_price_payload_without_reported_train_price():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages()
+        + [
+            {
+                "tool_calls": [
+                    {
+                        "id": "price-g123",
+                        "name": "12306_query-ticket-price",
+                        "args": {"train_no": "G123"},
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-ticket-price",
+                "tool_call_id": "price-g123",
+                "status": "success",
+                "content": {
+                    "data": [
+                        {
+                            "train_code": "G999",
+                            "prices": [{"seat": "second", "price": 73}],
+                        }
+                    ]
+                },
+            },
+            *successful_price_messages("G456"),
+        ]
+    }
+
+    with pytest.raises(RuntimeError, match="fare evidence.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_price_payload_without_actual_price_value():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages()
+        + [
+            {
+                "tool_calls": [
+                    {
+                        "id": "price-g123",
+                        "name": "12306_query-ticket-price",
+                        "args": {"train_no": "G123"},
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-ticket-price",
+                "tool_call_id": "price-g123",
+                "status": "success",
+                "content": {
+                    "data": [
+                        {
+                            "train_code": "G123",
+                            "prices": [{"seat": "second"}],
+                        }
+                    ]
+                },
+            },
+            *successful_price_messages("G456"),
+        ]
+    }
+
+    with pytest.raises(RuntimeError, match="fare evidence.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
 def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     report = sample_report()
     fallback = verified_transport_option("outbound", "G123")
@@ -2182,6 +2337,173 @@ def test_run_agent_with_repair_removes_verified_transport_without_live_evidence(
 
     assert returned is report
     assert returned.transport == []
+
+
+def test_run_agent_with_repair_removes_unverified_concrete_train_number():
+    report = sample_report()
+    fallback = verified_transport_option("outbound", "G9999")
+    fallback.realtime_verified = False
+    report.transport = [fallback]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": report, "messages": []}
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.transport == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": report, "messages": []}
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_from_failed_baidu_payload():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    {
+                        "type": "tool",
+                        "name": "search_baidu_places",
+                        "tool_call_id": "baidu-places",
+                        "status": "success",
+                        "content": {
+                            "success": False,
+                            "results": [{"name": "Imaginary Museum"}],
+                        },
+                    },
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_from_numeric_failed_baidu_status():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    {
+                        "type": "tool",
+                        "name": "search_baidu_places",
+                        "tool_call_id": "baidu-places",
+                        "status": "success",
+                        "content": {
+                            "status": 1,
+                            "results": [{"name": "Imaginary Museum"}],
+                        },
+                    },
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_live_hotel_evidence_rejects_location_note_backed_only_by_price_field():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="CNY 350 including tax",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+        )
+    ]
+    output = {
+        "messages": successful_hotel_messages(
+            "hotel_searchHotels",
+            args={"hotelName": "West Lake Hotel"},
+            payload={
+                "hotels": [
+                    {
+                        "name": "West Lake Hotel",
+                        "address": "West Lake District",
+                        "price": "CNY 350 including tax",
+                    }
+                ]
+            },
+            call_id="hotel-search",
+        )
+        + successful_hotel_messages(
+            "hotel_getHotelDetail",
+            args={"hotelName": "West Lake Hotel"},
+            payload={
+                "hotelName": "West Lake Hotel",
+                "address": "West Lake District",
+                "price": "CNY 350 including tax",
+                "rooms": ["Deluxe room available"],
+                "cancellationPolicy": "Free cancellation before 18:00",
+            },
+            call_id="hotel-detail",
+        )
+    }
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(output, sample_request(), report)
 
 
 def test_run_agent_with_repair_returns_valid_report_when_evidence_is_incomplete():
