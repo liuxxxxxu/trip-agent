@@ -277,7 +277,8 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert "游览价值" in recommendations[0].reason
     assert "偏好匹配" in recommendations[0].reason
     assert "评分 4.8" in recommendations[0].reason
-    assert "natural scenery; lake" in recommendations[0].reason
+    assert "历史文化：百度地图本次仅确认POI名称、位置、评分；" in recommendations[0].reason
+    assert "natural scenery; lake" not in recommendations[0].reason
     assert "半日内的核心参观点" not in recommendations[0].reason
 
 
@@ -309,9 +310,16 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
     assert recommendations
     assert recommendations[0].realtime_verified is False
     assert "Hangzhou" in recommendations[0].name
+    assert "核心景区" in recommendations[0].name
     assert "未取得实时POI验证" in recommendations[0].reason
     assert "出行前请用地图核对开放时间和位置" in recommendations[0].reason
-    assert "\ufffd" not in recommendations[0].reason
+    assert "核心城区" in recommendations[0].location_note
+    for visible_field in (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    ):
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
 
 
 def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fails(monkeypatch):
@@ -335,9 +343,16 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fail
     assert recommendations
     assert recommendations[0].realtime_verified is False
     assert "Hangzhou" in recommendations[0].name
+    assert "核心景区" in recommendations[0].name
     assert "未取得实时POI验证" in recommendations[0].reason
     assert "出行前请用地图核对开放时间和位置" in recommendations[0].reason
-    assert "\ufffd" not in recommendations[0].reason
+    assert "核心城区" in recommendations[0].location_note
+    for visible_field in (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    ):
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
 
 
 def test_weather_tool_wrapper_delegates_and_returns_section(monkeypatch):

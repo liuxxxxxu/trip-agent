@@ -18,11 +18,11 @@ def _build_attraction_reason(
     preference_tags: list[str],
     location_note: str,
     rating: str | None,
-    poi_metadata: list[str],
+    history_culture_metadata: list[str],
 ) -> str:
-    metadata_text = "；".join(poi_metadata)
+    metadata_text = "；".join(history_culture_metadata)
     if metadata_text:
-        history_culture = f"历史文化：百度地图返回的分类或详情为{metadata_text}；可结合官方介绍补充历史文化背景。"
+        history_culture = f"历史文化：百度地图返回的历史文化相关信息为{metadata_text}；可结合官方介绍补充背景。"
         sightseeing_value = (
             f"游览价值：可将{metadata_text}作为筛选线索；"
             "请结合开放时间、交通和个人行程安排游览时长。"
@@ -48,20 +48,67 @@ def _build_attraction_reason(
     return "".join(parts)
 
 
-def _extract_poi_metadata(item: dict[str, object]) -> list[str]:
+def _extract_history_culture_metadata(item: dict[str, object]) -> list[str]:
     sources: list[dict[str, object]] = [item]
     detail_info = item.get("detail_info")
     if isinstance(detail_info, dict):
         sources.append(detail_info)
 
+    history_culture_keys = (
+        "history",
+        "culture",
+        "historical_culture",
+        "heritage",
+        "cultural_relic",
+        "cultural_heritage",
+        "历史",
+        "文化",
+        "历史文化",
+        "文物",
+    )
+    history_culture_markers = (
+        "历史",
+        "文化",
+        "文物",
+        "遗址",
+        "古迹",
+        "古建筑",
+        "古城",
+        "纪念",
+        "博物馆",
+        "人文",
+        "传统",
+        "非遗",
+        "historical",
+        "cultural",
+        "heritage",
+        "museum",
+        "ancient",
+        "archaeological",
+        "memorial",
+    )
     values: list[str] = []
     for source in sources:
-        for key in ("tag", "category", "type", "detail", "description", "introduction"):
+        for key in (
+            "tag",
+            "category",
+            "type",
+            "detail",
+            "description",
+            "introduction",
+            *history_culture_keys,
+        ):
             value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                values.append(value.strip())
-            elif isinstance(value, list):
-                values.extend(str(part).strip() for part in value if isinstance(part, str) and part.strip())
+            candidates = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+            for candidate in candidates:
+                if not isinstance(candidate, str):
+                    continue
+                candidate = candidate.strip()
+                if candidate and (
+                    key in history_culture_keys
+                    or any(marker in candidate.lower() for marker in history_culture_markers)
+                ):
+                    values.append(candidate)
 
     return list(dict.fromkeys(values))
 
@@ -132,7 +179,7 @@ def fetch_baidu_attractions(
         name = str(item.get("name") or f"{destination_city} attraction")
         location_note = str(item.get("address") or item.get("area") or "")
         rating = _extract_rating(item)
-        poi_metadata = _extract_poi_metadata(item)
+        history_culture_metadata = _extract_history_culture_metadata(item)
         recommendations.append(
             Recommendation(
                 name=name,
@@ -141,7 +188,7 @@ def fetch_baidu_attractions(
                     preference_tags,
                     location_note,
                     rating,
-                    poi_metadata,
+                    history_culture_metadata,
                 ),
                 location_note=location_note,
                 realtime_verified=True,
