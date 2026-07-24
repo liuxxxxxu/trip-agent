@@ -304,6 +304,36 @@ def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_mis
     assert "游览价值：请结合开放时间、交通和个人行程安排游览时长" in reason
 
 
+def test_fetch_baidu_attractions_ignores_generic_history_category_metadata(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        "name": "City Museum",
+                        "address": "Central District",
+                        "tag": "museum",
+                        "category": "museum",
+                        "type": "museum",
+                    }
+                ],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou",
+        ["museums"],
+        ServiceConfig(baidu_ak="secret"),
+    )
+
+    reason = recommendations[0].reason
+    assert "历史文化：百度地图本次仅确认POI名称、位置；" in reason
+    assert "历史文化相关信息为museum" not in reason
+
+
 def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
     recommendations = fetch_baidu_attractions("Hangzhou", ["museums"], ServiceConfig())
 
@@ -319,6 +349,21 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
         recommendations[0].reason,
         recommendations[0].location_note,
     ):
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
+
+
+def test_fetch_baidu_attractions_area_fallback_uses_first_visit_copy_without_preferences():
+    recommendations = fetch_baidu_attractions("Hangzhou", [], ServiceConfig())
+
+    assert recommendations
+    assert recommendations[0].realtime_verified is False
+    visible_fields = (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    )
+    assert "首次到访" in recommendations[0].reason
+    for visible_field in visible_fields:
         assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
 
 

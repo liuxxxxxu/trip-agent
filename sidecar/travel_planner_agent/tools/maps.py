@@ -87,26 +87,40 @@ def _extract_history_culture_metadata(item: dict[str, object]) -> list[str]:
         "archaeological",
         "memorial",
     )
+    descriptive_keys = (
+        "description",
+        "intro",
+        "introduction",
+        "summary",
+        "detail",
+    )
+    generic_category_values = {
+        "museum",
+        "heritage",
+        "memorial",
+        "博物馆",
+        "遗产",
+        "纪念馆",
+    }
     values: list[str] = []
     for source in sources:
-        for key in (
-            "tag",
-            "category",
-            "type",
-            "detail",
-            "description",
-            "introduction",
-            *history_culture_keys,
-        ):
+        for key in (*descriptive_keys, *history_culture_keys):
             value = source.get(key)
             candidates = [value] if isinstance(value, str) else value if isinstance(value, list) else []
             for candidate in candidates:
                 if not isinstance(candidate, str):
                     continue
                 candidate = candidate.strip()
-                if candidate and (
-                    key in history_culture_keys
-                    or any(marker in candidate.lower() for marker in history_culture_markers)
+                normalized_candidate = candidate.casefold()
+                is_substantive = len(candidate) >= 20 or sum("\u4e00" <= char <= "\u9fff" for char in candidate) >= 8
+                if (
+                    candidate
+                    and is_substantive
+                    and normalized_candidate not in generic_category_values
+                    and (
+                        key in history_culture_keys
+                        or any(marker in normalized_candidate for marker in history_culture_markers)
+                    )
                 ):
                     values.append(candidate)
 
