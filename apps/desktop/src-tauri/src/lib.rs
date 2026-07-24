@@ -7,7 +7,7 @@ pub mod schema;
 pub mod sidecar_manager;
 pub mod sidecar_protocol;
 
-use app_paths::AppPaths;
+use app_paths::{roaming_app_config_directory, AppPaths};
 use config_manager::{
     load_config as load_config_file, merge_redacted_config, save_config as save_config_file,
 };
@@ -20,6 +20,9 @@ use schema::{AppConfig, HistoryEntry, PlanReport};
 use tauri::Manager;
 
 pub(crate) fn app_paths(app: &tauri::AppHandle) -> Result<AppPaths, String> {
+    if let Some(directory) = roaming_app_config_directory() {
+        return Ok(AppPaths::from_config_directory(&directory));
+    }
     let directory = app
         .path()
         .app_config_dir()
