@@ -1,30 +1,48 @@
-# Task 5 Report: Ticket candidates by direction
+# Task 5 Report: Agent Prompt and Tool Menu Grounding
 
-## Delivered
+## Implementation
 
-- Split transport candidates into fixed outbound and return sections.
-- Limit each direction to three cards.
-- Show each candidate's seat summary and the `时段外备选` label when applicable.
-- Replace the combined transport empty state with `暂未获得去程车次` and `暂未获得返程车次`.
-- Leave the accommodation section unchanged.
+- Replaced the travel-butler system prompt with readable Chinese constraints for time-window-aware first and last days, hotel naming evidence, attraction depth, 12306 train numbers, and trip-date-only weather.
+- Restored `travel_butler_tools()` to the agent tool menu alongside hotel MCP tools.
+- Kept the local transport fallback conditional: it is included only when a live `12306_query-tickets` tool is unavailable.
+- Updated focused agent-factory tests for the new prompt contract and local tool behavior.
 
-## TDD evidence
+## TDD Evidence
 
-1. Added the grouping, seat-summary, out-of-window-label, and direction-empty-state assertions.
-2. Ran `npm.cmd test -- PlanReportView.test.ts` before implementation: it failed because the prior view omitted seat summaries and used a single combined empty state.
-3. Implemented the smallest presentation-only change, then reran the focused test successfully.
+1. Added the two Task 5 tests before production changes.
+2. Ran the required focused command. Both tests failed as expected because the old prompt lacked the new constraints and the tool menu was empty.
+3. Implemented the prompt and tool-menu changes.
+4. Re-ran the focused command: both tests passed.
 
 ## Verification
 
-- `npm.cmd test -- PlanReportView.test.ts` — 1 file, 6 tests passed.
-- `npm.cmd test` — 3 files, 14 tests passed.
-- `npm.cmd run build` — `vue-tsc --noEmit` and Vite production build passed.
+Command:
 
-## Scope
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -v
+```
 
-Only the desktop report component and its test were changed; no schema, sidecar, or backend work was included.
+Result: 21 passed.
 
-## Review follow-up
+## Self-Review
 
-- Corrected the accommodation-preservation test after the two transport grids shifted the accommodation grid from index 1 to index 2.
-- Re-ran the focused report test (6 passed), full frontend suite (14 passed), and production build (passed).
+- Confirmed local weather, Baidu Places, RAG, accommodation ranking, and conditional transport fallback are present in the agent menu.
+- Confirmed live 12306 MCP tools are still not passed directly to `create_agent` and continue to set the live-transport requirement flag.
+- Confirmed the active prompt has all Task 5 constraints and no longer contains the superseded prompt.
+- Ran `git diff --check` after removing trailing blank lines.
+
+## Review Fix
+
+- Added loaded 12306 MCP tools to the `create_agent` tool menu between hotel MCP tools and local tools.
+- Retained the existing conditional local fallback behavior: `get_transport_context` is omitted only when `12306_query-tickets` is available.
+- Updated the live-12306 test to require the loaded MCP tool in the menu while continuing to require the local transport fallback to be absent.
+
+## Review Fix Verification
+
+Command:
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -v
+```
+
+Result: 21 passed in 46.62s.

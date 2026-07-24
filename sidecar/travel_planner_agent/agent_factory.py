@@ -151,7 +151,7 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
     local_tools = travel_butler_tools(
         include_transport_fallback=not requires_live_transport_evidence
     )
-    tools = [*hotel_mcp_tools, *local_tools]
+    tools = [*hotel_mcp_tools, *mcp_tools, *local_tools]
     agent = create_agent(
         model=build_chat_model(loaded_config),
         tools=tools,

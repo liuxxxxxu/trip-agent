@@ -116,7 +116,7 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool not in captured["tools"]
+    assert remote_tool in captured["tools"]
     tool_names = {tool.name for tool in captured["tools"]}
     assert "get_transport_context" not in tool_names
     assert {"get_weather_context", "search_baidu_places", "retrieve_travel_guide_context", "rank_accommodation_candidates"}.issubset(tool_names)
