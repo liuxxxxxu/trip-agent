@@ -18,18 +18,52 @@ def _build_attraction_reason(
     preference_tags: list[str],
     location_note: str,
     rating: str | None,
+    poi_metadata: list[str],
 ) -> str:
+    metadata_text = "；".join(poi_metadata)
+    if metadata_text:
+        history_culture = f"历史文化：百度地图返回的分类或详情为{metadata_text}；可结合官方介绍补充历史文化背景。"
+        sightseeing_value = (
+            f"游览价值：可将{metadata_text}作为筛选线索；"
+            "请结合开放时间、交通和个人行程安排游览时长。"
+        )
+    else:
+        confirmed_fields = ["POI名称"]
+        if location_note:
+            confirmed_fields.append("位置")
+        if rating:
+            confirmed_fields.append("评分")
+        history_culture = f"历史文化：百度地图本次仅确认{'、'.join(confirmed_fields)}；可结合官方介绍补充历史文化背景。"
+        sightseeing_value = "游览价值：请结合开放时间、交通和个人行程安排游览时长。"
     parts = [
         f"百度地图实时POI显示这是{destination_city}的可核验景点。",
-        "历史文化：适合作为了解当地城市记忆、人文脉络或代表性景观的停留点。",
-        "游览价值：适合安排为半日内的核心参观点，并与周边餐饮或步行街区组合。",
-        f"偏好匹配：与{_preference_text(preference_tags)}偏好相关。",
+        history_culture,
+        sightseeing_value,
+        f"偏好匹配：检索条件包含{_preference_text(preference_tags)}；建议再核对是否符合偏好。",
     ]
     if location_note:
         parts.append(f"地点：{location_note}。")
     if rating:
         parts.append(f"评分 {rating}。")
     return "".join(parts)
+
+
+def _extract_poi_metadata(item: dict[str, object]) -> list[str]:
+    sources: list[dict[str, object]] = [item]
+    detail_info = item.get("detail_info")
+    if isinstance(detail_info, dict):
+        sources.append(detail_info)
+
+    values: list[str] = []
+    for source in sources:
+        for key in ("tag", "category", "type", "detail", "description", "introduction"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                values.append(value.strip())
+            elif isinstance(value, list):
+                values.extend(str(part).strip() for part in value if isinstance(part, str) and part.strip())
+
+    return list(dict.fromkeys(values))
 
 
 def build_area_level_attractions(destination_city: str, preference_tags: list[str]) -> list[Recommendation]:
@@ -98,10 +132,17 @@ def fetch_baidu_attractions(
         name = str(item.get("name") or f"{destination_city} attraction")
         location_note = str(item.get("address") or item.get("area") or "")
         rating = _extract_rating(item)
+        poi_metadata = _extract_poi_metadata(item)
         recommendations.append(
             Recommendation(
                 name=name,
-                reason=_build_attraction_reason(destination_city, preference_tags, location_note, rating),
+                reason=_build_attraction_reason(
+                    destination_city,
+                    preference_tags,
+                    location_note,
+                    rating,
+                    poi_metadata,
+                ),
                 location_note=location_note,
                 realtime_verified=True,
             )
