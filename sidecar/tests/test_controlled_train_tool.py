@@ -13,34 +13,34 @@ def test_search_train_candidates_returns_three_each_direction(monkeypatch):
                 "outbound": [
                     {
                         "direction": "outbound",
-                        "train_no": f"G12{index}",
-                        "departure_station": "Shanghai Hongqiao",
-                        "arrival_station": "Taian",
-                        "departure_time": f"0{index}:30",
-                        "arrival_time": f"1{index}:30",
+                        "train_no": f"G12{i}",
+                        "departure_station": "涓婃捣铏规ˉ",
+                        "arrival_station": "娉板畨",
+                        "departure_time": f"0{i}:30",
+                        "arrival_time": f"1{i}:30",
                         "duration": "04:00",
                         "seat_summary": "second_class: available",
                         "price_summary": "CNY 540",
                         "reason": "MCP-12306 evidence",
                         "realtime_verified": True,
                     }
-                    for index in range(4)
+                    for i in range(4)
                 ],
                 "return": [
                     {
                         "direction": "return",
-                        "train_no": f"G98{index}",
-                        "departure_station": "Taian",
-                        "arrival_station": "Shanghai Hongqiao",
-                        "departure_time": f"1{index}:30",
-                        "arrival_time": f"2{index}:30",
+                        "train_no": f"G98{i}",
+                        "departure_station": "娉板畨",
+                        "arrival_station": "涓婃捣铏规ˉ",
+                        "departure_time": f"1{i}:30",
+                        "arrival_time": f"2{i}:30",
                         "duration": "04:00",
                         "seat_summary": "second_class: available",
                         "price_summary": "CNY 540",
                         "reason": "MCP-12306 evidence",
                         "realtime_verified": True,
                     }
-                    for index in range(4)
+                    for i in range(4)
                 ],
                 "evidence_status": "available",
                 "message": "ok",
@@ -51,8 +51,8 @@ def test_search_train_candidates_returns_three_each_direction(monkeypatch):
 
     bundle = search_train_candidates.invoke(
         {
-            "departure_city": "Shanghai",
-            "destination_city": "Taian",
+            "departure_city": "涓婃捣",
+            "destination_city": "娉板畨",
             "departure_date": date(2026, 7, 24),
             "return_date": date(2026, 7, 26),
             "outbound_departure_time_start": "08:00",
@@ -77,8 +77,8 @@ def test_search_train_candidates_degrades_when_fetch_fails(monkeypatch):
 
     bundle = search_train_candidates.invoke(
         {
-            "departure_city": "Shanghai",
-            "destination_city": "Taian",
+            "departure_city": "涓婃捣",
+            "destination_city": "娉板畨",
             "departure_date": date(2026, 7, 24),
             "return_date": date(2026, 7, 26),
             "outbound_departure_time_start": "08:00",

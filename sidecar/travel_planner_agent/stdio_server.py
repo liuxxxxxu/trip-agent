@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import traceback
 from pathlib import Path
 from collections.abc import Callable
 
@@ -72,15 +71,15 @@ def process_line(line: str, generate: GenerateFn, emit: EmitFn) -> None:
         report = generate(request.payload, progress)
     except Exception as exc:
         error_code, error_message = classify_generation_error(exc)
-        print(f"generation failed: {exc}", file=sys.stderr)
-        traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        error_detail = sanitize_generation_error(str(exc))
+        print(f"generation failed: {error_detail}", file=sys.stderr)
         emit(
             encode_event(
                 ErrorEvent(
                     id=request.id,
                     code=error_code,
                     message=error_message,
-                    details={"error": str(exc)},
+                    details={"error": error_detail},
                 )
             )
         )
@@ -112,6 +111,13 @@ def classify_generation_error(exc: Exception) -> tuple[str, str]:
             "Travel plan generation failed because a provider rejected authentication.",
         )
     return "GENERATION_FAILED", "Travel plan generation failed."
+
+
+def sanitize_generation_error(message: str) -> str:
+    lowered = message.lower()
+    if "tool name" in lowered or "tool-name" in lowered or "unsupported" in lowered:
+        return "provider tool-name error"
+    return message
 
 
 def _is_authentication_error(exc: Exception) -> bool:

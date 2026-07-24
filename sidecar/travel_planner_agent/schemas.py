@@ -102,9 +102,10 @@ class AccommodationOption(BaseModel):
 
 
 class TrainCandidateBundle(BaseModel):
-    outbound: list[TransportOption] = Field(default_factory=list)
+    outbound: list[TransportOption] = Field(default_factory=list, max_length=3)
     return_: list[TransportOption] = Field(
         default_factory=list,
+        max_length=3,
         alias="return",
         serialization_alias="return",
     )
@@ -115,8 +116,8 @@ class TrainCandidateBundle(BaseModel):
 
     @field_validator("outbound", "return_", mode="before")
     @classmethod
-    def limit_direction_candidates(cls, value):
-        return value[:3] if isinstance(value, list) else value
+    def limit_train_candidates(cls, value: list[TransportOption]) -> list[TransportOption]:
+        return value[:3]
 
 
 class HotelCandidateOption(AccommodationOption):
@@ -128,14 +129,16 @@ class HotelCandidateOption(AccommodationOption):
 
 
 class HotelCandidateBundle(BaseModel):
-    candidates: list[HotelCandidateOption] = Field(default_factory=list)
+    candidates: list[HotelCandidateOption] = Field(default_factory=list, max_length=6)
     evidence_status: Literal["available", "partial", "unavailable"]
     message: str = ""
 
     @field_validator("candidates", mode="before")
     @classmethod
-    def limit_hotel_candidates(cls, value):
-        return value[:6] if isinstance(value, list) else value
+    def limit_hotel_candidates(
+        cls, value: list[HotelCandidateOption]
+    ) -> list[HotelCandidateOption]:
+        return value[:6]
 
 
 class DayPlan(BaseModel):

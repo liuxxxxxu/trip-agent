@@ -14,13 +14,15 @@ def test_search_hotel_candidates_returns_six_candidates(monkeypatch):
                     {
                         "name": f"Taian Hotel {index}",
                         "reason": "RollingGo search evidence",
-                        "location_note": "near Mount Tai",
+                        "location_note": "Near Mount Tai",
                         "realtime_verified": index < 3,
                         "hotel_id": f"h-{index}",
                         "price_summary": "CNY 400" if index < 3 else "",
                         "room_summary": "Standard room" if index < 3 else "",
                         "cancellation_note": "Free cancellation" if index < 3 else "",
-                        "evidence_level": "search_and_detail" if index < 3 else "search_only",
+                        "evidence_level": "search_and_detail"
+                        if index < 3
+                        else "search_only",
                     }
                     for index in range(7)
                 ],
@@ -39,7 +41,7 @@ def test_search_hotel_candidates_returns_six_candidates(monkeypatch):
             "budget_min": 2000,
             "budget_max": 5000,
             "preference_tags": ["Mount Tai", "history"],
-            "freeform_requirements": "easy transport",
+            "freeform_requirements": "Convenient access to transit.",
         }
     )
 
@@ -63,7 +65,7 @@ def test_search_hotel_candidates_degrades_without_inventing_details(monkeypatch)
             "budget_min": 2000,
             "budget_max": 5000,
             "preference_tags": ["Mount Tai", "history"],
-            "freeform_requirements": "easy transport",
+            "freeform_requirements": "Convenient access to transit.",
         }
     )
 
