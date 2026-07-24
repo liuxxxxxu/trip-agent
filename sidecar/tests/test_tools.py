@@ -271,6 +271,11 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert recommendations[0].realtime_verified is True
     assert recommendations[0].name == "West Lake"
     assert "museums" in recommendations[0].reason
+    assert "百度地图实时POI" in recommendations[0].reason
+    assert "历史文化" in recommendations[0].reason
+    assert "游览价值" in recommendations[0].reason
+    assert "偏好匹配" in recommendations[0].reason
+    assert "评分 4.8" in recommendations[0].reason
 
 
 def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():

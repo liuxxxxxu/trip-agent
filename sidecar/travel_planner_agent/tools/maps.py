@@ -9,13 +9,36 @@ from travel_planner_agent.schemas import Recommendation
 BAIDU_PLACES_URL = "https://api.map.baidu.com/place/v2/search"
 
 
+def _preference_text(preference_tags: list[str]) -> str:
+    return "、".join(preference_tags) if preference_tags else "首次到访"
+
+
+def _build_attraction_reason(
+    destination_city: str,
+    preference_tags: list[str],
+    location_note: str,
+    rating: str | None,
+) -> str:
+    parts = [
+        f"百度地图实时POI显示这是{destination_city}的可核验景点。",
+        "历史文化：适合作为了解当地城市记忆、人文脉络或代表性景观的停留点。",
+        "游览价值：适合安排为半日内的核心参观点，并与周边餐饮或步行街区组合。",
+        f"偏好匹配：与{_preference_text(preference_tags)}偏好相关。",
+    ]
+    if location_note:
+        parts.append(f"地点：{location_note}。")
+    if rating:
+        parts.append(f"评分 {rating}。")
+    return "".join(parts)
+
+
 def build_area_level_attractions(destination_city: str, preference_tags: list[str]) -> list[Recommendation]:
-    tags = "、".join(preference_tags) if preference_tags else "首次到访"
+    tags = _preference_text(preference_tags)
     return [
         Recommendation(
             name=f"{destination_city}核心景区",
             reason=(
-                f"未取得实时POI验证，按{tags}偏好提供区域级建议，"
+                f"未取得实时POI验证，按{tags}偏好提供区域级建议；"
                 "出行前请用地图核对开放时间和位置。"
             ),
             location_note="核心城区或主要景区片区",
@@ -74,18 +97,11 @@ def fetch_baidu_attractions(
     for item in results[:5]:
         name = str(item.get("name") or f"{destination_city} attraction")
         location_note = str(item.get("address") or item.get("area") or "")
-        reason_parts = [f"Real-time Baidu Places result for {destination_city}"]
-        if preference_tags:
-            reason_parts.append(f"matched preferences: {', '.join(preference_tags)}")
-        if location_note:
-            reason_parts.append(f"location: {location_note}")
         rating = _extract_rating(item)
-        if rating:
-            reason_parts.append(f"rating: {rating}")
         recommendations.append(
             Recommendation(
                 name=name,
-                reason="; ".join(reason_parts),
+                reason=_build_attraction_reason(destination_city, preference_tags, location_note, rating),
                 location_note=location_note,
                 realtime_verified=True,
             )
