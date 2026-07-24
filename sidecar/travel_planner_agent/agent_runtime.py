@@ -81,26 +81,29 @@ class ToolResultEvidence:
     message_index: int
 
 
-def build_agent_user_message(request: PlanRequest) -> str:
+def build_agent_user_message(
+    request: PlanRequest, evidence_context: str = ""
+) -> str:
     preferences = ", ".join(request.preference_tags) if request.preference_tags else "none"
     freeform = request.freeform_requirements.strip() or "none"
-    return "\n".join(
-        [
-            "Generate a one-shot structured travel plan for this PlanRequest.",
-            f"departure_city: {request.departure_city}",
-            f"destination_city: {request.destination_city}",
-            f"departure_date: {request.departure_date}",
-            f"return_date: {request.return_date}",
-            f"outbound_departure_time_start: {request.outbound_departure_time_start}",
-            f"outbound_departure_time_end: {request.outbound_departure_time_end}",
-            f"return_departure_time_start: {request.return_departure_time_start}",
-            f"return_departure_time_end: {request.return_departure_time_end}",
-            f"budget_min: {request.budget_min}",
-            f"budget_max: {request.budget_max}",
-            f"preference_tags: {preferences}",
-            f"freeform_requirements: {freeform}",
-        ]
-    )
+    lines = [
+        "Generate a one-shot structured travel plan for this PlanRequest.",
+        f"departure_city: {request.departure_city}",
+        f"destination_city: {request.destination_city}",
+        f"departure_date: {request.departure_date}",
+        f"return_date: {request.return_date}",
+        f"outbound_departure_time_start: {request.outbound_departure_time_start}",
+        f"outbound_departure_time_end: {request.outbound_departure_time_end}",
+        f"return_departure_time_start: {request.return_departure_time_start}",
+        f"return_departure_time_end: {request.return_departure_time_end}",
+        f"budget_min: {request.budget_min}",
+        f"budget_max: {request.budget_max}",
+        f"preference_tags: {preferences}",
+        f"freeform_requirements: {freeform}",
+    ]
+    if evidence_context.strip():
+        lines.extend(["", "Verified evidence context:", evidence_context.strip()])
+    return "\n".join(lines)
 
 
 def extract_plan_report(agent_output: object) -> PlanReport:
@@ -802,9 +805,10 @@ def run_agent_with_repair(
     agent,
     request: PlanRequest,
     progress: Callable[[str, str], None],
+    evidence_context: str = "",
 ) -> PlanReport:
     progress("agent_startup", "Creating travel butler agent runtime.")
-    message = build_agent_user_message(request)
+    message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
     first_output = _invoke_agent(agent, message, thread_id)

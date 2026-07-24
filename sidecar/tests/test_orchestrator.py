@@ -54,7 +54,7 @@ def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
         lambda config: created.update(agent_config=config) or fake_agent,
     )
 
-    def fake_run(agent, request, progress):
+    def fake_run(agent, request, progress, evidence_context=""):
         created["agent"] = agent
         created["request"] = request
         progress("validation", "validated")
@@ -102,7 +102,7 @@ def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress: report,
+        lambda agent, request, progress, evidence_context="": report,
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
@@ -144,7 +144,7 @@ def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress: report,
+        lambda agent, request, progress, evidence_context="": report,
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
@@ -172,8 +172,56 @@ def test_generate_plan_surfaces_clear_agent_runtime_error(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress: (_ for _ in ()).throw(RuntimeError("Agent did not return a valid PlanReport")),
+        lambda agent, request, progress, evidence_context="": (_ for _ in ()).throw(RuntimeError("Agent did not return a valid PlanReport")),
     )
 
     with pytest.raises(RuntimeError, match="Agent did not return a valid PlanReport"):
         generate_plan(sample_request(), lambda stage, message: None)
+
+
+def test_generate_plan_fetches_transport_before_agent_and_passes_evidence(monkeypatch):
+    call_order = []
+    report = sample_report()
+    live_transport = [
+        PlanReport.model_validate(
+            {
+                **report.model_dump(),
+                "transport": [
+                    {
+                        "direction": "outbound",
+                        "train_no": "G1252",
+                        "departure_station": "Shanghai Hongqiao",
+                        "arrival_station": "Jinan West",
+                        "departure_time": "08:30",
+                        "arrival_time": "12:20",
+                        "duration": "03:50",
+                        "seat_summary": "second class available",
+                        "price_summary": "second class 245 CNY",
+                        "reason": "live result",
+                        "realtime_verified": True,
+                    }
+                ],
+            }
+        ).transport[0]
+    ]
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+
+    def fake_fetch_transport(request, config, progress):
+        call_order.append("transport")
+        return live_transport
+
+    def fake_run(agent, request, progress, evidence_context=""):
+        call_order.append("agent")
+        assert "G1252" in evidence_context
+        return report
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.fetch_live_transport_options", fake_fetch_transport)
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.run_agent_with_repair", fake_run)
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.fetch_weather_section", lambda request, progress: None)
+
+    generated = generate_plan(sample_request(), lambda stage, message: None)
+
+    assert call_order == ["transport", "agent"]
+    assert generated.transport == live_transport

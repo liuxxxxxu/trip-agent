@@ -79,6 +79,32 @@ def test_build_agent_user_message_contains_structured_request_fields():
     assert "return_departure_time_end: 19:00" in message
 
 
+def test_build_agent_user_message_includes_evidence_context():
+    request = PlanRequest(
+        departure_city="Shanghai",
+        destination_city="Jinan",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        outbound_departure_time_start="08:00",
+        outbound_departure_time_end="10:00",
+        return_departure_time_start="15:00",
+        return_departure_time_end="17:00",
+        budget_min=1000,
+        budget_max=3000,
+        preference_tags=["history"],
+    )
+
+    message = build_agent_user_message(
+        request,
+        evidence_context="Verified transport:\noutbound G1252 Shanghai->Jinan 08:30-12:20",
+    )
+
+    assert "outbound_departure_time_start: 08:00" in message
+    assert "return_departure_time_end: 17:00" in message
+    assert "Verified transport:" in message
+    assert "outbound G1252 Shanghai->Jinan 08:30-12:20" in message
+
+
 def test_extract_plan_report_accepts_langchain_structured_response():
     report = sample_report()
 
