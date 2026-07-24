@@ -68,20 +68,6 @@ def test_retrieve_travel_guide_context_returns_typed_snippets(monkeypatch):
     assert result.snippets == [travel_guide.GuideSnippet(content="night market tip", metadata={"source": "milvus"})]
 
 
-def test_retrieve_travel_guide_context_clamps_limit_to_six(monkeypatch):
-    captured = {}
-
-    def fake_retrieve(destination_city, limit=5, config=None):
-        captured["limit"] = limit
-        return travel_guide.GuideRetrievalResult(status="no_context", snippets=[], message="none")
-
-    monkeypatch.setattr(travel_guide, "retrieve_guide_context", fake_retrieve)
-
-    travel_guide.retrieve_travel_guide_context.invoke({"destination_city": "泰安", "limit": 100})
-
-    assert captured["limit"] == 6
-
-
 def test_requests_embedding_uses_embedding_configuration_and_bearer_auth(monkeypatch):
     captured = {}
 

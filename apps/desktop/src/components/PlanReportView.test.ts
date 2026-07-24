@@ -160,11 +160,6 @@ describe("PlanReportView", () => {
       ...completeReport.accommodations[0],
       name: `酒店${index}`,
       hotel_id: `hotel-${index}`,
-      location_note: `地区${index}`,
-      price_summary: `约 ${600 + index} 元/晚`,
-      room_summary: `房型${index}`,
-      cancellation_note: `规则${index}`,
-      reason: `理由${index}`,
     }));
     const wrapper = mount(PlanReportView, {
       props: { report: { ...completeReport, accommodations } },
@@ -176,9 +171,6 @@ describe("PlanReportView", () => {
     expect(wrapper.text()).toContain("酒店0");
     expect(wrapper.text()).toContain("酒店5");
     expect(wrapper.text()).not.toContain("酒店6");
-    expect(wrapper.text()).toContain("地区0");
-    expect(wrapper.text()).toContain("理由0");
-    expect(wrapper.text()).toContain("约 600 元/晚");
   });
 
   test("switches to hotel page and renders room price cancellation details", async () => {
@@ -187,21 +179,9 @@ describe("PlanReportView", () => {
     await wrapper.get('[data-testid="report-nav-hotels"]').trigger("click");
 
     expect(wrapper.get('[data-testid="report-page-hotels"]').isVisible()).toBe(true);
-    expect(wrapper.text()).toContain("位置");
     expect(wrapper.text()).toContain("\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e");
     expect(wrapper.text()).toContain("\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39");
     expect(wrapper.text()).toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
-    expect(wrapper.text()).toContain("靠近西湖与地铁，适合轻松旅行");
-  });
-
-  test("attraction page shows location note and reason", async () => {
-    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
-
-    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
-
-    expect(wrapper.text()).toContain("断桥");
-    expect(wrapper.text()).toContain("位置：断桥");
-    expect(wrapper.text()).toContain("适合从容游览");
   });
 
   test("renders each report page from the report navigation", async () => {

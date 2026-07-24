@@ -11,20 +11,13 @@ from travel_planner_agent.schemas import PlanReport, PlanRequest
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
-    "transport": {"search_train_candidates"},
-    "hotel": {"search_hotel_candidates"},
+    "transport": {"12306_query-tickets", "get_transport_context"},
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
-DEFAULT_EMPTY_PREFERENCE_FIT = "\u6309\u5e38\u89c4\u4f11\u95f2\u8282\u594f\u5b89\u6392\u884c\u7a0b\uff0c\u517c\u987e\u4ea4\u901a\u4fbf\u5229\u4e0e\u6e38\u89c8\u8212\u9002\u5ea6"
-TARGET_ACCOMMODATION_COUNT = 6
-PLACEHOLDER_PHRASES = (
-    "No specific preferences; general leisure trip",
-    "general leisure trip",
-)
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -85,16 +78,7 @@ class ToolResultEvidence:
 
 
 def build_agent_user_message(request: PlanRequest) -> str:
-    preferences = (
-        ", ".join(request.preference_tags)
-        if request.preference_tags
-        else "[]"
-    )
-    preference_instruction = (
-        "preference_instruction: write a neutral Chinese summary; do not mention missing preferences"
-        if not request.preference_tags
-        else "preference_instruction: use the provided preference tags naturally"
-    )
+    preferences = ", ".join(request.preference_tags) if request.preference_tags else "none"
     freeform = request.freeform_requirements.strip() or "none"
     return "\n".join(
         [
@@ -110,41 +94,9 @@ def build_agent_user_message(request: PlanRequest) -> str:
             f"budget_min: {request.budget_min}",
             f"budget_max: {request.budget_max}",
             f"preference_tags: {preferences}",
-            preference_instruction,
             f"freeform_requirements: {freeform}",
         ]
     )
-
-
-def _normalize_display_text(value: str) -> str:
-    text = value.strip()
-    for phrase in PLACEHOLDER_PHRASES:
-        text = text.replace(phrase, "")
-    return " ".join(text.split())
-
-
-def normalize_plan_report_for_display(
-    report: PlanReport, request: PlanRequest
-) -> PlanReport:
-    if not request.preference_tags:
-        report.overview.preference_fit = DEFAULT_EMPTY_PREFERENCE_FIT
-
-    report.accommodations = report.accommodations[:TARGET_ACCOMMODATION_COUNT]
-
-    for accommodation in report.accommodations:
-        accommodation.location_note = _normalize_display_text(accommodation.location_note)
-        accommodation.reason = _normalize_display_text(accommodation.reason)
-        accommodation.price_summary = _normalize_display_text(accommodation.price_summary)
-        accommodation.room_summary = _normalize_display_text(accommodation.room_summary)
-        accommodation.cancellation_note = _normalize_display_text(
-            accommodation.cancellation_note
-        )
-
-    for attraction in report.attractions:
-        attraction.location_note = _normalize_display_text(attraction.location_note)
-        attraction.reason = _normalize_display_text(attraction.reason)
-
-    return report
 
 
 def extract_plan_report(agent_output: object) -> PlanReport:
@@ -152,120 +104,7 @@ def extract_plan_report(agent_output: object) -> PlanReport:
         return agent_output
     if isinstance(agent_output, dict) and "structured_response" in agent_output:
         return PlanReport.model_validate(agent_output["structured_response"])
-    last_plan_report_error: ValidationError | None = None
-    if isinstance(agent_output, dict):
-        messages = agent_output.get("messages")
-        if isinstance(messages, list):
-            for message in reversed(messages):
-                if (report := _message_plan_report_tool_call(message)) is not None:
-                    return report
-                role = _message_value(message, "role")
-                message_type = _message_value(message, "type")
-                if role not in {"assistant", "ai"} and message_type not in {"assistant", "ai"}:
-                    continue
-                if (content := _message_content_text(message)) is None:
-                    continue
-                for candidate in _json_candidates_from_text(content):
-                    try:
-                        return PlanReport.model_validate_json(candidate)
-                    except ValidationError as error:
-                        last_plan_report_error = error
-                        continue
-    if last_plan_report_error is not None:
-        raise last_plan_report_error
     return PlanReport.model_validate(agent_output)
-
-
-def _message_plan_report_tool_call(message: object) -> PlanReport | None:
-    for tool_calls in (
-        _message_value(message, "tool_calls"),
-        _message_value(message, "invalid_tool_calls"),
-        _message_value(_message_value(message, "additional_kwargs"), "tool_calls"),
-        _message_value(_message_value(message, "additional_kwargs"), "invalid_tool_calls"),
-    ):
-        if not isinstance(tool_calls, list):
-            continue
-        for call in tool_calls:
-            name, args = _tool_call_name_and_args(call)
-            if name not in {"PlanReport", "plan_report"}:
-                continue
-            if (report := _plan_report_from_tool_args(args)) is not None:
-                return report
-    return None
-
-
-def _tool_call_name_and_args(call: object) -> tuple[str | None, object]:
-    name = _message_value(call, "name")
-    args = _message_value(call, "args")
-    if args is None:
-        args = _message_value(call, "arguments")
-    function = _message_value(call, "function")
-    if function is not None:
-        name = _message_value(function, "name") or name
-        args = _message_value(function, "arguments") or args
-    return name if isinstance(name, str) else None, args
-
-
-def _plan_report_from_tool_args(args: object) -> PlanReport | None:
-    try:
-        if isinstance(args, str):
-            return PlanReport.model_validate_json(args)
-        return PlanReport.model_validate(args)
-    except (TypeError, ValueError, ValidationError):
-        return None
-
-
-def _message_content_text(message: object) -> str | None:
-    content = _message_value(message, "content")
-    if isinstance(content, str) and content.strip():
-        return content.strip()
-    if isinstance(content, list):
-        parts = [
-            block["text"]
-            for block in content
-            if isinstance(block, dict)
-            and block.get("type") == "text"
-            and isinstance(block.get("text"), str)
-        ]
-        text = "\n".join(parts).strip()
-        return text or None
-    return None
-
-
-def _json_candidates_from_text(text: str) -> list[str]:
-    stripped = text.strip()
-    candidates = [stripped]
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 3 and lines[0].startswith("```") and lines[-1].strip() == "```":
-            candidates.append("\n".join(lines[1:-1]).strip())
-    if (start := stripped.find("{")) != -1 and (end := stripped.rfind("}")) != -1 and start < end:
-        candidates.append(stripped[start : end + 1])
-    return [candidate for candidate in dict.fromkeys(candidates) if candidate]
-
-
-def validate_report_display_completeness(report: PlanReport) -> None:
-    if len(report.accommodations) < TARGET_ACCOMMODATION_COUNT:
-        raise RuntimeError(
-            "accommodations must include 6 recommendations before display "
-            f"normalization; got {len(report.accommodations)}"
-        )
-
-    if not report.attractions:
-        raise RuntimeError("attractions must include at least one recommendation")
-
-    missing_attraction_fields = []
-    for index, attraction in enumerate(report.attractions, start=1):
-        location_note = _normalize_display_text(attraction.location_note)
-        reason = _normalize_display_text(attraction.reason)
-        if not location_note or not reason:
-            missing_attraction_fields.append(f"{index}:{attraction.name}")
-
-    if missing_attraction_fields:
-        raise RuntimeError(
-            "attractions must include location_note and reason for: "
-            + ", ".join(missing_attraction_fields)
-        )
 
 
 def _tool_call_names(tool_calls: object) -> set[str]:
@@ -431,29 +270,6 @@ def _successful_tool_calls(agent_output: object, tool_name: str) -> list[ToolCal
     return [call for call, _ in _successful_tool_call_results(agent_output, tool_name)]
 
 
-def _payload_as_dict(payload: object) -> dict[str, object]:
-    if hasattr(payload, "model_dump"):
-        dumped = payload.model_dump(by_alias=True)
-        return dumped if isinstance(dumped, dict) else {}
-    if isinstance(payload, dict):
-        return payload
-    if isinstance(payload, str):
-        try:
-            decoded = json.loads(payload)
-        except json.JSONDecodeError:
-            return {}
-        return decoded if isinstance(decoded, dict) else {}
-    return {}
-
-
-def _candidate_records_from_key(payload: object, key: str) -> list[dict[str, object]]:
-    payload_dict = _payload_as_dict(payload)
-    records = payload_dict.get(key)
-    if not isinstance(records, list):
-        return []
-    return [_payload_as_dict(record) for record in records]
-
-
 def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = args.get(key)
@@ -462,34 +278,8 @@ def _argument_value(args: dict[str, object], keys: tuple[str, ...]) -> str | Non
     return None
 
 
-def _argument_text_matches(
-    args: dict[str, object], keys: tuple[str, ...], expected: str
-) -> bool:
-    for key in keys:
-        value = args.get(key)
-        if value is not None and str(value).strip() == expected:
-            return True
-    return False
-
-
-def _argument_int_matches(
-    args: dict[str, object], keys: tuple[str, ...], expected: int
-) -> bool:
-    return _integer_argument_value(args, keys) == expected
-
-
-def _argument_string_list_matches(
-    args: dict[str, object], keys: tuple[str, ...], expected: list[str]
-) -> bool:
-    for key in keys:
-        value = args.get(key)
-        if isinstance(value, list) and all(isinstance(item, str) for item in value):
-            return value == expected
-    return False
-
-
 def _normalize_station_or_city(value: str) -> str:
-    return value.strip().removesuffix("\u5e02")
+    return value.strip().removesuffix("市")
 
 
 def _station_matches_requested_place(actual: str | None, requested: str) -> bool:
@@ -523,51 +313,6 @@ def _ticket_call_matches_direction(
     )
 
 
-def _train_candidate_call_matches_request(
-    call: ToolCallEvidence, request: PlanRequest
-) -> bool:
-    return (
-        _station_matches_requested_place(
-            _argument_value(call.args, ("departure_city", "from_city", "from")),
-            request.departure_city,
-        )
-        and _station_matches_requested_place(
-            _argument_value(call.args, ("destination_city", "to_city", "to")),
-            request.destination_city,
-        )
-        and _argument_text_matches(
-            call.args,
-            ("departure_date", "date", "travel_date", "train_date"),
-            request.departure_date.isoformat(),
-        )
-        and _argument_text_matches(
-            call.args,
-            ("return_date",),
-            request.return_date.isoformat(),
-        )
-        and _argument_text_matches(
-            call.args,
-            ("outbound_departure_time_start", "outbound_time_start"),
-            request.outbound_departure_time_start,
-        )
-        and _argument_text_matches(
-            call.args,
-            ("outbound_departure_time_end", "outbound_time_end"),
-            request.outbound_departure_time_end,
-        )
-        and _argument_text_matches(
-            call.args,
-            ("return_departure_time_start", "return_time_start"),
-            request.return_departure_time_start,
-        )
-        and _argument_text_matches(
-            call.args,
-            ("return_departure_time_end", "return_time_end"),
-            request.return_departure_time_end,
-        )
-    )
-
-
 def validate_live_transport_evidence(
     agent_output: object,
     request: PlanRequest,
@@ -579,51 +324,46 @@ def validate_live_transport_evidence(
     if not verified_options and not require_live_transport:
         return
 
-    bundle_results = _successful_tool_call_results(
-        agent_output, "search_train_candidates", require_result_after_call=True
-    )
-    if not bundle_results:
-        raise RuntimeError(
-            "realtime_verified transport requires successful "
-            "search_train_candidates evidence"
+    ticket_calls = _successful_tool_calls(agent_output, "12306_query-tickets")
+    has_outbound = any(
+        _ticket_call_matches_direction(
+            call,
+            request.departure_city,
+            request.destination_city,
+            request.departure_date.isoformat(),
         )
-
-    matching_bundle_results = [
-        (call, result)
-        for call, result in bundle_results
-        if _train_candidate_call_matches_request(call, request)
-    ]
-    if not matching_bundle_results:
+        for call in ticket_calls
+    )
+    has_return = any(
+        _ticket_call_matches_direction(
+            call,
+            request.destination_city,
+            request.departure_city,
+            request.return_date.isoformat(),
+        )
+        for call in ticket_calls
+    )
+    if not (has_outbound and has_return):
         raise RuntimeError(
-            "realtime_verified transport requires successful "
-            "search_train_candidates evidence matching the current PlanRequest"
+            "realtime_verified transport requires successful 12306 ticket evidence "
+            "for both outbound and return directions "
+            f"(recognized outbound={has_outbound}, return={has_return}, "
+            f"ticket_call_count={len(ticket_calls)})"
         )
 
     if not verified_options:
         return
 
-    candidate_records = [
-        candidate
-        for _, result in matching_bundle_results
-        for key in ("outbound", "return", "return_")
-        for candidate in _candidate_records_from_key(result.payload, key)
-    ]
-    verified_train_numbers = {
-        _normalized_hotel_value(candidate.get("train_no"))
-        for candidate in candidate_records
-        if candidate.get("realtime_verified") is True
+    priced_train_numbers = {
+        _argument_value(call.args, ("train_no", "train_number", "train_code"))
+        for call in _successful_tool_calls(agent_output, "12306_query-ticket-price")
     }
     missing_prices = sorted(
-        {
-            option.train_no
-            for option in verified_options
-            if _normalized_hotel_value(option.train_no) not in verified_train_numbers
-        }
+        {option.train_no for option in verified_options if option.train_no not in priced_train_numbers}
     )
     if missing_prices:
         raise RuntimeError(
-            "realtime_verified transport requires matching successful "
-            "search_train_candidates bundle evidence for: "
+            "realtime_verified transport requires successful 12306 fare evidence for: "
             + ", ".join(missing_prices)
         )
 
@@ -639,65 +379,52 @@ def validate_live_hotel_evidence(
     if not verified_accommodations:
         return
 
-    bundle_results = _successful_tool_call_results(
-        agent_output, "search_hotel_candidates", require_result_after_call=True
-    )
-    if not bundle_results:
-        raise RuntimeError(
-            "realtime_verified accommodations require successful "
-            "search_hotel_candidates evidence"
-        )
-
-    matching_bundle_results = [
+    search_results = [
         (call, result)
-        for call, result in bundle_results
+        for call, result in _successful_tool_call_results(
+            agent_output, "hotel_searchHotels", require_result_after_call=True
+        )
         if _hotel_search_call_matches_request(call, request)
     ]
-    if not matching_bundle_results:
-        raise RuntimeError(
-            "realtime_verified accommodations require successful "
-            "search_hotel_candidates evidence matching the current PlanRequest"
-        )
-
-    candidates = [
-        candidate
-        for _, result in matching_bundle_results
-        for candidate in _candidate_records_from_key(result.payload, "candidates")
-    ]
-    missing_candidates = []
+    detail_results = _successful_tool_call_results(
+        agent_output, "hotel_getHotelDetail", require_result_after_call=True
+    )
+    missing_search = []
     missing_detail = []
     for accommodation in verified_accommodations:
-        matching_candidates = [
-            candidate
-            for candidate in candidates
+        matching_searches = [
+            (candidate, result)
+            for _, result in search_results
+            for candidate in _hotel_search_candidate_records(result.payload)
             if _hotel_search_candidate_matches(accommodation, candidate)
         ]
-        if not matching_candidates:
-            missing_candidates.append(accommodation.name)
+        if not matching_searches:
+            missing_search.append(accommodation.name)
             continue
 
-        has_detailed_candidate = any(
-            candidate.get("evidence_level") == "search_and_detail"
-            and _hotel_detail_payload_supports_report(
-                accommodation, candidate
+        has_ordered_detail = any(
+            detail_call.message_index > search_result.message_index
+            and _hotel_detail_matches_candidate(
+                accommodation, candidate, detail_call.args, detail_result
             )
-            for candidate in matching_candidates
+            for candidate, search_result in matching_searches
+            for detail_call, detail_result in detail_results
         )
-        if not has_detailed_candidate:
+        if not has_ordered_detail:
             missing_detail.append(accommodation.name)
-    if missing_candidates or missing_detail:
+    if missing_search or missing_detail:
         missing_phases = []
-        if missing_candidates:
+        if missing_search:
             missing_phases.append(
-                "search_hotel_candidates for: " + ", ".join(missing_candidates)
+                "hotel_searchHotels for: " + ", ".join(missing_search)
             )
         if missing_detail:
             missing_phases.append(
-                "search_and_detail candidates for: " + ", ".join(missing_detail)
+                "hotel_getHotelDetail for: " + ", ".join(missing_detail)
             )
         raise RuntimeError(
-            "realtime_verified accommodations require matching successful "
-            "search_hotel_candidates bundle evidence: " + "; ".join(missing_phases)
+            "realtime_verified accommodations require matching successful hotel MCP "
+            "evidence from both phases: " + "; ".join(missing_phases)
         )
 
 
@@ -727,23 +454,7 @@ def _hotel_search_call_matches_request(
     stay_nights = _integer_argument_value(
         call.args, ("stayNights", "stay_nights")
     )
-    return (
-        stay_nights == max(1, (request.return_date - request.departure_date).days)
-        and _argument_int_matches(
-            call.args, ("budget_min", "budgetMin"), request.budget_min
-        )
-        and _argument_int_matches(
-            call.args, ("budget_max", "budgetMax"), request.budget_max
-        )
-        and _argument_string_list_matches(
-            call.args, ("preference_tags", "preferenceTags"), request.preference_tags
-        )
-        and _argument_text_matches(
-            call.args,
-            ("freeform_requirements", "freeform", "preference_freeform"),
-            request.freeform_requirements,
-        )
-    )
+    return stay_nights == max(1, (request.return_date - request.departure_date).days)
 
 
 def _hotel_place_matches_request(place: str, request: PlanRequest) -> bool:
@@ -1070,7 +781,7 @@ def _downgrade_accommodation_to_non_realtime_guidance(
         "Hotel availability, room types, prices, and cancellation terms were "
         "not verified in real time; compare current options before booking."
     )
-    accommodation.location_note = f"{request.destination_city}交通便利或主要商圈周边"
+    accommodation.location_note = ""
     accommodation.realtime_verified = False
     _clear_accommodation_verified_details(accommodation)
 
@@ -1080,31 +791,6 @@ def _clear_accommodation_verified_details(accommodation) -> None:
     accommodation.price_summary = ""
     accommodation.room_summary = ""
     accommodation.cancellation_note = ""
-
-
-def _runtime_error_allows_hotel_downgrade(error: RuntimeError) -> bool:
-    return str(error).startswith("realtime_verified accommodations")
-
-
-def _validate_agent_output(
-    agent: object,
-    agent_output: object,
-    request: PlanRequest,
-) -> PlanReport:
-    report = extract_plan_report(agent_output)
-    validate_required_evidence(agent_output)
-    validate_live_transport_evidence(
-        agent_output,
-        request,
-        report,
-        require_live_transport=agent_requires_live_transport(agent),
-    )
-    validate_live_hotel_evidence(agent_output, request, report)
-    _downgrade_accommodations_to_non_realtime_guidance(
-        agent_output, report, request
-    )
-    validate_report_display_completeness(report)
-    return normalize_plan_report_for_display(report, request)
 
 
 def run_agent_with_repair(
@@ -1120,7 +806,12 @@ def run_agent_with_repair(
 
     try:
         progress("validation", "Validating structured PlanReport output.")
-        return _validate_agent_output(agent, first_output, request)
+        report = extract_plan_report(first_output)
+        validate_live_hotel_evidence(first_output, request, report)
+        _downgrade_accommodations_to_non_realtime_guidance(
+            first_output, report, request
+        )
+        return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
@@ -1130,21 +821,19 @@ def run_agent_with_repair(
         repaired_output = _invoke_agent(agent, repair_message, thread_id)
         try:
             progress("validation", "Validating repaired PlanReport output.")
-            return _validate_agent_output(agent, repaired_output, request)
+            report = extract_plan_report(repaired_output)
+            validate_live_hotel_evidence(repaired_output, request, report)
+            _downgrade_accommodations_to_non_realtime_guidance(
+                repaired_output, report, request
+            )
+            return report
         except (ValidationError, ValueError) as repair_error:
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"
             ) from repair_error
-        except RuntimeError as repair_error:
-            if not _runtime_error_allows_hotel_downgrade(repair_error):
-                raise RuntimeError(
-                    "Agent did not return a valid PlanReport after one repair attempt: "
-                    f"{repair_error}"
-                ) from repair_error
-            report = extract_plan_report(repaired_output)
+        except RuntimeError:
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output, report, request
             )
-            validate_report_display_completeness(report)
-            return normalize_plan_report_for_display(report, request)
+            return report

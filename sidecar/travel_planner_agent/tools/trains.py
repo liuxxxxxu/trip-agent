@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from datetime import date
-
 from langchain_core.tools import tool
 
-from travel_planner_agent.schemas import TrainCandidateBundle, TransportOption
+from travel_planner_agent.schemas import TransportOption
 
 
 def build_unavailable_transport(departure_city: str, destination_city: str) -> list[TransportOption]:
@@ -38,107 +36,7 @@ def build_unavailable_transport(departure_city: str, destination_city: str) -> l
     ]
 
 
-def fetch_train_candidate_bundle(
-    departure_city: str,
-    destination_city: str,
-    departure_date: date,
-    return_date: date,
-    outbound_departure_time_start: str,
-    outbound_departure_time_end: str,
-    return_departure_time_start: str,
-    return_departure_time_end: str,
-) -> TrainCandidateBundle:
-    return TrainCandidateBundle(
-        outbound=[],
-        return_=[],
-        evidence_status="unavailable",
-        message="MCP-12306 candidate search is unavailable.",
-    )
-
-
-@tool
-def search_train_candidates(
-    departure_city: str,
-    destination_city: str,
-    departure_date: date,
-    return_date: date,
-    outbound_departure_time_start: str,
-    outbound_departure_time_end: str,
-    return_departure_time_start: str,
-    return_departure_time_end: str,
-) -> TrainCandidateBundle:
-    """Return bounded MCP-12306 train candidates: up to 3 outbound and 3 return options."""
-    try:
-        return fetch_train_candidate_bundle(
-            departure_city=departure_city,
-            destination_city=destination_city,
-            departure_date=departure_date,
-            return_date=return_date,
-            outbound_departure_time_start=outbound_departure_time_start,
-            outbound_departure_time_end=outbound_departure_time_end,
-            return_departure_time_start=return_departure_time_start,
-            return_departure_time_end=return_departure_time_end,
-        )
-    except Exception as exc:
-        return TrainCandidateBundle(
-            outbound=[],
-            return_=[],
-            evidence_status="unavailable",
-            message=f"MCP-12306 candidate search unavailable: {exc}",
-        )
-
-
 @tool
 def get_transport_context(departure_city: str, destination_city: str) -> list[TransportOption]:
     """Return normalized round-trip train or high-speed rail context."""
     return build_unavailable_transport(departure_city, destination_city)
-
-
-def fetch_train_candidate_bundle(
-    departure_city: str,
-    destination_city: str,
-    departure_date: date,
-    return_date: date,
-    outbound_departure_time_start: str,
-    outbound_departure_time_end: str,
-    return_departure_time_start: str,
-    return_departure_time_end: str,
-) -> TrainCandidateBundle:
-    return TrainCandidateBundle(
-        outbound=[],
-        return_=[],
-        evidence_status="unavailable",
-        message="MCP-12306 candidate search is unavailable.",
-    )
-
-
-@tool
-def search_train_candidates(
-    departure_city: str,
-    destination_city: str,
-    departure_date: date,
-    return_date: date,
-    outbound_departure_time_start: str,
-    outbound_departure_time_end: str,
-    return_departure_time_start: str,
-    return_departure_time_end: str,
-) -> TrainCandidateBundle:
-    """Return bounded MCP-12306 train candidates: up to 3 outbound and 3 return options."""
-    try:
-        return fetch_train_candidate_bundle(
-            departure_city=departure_city,
-            destination_city=destination_city,
-            departure_date=departure_date,
-            return_date=return_date,
-            outbound_departure_time_start=outbound_departure_time_start,
-            outbound_departure_time_end=outbound_departure_time_end,
-            return_departure_time_start=return_departure_time_start,
-            return_departure_time_end=return_departure_time_end,
-        )
-    except Exception as exc:
-        return TrainCandidateBundle(
-            outbound=[],
-            return_=[],
-            evidence_status="unavailable",
-            message=f"MCP-12306 candidate search unavailable: {exc}",
-        )

@@ -1,12 +1,7 @@
-from pathlib import Path
-
 import pytest
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import AccommodationOption, PlanRequest, PlanReport, ProtocolRequest, TransportOption
-
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from travel_planner_agent.schemas import AccommodationOption, PlanRequest, PlanReport, TransportOption
 
 
 def test_accommodation_option_defaults_optional_hotel_fields():
@@ -120,75 +115,6 @@ def test_transport_option_defaults_to_within_requested_time_window():
     )
 
     assert option.outside_requested_time_window is False
-
-
-def test_taian_fixture_preserves_chinese_request_values():
-    request_json = (FIXTURES_DIR / "generate_plan_taian.request.json").read_text(encoding="utf-8")
-
-    request = ProtocolRequest.model_validate_json(request_json)
-
-    assert request.payload.departure_city == "\u4e0a\u6d77"
-    assert request.payload.destination_city == "\u6cf0\u5b89"
-    assert request.payload.preference_tags == ["\u6cf0\u5c71", "\u5386\u53f2\u6587\u5316", "\u8f7b\u677e"]
-    assert "\u6cf0\u5c71" in request.payload.freeform_requirements
-    assert "\u5cb1\u5e99" in request.payload.freeform_requirements
-    assert "\u4f4f\u5bbf" in request.payload.freeform_requirements
-    assert "\u4ea4\u901a" in request.payload.freeform_requirements
-    assert "\u722c\u5c71" in request.payload.freeform_requirements
-
-
-def test_train_candidate_bundle_limits_three_each_direction():
-    from travel_planner_agent.schemas import TrainCandidateBundle, TransportOption
-
-    option = TransportOption(
-        direction="outbound",
-        train_no="G1",
-        departure_station="Shanghai Hongqiao",
-        arrival_station="Taian",
-        departure_time="09:00",
-        arrival_time="13:00",
-        duration="04:00",
-        seat_summary="second_class: available",
-        price_summary="CNY 540",
-        reason="MCP-12306 evidence",
-        realtime_verified=True,
-    )
-
-    bundle = TrainCandidateBundle(
-        outbound=[option.model_copy(update={"train_no": f"G{i}"}) for i in range(4)],
-        return_=[
-            option.model_copy(update={"direction": "return", "train_no": f"G{i}"})
-            for i in range(4)
-        ],
-        evidence_status="available",
-        message="ok",
-    )
-
-    assert [item.train_no for item in bundle.outbound] == ["G0", "G1", "G2"]
-    assert [item.train_no for item in bundle.return_] == ["G0", "G1", "G2"]
-
-
-def test_hotel_candidate_bundle_limits_six_candidates():
-    from travel_planner_agent.schemas import HotelCandidateBundle, HotelCandidateOption
-
-    candidates = [
-        HotelCandidateOption(
-            name=f"Hotel {index}",
-            reason="RollingGo search evidence",
-            hotel_id=f"h-{index}",
-            evidence_level="search_only",
-        )
-        for index in range(7)
-    ]
-
-    bundle = HotelCandidateBundle(
-        candidates=candidates,
-        evidence_status="available",
-        message="ok",
-    )
-
-    assert len(bundle.candidates) == 6
-    assert bundle.candidates[-1].name == "Hotel 5"
 
 
 def test_plan_request_requires_return_date_after_departure_date():

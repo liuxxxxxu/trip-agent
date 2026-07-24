@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::{config_template, load_config, merge_redacted_config, redact_config, save_config};
+    use std::fs;
 
     #[test]
     fn redacts_long_api_keys_but_keeps_the_last_four_characters() {
@@ -39,6 +40,19 @@ mod tests {
     }
 
     #[test]
+    fn loads_configuration_with_utf8_bom() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        fs::write(
+            &path,
+            format!("\u{feff}{}", serde_json::to_string(&config_template()).unwrap()),
+        )
+        .unwrap();
+
+        assert_eq!(load_config(&path).unwrap(), config_template());
+    }
+
+    #[test]
     fn preserves_existing_secrets_when_saving_a_redacted_form() {
         let mut existing = config_template();
         existing.llm_api_key = "secret1234".to_owned();
@@ -49,24 +63,6 @@ mod tests {
 
         assert_eq!(merged.llm_api_key, "secret1234");
         assert_eq!(merged.llm_model_name, "updated-model");
-    }
-
-    #[test]
-    fn loads_configuration_with_utf8_bom() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config.json");
-        let mut config = config_template();
-        config.llm_model_name = "openai:GLM-4.7-Flash".to_owned();
-        std::fs::write(
-            &path,
-            format!("\u{feff}{}", serde_json::to_string(&config).unwrap()),
-        )
-        .unwrap();
-
-        assert_eq!(
-            load_config(&path).unwrap().llm_model_name,
-            "openai:GLM-4.7-Flash"
-        );
     }
 }
 
@@ -99,8 +95,8 @@ pub fn load_config(path: &Path) -> Result<AppConfig> {
     if !path.exists() {
         return Ok(config_template());
     }
-    let raw = fs::read_to_string(path)?;
-    Ok(serde_json::from_str(raw.trim_start_matches('\u{feff}'))?)
+    let contents = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(contents.trim_start_matches('\u{feff}'))?)
 }
 
 fn redact_secret(value: &str) -> String {
