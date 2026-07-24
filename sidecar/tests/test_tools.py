@@ -263,7 +263,7 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert captured["url"] == "https://api.map.baidu.com/place/v2/search"
     assert captured["params"]["ak"] == "secret"
     assert captured["params"]["query"] == "Hangzhou museums views"
-    assert captured["params"]["tag"] == "museums、views"
+    assert captured["params"]["tag"] == "museums\u3001views"
     assert captured["timeout"] == 20
     assert all(isinstance(item, Recommendation) for item in recommendations)
     assert recommendations[0].realtime_verified is True
@@ -359,29 +359,72 @@ def test_maps_tool_wrapper_delegates_and_returns_recommendations(monkeypatch):
     assert recommendations == [Recommendation(name="West Lake", reason="normalized")]
 
 
+
+def test_weather_filters_seven_day_payload_to_trip_dates():
+    weather = build_weather_section(
+        destination_city="\u5a23\ue1bc\u5d21",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        forecast_days=[
+            {"date": "2026-07-24", "text": "\u704f\u5fdb\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-25", "text": "\u6fb6\u6c2b\u7c2f", "temp_max": "31", "temp_min": "25"},
+            {"date": "2026-07-26", "text": "\u93c5?", "temp_max": "33", "temp_min": "26"},
+            {"date": "2026-07-27", "text": "\u95c3?", "temp_max": "32", "temp_min": "25"},
+            {"date": "2026-07-28", "text": "\u95c3\u7538\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-29", "text": "\u93c5?", "temp_max": "34", "temp_min": "26"},
+            {"date": "2026-07-30", "text": "\u93c5?", "temp_max": "35", "temp_min": "27"},
+        ],
+        today=date(2026, 7, 24),
+    )
+
+    assert weather.mode == "real_forecast"
+    assert "2026-07-24: \u704f\u5fdb\u6d26 24-30\u63b3C" in weather.summary
+    assert "2026-07-27: \u95c3? 25-32\u63b3C" in weather.summary
+    assert "2026-07-28" not in weather.summary
+    assert len([part for part in weather.summary.split("\uff1b") if "2026-07-" in part]) == 4
+
+
+def test_weather_reports_missing_trip_dates_without_showing_out_of_trip_dates():
+    weather = build_weather_section(
+        destination_city="\u5a23\ue1bc\u5d21",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        forecast_days=[
+            {"date": "2026-07-24", "text": "\u704f\u5fdb\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-25", "text": "\u6fb6\u6c2b\u7c2f", "temp_max": "31", "temp_min": "25"},
+            {"date": "2026-07-28", "text": "\u95c3\u7538\u6d26", "temp_max": "30", "temp_min": "24"},
+        ],
+        today=date(2026, 7, 24),
+    )
+
+    assert weather.mode == "seasonal_guidance"
+    assert "\u5df2\u53d6\u5f97\u65c5\u884c\u65e5\u671f\u5185\u90e8\u5206\u5929\u6c14" in weather.summary
+    assert "\u7f3a\u5c11 2026-07-26\u30012026-07-27" in weather.summary
+    assert "2026-07-28" not in weather.summary
+
 def test_weather_marks_missing_forecast_data_as_unavailable():
     weather = build_weather_section(
-        destination_city="杭州",
+        destination_city="\u676d\u5dde",
         departure_date=date(2027, 8, 10),
         return_date=date(2027, 8, 12),
         forecast_days=[],
     )
 
     assert weather.mode == "unavailable"
-    assert "unavailable" in weather.summary
+    assert "\u5b9e\u65f6\u5929\u6c14\u6570\u636e\u5f53\u524d\u4e0d\u53ef\u7528" in weather.summary
 
 
 def test_weather_marks_dates_beyond_available_forecast_as_seasonal_guidance():
     weather = build_weather_section(
-        destination_city="杭州",
+        destination_city="\u676d\u5dde",
         departure_date=date(2027, 8, 10),
         return_date=date(2027, 8, 12),
-        forecast_days=[{"date": "2026-08-10", "text": "晴"}],
+        forecast_days=[{"date": "2026-08-10", "text": "\u6674"}],
         today=date(2026, 8, 1),
     )
 
     assert weather.mode == "seasonal_guidance"
-    assert "beyond the real-time forecast window" in weather.summary
+    assert "\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae" in weather.summary
 
 
 def test_weather_downgrades_trip_outside_returned_three_day_forecast():
@@ -403,16 +446,16 @@ def test_weather_downgrades_trip_outside_returned_three_day_forecast():
 def test_accommodation_ranking_prefers_budget_and_location_fit():
     ranked = rank_accommodations(
         candidates=[
-            {"name": "远郊商务酒店", "area": "远郊", "price_level": 2, "rating": 4.8},
-            {"name": "湖滨便捷酒店", "area": "湖滨", "price_level": 2, "rating": 4.5},
-            {"name": "豪华度假酒店", "area": "湖滨", "price_level": 5, "rating": 4.9},
+            {"name": "\u8fdc\u90ca\u5546\u52a1\u9152\u5e97", "area": "\u8fdc\u90ca", "price_level": 2, "rating": 4.8},
+            {"name": "\u6e56\u6ee8\u4fbf\u6377\u9152\u5e97", "area": "\u6e56\u6ee8", "price_level": 2, "rating": 4.5},
+            {"name": "\u8c6a\u534e\u5ea6\u5047\u9152\u5e97", "area": "\u6e56\u6ee8", "price_level": 5, "rating": 4.9},
         ],
         budget_min=1500,
         budget_max=3000,
-        preference_tags=["轻松"],
+        preference_tags=["\u8f7b\u677e"],
     )
 
-    assert ranked[0].name == "湖滨便捷酒店"
+    assert ranked[0].name == "\u6e56\u6ee8\u4fbf\u6377\u9152\u5e97"
     assert isinstance(ranked[0], AccommodationOption)
     assert ranked[0].realtime_verified is False
     assert "not real-time verified" in ranked[0].reason

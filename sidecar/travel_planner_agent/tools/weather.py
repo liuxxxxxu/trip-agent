@@ -18,39 +18,74 @@ def build_weather_section(
 ) -> WeatherSection:
     current_day = today or date.today()
     forecast_limit = current_day + timedelta(days=15)
-    forecast_dates = {
-        date.fromisoformat(value)
+    trip_dates = _trip_dates(departure_date, return_date)
+    trip_date_set = set(trip_dates)
+    forecast_by_date = {
+        forecast_date: item
         for item in forecast_days
-        if (value := item.get("date"))
-        and _is_iso_date(value)
+        if (forecast_date := _forecast_date(item)) is not None
     }
-    trip_dates = {
-        departure_date + timedelta(days=offset)
-        for offset in range((return_date - departure_date).days + 1)
-    }
-    if forecast_days and return_date <= forecast_limit and trip_dates <= forecast_dates:
-        summaries = [f"{item.get('date', '')}: {item.get('text', '')}".strip() for item in forecast_days]
+    covered_trip_dates = [trip_date for trip_date in trip_dates if trip_date in forecast_by_date]
+    missing_trip_dates = [trip_date for trip_date in trip_dates if trip_date not in forecast_by_date]
+    covered_summaries = [
+        _format_forecast_item(forecast_by_date[trip_date])
+        for trip_date in covered_trip_dates
+    ]
+
+    if forecast_days and return_date <= forecast_limit and not missing_trip_dates:
         return WeatherSection(
             mode="real_forecast",
-            summary=f"{destination_city}实时天气预报：" + "；".join(summaries),
-            packing_notes=["根据实时预报调整衣物", "出发前再次确认天气预警"],
+            summary=f"{destination_city}\u65c5\u884c\u65e5\u671f\u5929\u6c14\uff1a" + "\uff1b".join(covered_summaries),
+            packing_notes=["\u6839\u636e\u65c5\u884c\u65e5\u671f\u5929\u6c14\u8c03\u6574\u8863\u7269", "\u51fa\u53d1\u524d\u518d\u6b21\u786e\u8ba4\u5b9e\u65f6\u5929\u6c14\u9884\u8b66"],
+        )
+
+    if forecast_days and covered_trip_dates:
+        missing = "\u3001".join(day.isoformat() for day in missing_trip_dates)
+        return WeatherSection(
+            mode="seasonal_guidance",
+            summary=(
+                f"{destination_city}\u5df2\u53d6\u5f97\u65c5\u884c\u65e5\u671f\u5185\u90e8\u5206\u5929\u6c14\uff1a"
+                + "\uff1b".join(covered_summaries)
+                + f"\uff1b\u7f3a\u5c11 {missing}\uff0c\u8bf7\u51fa\u53d1\u524d\u590d\u6838\u5b9e\u65f6\u9884\u62a5\u3002"
+            ),
+            packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u6309\u5df2\u8986\u76d6\u65e5\u671f\u5929\u6c14\u8c03\u6574\u8863\u7269", "\u7f3a\u5931\u65e5\u671f\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2"],
         )
 
     if not forecast_days:
         return WeatherSection(
             mode="unavailable",
-            summary=f"{destination_city}实时天气数据当前不可用 unavailable；未将此情况误报为超出预报窗口。",
-            packing_notes=["准备轻便雨具", "携带舒适步行鞋", "出发前重新查询实时预报"],
+            summary=f"{destination_city}\u5b9e\u65f6\u5929\u6c14\u6570\u636e\u5f53\u524d\u4e0d\u53ef\u7528\uff0c\u8bf7\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2\u3002",
+            packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u51fa\u53d1\u524d\u91cd\u65b0\u67e5\u8be2\u5b9e\u65f6\u9884\u62a5"],
         )
 
     return WeatherSection(
         mode="seasonal_guidance",
-        summary=(
-            f"{destination_city}行程日期超出实时预报窗口，已使用季节性气候建议；"
-            "beyond the real-time forecast window."
-        ),
-        packing_notes=["准备轻便雨具", "携带舒适步行鞋", "出发前重新核对实时预报"],
+        summary=f"{destination_city}\u884c\u7a0b\u65e5\u671f\u8d85\u51fa\u5b9e\u65f6\u9884\u62a5\u7a97\u53e3\uff0c\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae\u3002",
+        packing_notes=["\u51c6\u5907\u8f7b\u4fbf\u96e8\u5177", "\u643a\u5e26\u8212\u9002\u6b65\u884c\u978b", "\u51fa\u53d1\u524d\u91cd\u65b0\u6838\u5bf9\u5b9e\u65f6\u9884\u62a5"],
     )
+
+
+def _trip_dates(departure_date: date, return_date: date) -> list[date]:
+    return [
+        departure_date + timedelta(days=offset)
+        for offset in range((return_date - departure_date).days + 1)
+    ]
+
+
+def _forecast_date(item: dict[str, str]) -> date | None:
+    value = item.get("date")
+    if not value or not _is_iso_date(value):
+        return None
+    return date.fromisoformat(value)
+
+
+def _format_forecast_item(item: dict[str, str]) -> str:
+    date_text = item.get("date", "")
+    weather_text = item.get("text", "")
+    temp_min = item.get("temp_min")
+    temp_max = item.get("temp_max")
+    temperature = f" {temp_min}-{temp_max}\u63b3C" if temp_min and temp_max else ""
+    return f"{date_text}: {weather_text}{temperature}".strip()
 
 
 def _is_iso_date(value: str) -> bool:
