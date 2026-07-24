@@ -19,7 +19,6 @@ def build_weather_section(
     current_day = today or date.today()
     forecast_limit = current_day + timedelta(days=15)
     trip_dates = _trip_dates(departure_date, return_date)
-    trip_date_set = set(trip_dates)
     forecast_by_date = {
         forecast_date: item
         for item in forecast_days
@@ -84,7 +83,7 @@ def _format_forecast_item(item: dict[str, str]) -> str:
     weather_text = item.get("text", "")
     temp_min = item.get("temp_min")
     temp_max = item.get("temp_max")
-    temperature = f" {temp_min}-{temp_max}\u63b3C" if temp_min and temp_max else ""
+    temperature = f" {temp_min}-{temp_max}°C" if temp_min and temp_max else ""
     return f"{date_text}: {weather_text}{temperature}".strip()
 
 

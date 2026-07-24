@@ -378,8 +378,8 @@ def test_weather_filters_seven_day_payload_to_trip_dates():
     )
 
     assert weather.mode == "real_forecast"
-    assert "2026-07-24: \u704f\u5fdb\u6d26 24-30\u63b3C" in weather.summary
-    assert "2026-07-27: \u95c3? 25-32\u63b3C" in weather.summary
+    assert "2026-07-24: \u704f\u5fdb\u6d26 24-30°C" in weather.summary
+    assert "2026-07-27: \u95c3? 25-32°C" in weather.summary
     assert "2026-07-28" not in weather.summary
     assert len([part for part in weather.summary.split("\uff1b") if "2026-07-" in part]) == 4
 
