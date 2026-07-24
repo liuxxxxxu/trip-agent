@@ -3,7 +3,32 @@ import { computed } from "vue";
 import type { AccommodationOption } from "../../types";
 
 const props = defineProps<{ accommodations: AccommodationOption[] }>();
-const visibleAccommodations = computed(() => props.accommodations.slice(0, 6));
+const genericAccommodationMarkers = [
+  "附近连锁酒店",
+  "周边酒店",
+  "商圈酒店",
+  "住宿策略",
+  "住宿建议",
+  "连锁酒店",
+  "未命名住宿",
+  "可核验酒店",
+  "station area chain hotel",
+  "accommodation guidance",
+  "hotel guidance",
+];
+
+function isGenericAccommodationName(name: string): boolean {
+  const normalized = name.replace(/\s+/g, "").toLowerCase();
+  return !normalized || genericAccommodationMarkers.some(
+    (marker) => normalized.includes(marker.replace(/\s+/g, "").toLowerCase()),
+  );
+}
+
+const visibleAccommodations = computed(() =>
+  props.accommodations
+    .filter((item) => !isGenericAccommodationName(item.name))
+    .slice(0, 6),
+);
 </script>
 
 <template>
@@ -21,7 +46,9 @@ const visibleAccommodations = computed(() => props.accommodations.slice(0, 6));
         <p v-if="item.location_note">{{ item.location_note }}</p>
         <p class="card-reason">{{ item.reason }}</p>
       </article>
-      <p v-if="accommodations.length === 0" class="decision-card">暂未获得住宿推荐</p>
+      <p v-if="visibleAccommodations.length === 0" data-testid="hotel-empty-state">
+        暂未获得可核验酒店
+      </p>
     </div>
   </section>
 </template>

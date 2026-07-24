@@ -42,3 +42,24 @@ Results: 79 Python tests passed; 9 desktop tests passed.
   price, room, cancellation, and real-time verification fields.
 - Confirmed only the three requested fields remain in hotel cards.
 - Ran `git diff --check`; no whitespace errors found.
+
+## Review-Finding Fix
+
+- Changed accommodation downgrades to clear the hotel name instead of creating a
+  synthetic `未取得{city}可核验酒店` name, then filtered non-concrete entries from
+  the runtime report.
+- Expanded generic-name detection for blank values, `未命名住宿`, `淮南连锁酒店`,
+  and `station area chain hotel`.
+- Added a frontend filter and a plain empty state so generic guidance and its
+  location, reason, and metadata cannot render as hotel cards.
+
+### Verification
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_tools.py::test_generic_accommodation_names_are_detected sidecar\tests\test_tools.py::test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel sidecar\tests\test_agent_runtime.py -v
+npm.cmd --prefix apps/desktop run test -- PlanReportView.test.ts
+git diff --check
+```
+
+Results: 79 focused Python tests passed; 10 desktop tests passed; `git diff --check`
+completed with no whitespace errors.

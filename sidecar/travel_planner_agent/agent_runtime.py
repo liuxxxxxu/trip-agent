@@ -778,6 +778,11 @@ def _downgrade_accommodations_to_non_realtime_guidance(
             validate_live_hotel_evidence(agent_output, request, accommodation_report)
         except RuntimeError:
             _downgrade_accommodation_to_non_realtime_guidance(accommodation, request)
+    report.accommodations[:] = [
+        accommodation
+        for accommodation in report.accommodations
+        if not is_generic_accommodation_name(accommodation.name)
+    ]
 
 
 def _downgrade_accommodation_to_non_realtime_guidance(

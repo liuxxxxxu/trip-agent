@@ -470,6 +470,10 @@ def test_generic_accommodation_names_are_detected():
     assert is_generic_accommodation_name("淮南火车站附近连锁酒店")
     assert is_generic_accommodation_name("湖山商圈住宿策略")
     assert is_generic_accommodation_name("淮南 accommodation guidance")
+    assert is_generic_accommodation_name("station area chain hotel")
+    assert is_generic_accommodation_name("淮南连锁酒店")
+    assert is_generic_accommodation_name("")
+    assert is_generic_accommodation_name("未命名住宿")
     assert not is_generic_accommodation_name("全季酒店淮南火车站店")
     assert not is_generic_accommodation_name("淮南万达嘉华酒店")
 
@@ -488,7 +492,7 @@ def test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel():
 
     downgrade_to_accommodation_guidance(option, "淮南")
 
-    assert option.name == "未取得淮南可核验酒店"
+    assert option.name == ""
     assert option.location_note == "淮南火车站、湖山附近"
     assert option.reason == (
         "未取得具体酒店证据；建议优先在该区域筛选真实酒店名称、评分和交通距离后再预订。"

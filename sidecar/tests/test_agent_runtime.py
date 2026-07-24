@@ -1672,19 +1672,8 @@ def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_
         FakeAgent(), sample_request(), lambda stage, message: None
     )
 
-    accommodation = returned.accommodations[0]
+    assert returned.accommodations == []
     assert len(calls) == 2
-    assert all(
-        not accommodation.realtime_verified
-        for accommodation in returned.accommodations
-    )
-    assert accommodation.realtime_verified is False
-    assert accommodation.hotel_id == ""
-    assert accommodation.price_summary == ""
-    assert accommodation.room_summary == ""
-    assert accommodation.cancellation_note == ""
-    assert accommodation.name == "未取得Hangzhou可核验酒店"
-    assert "未取得具体酒店证据" in accommodation.reason
 
 
 def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evidence():
@@ -1723,12 +1712,7 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert returned.accommodations[0].price_summary == "CNY 350 including tax"
     assert returned.accommodations[0].room_summary == "Deluxe room available"
     assert returned.accommodations[0].cancellation_note == "Free cancellation before 18:00"
-    assert returned.accommodations[1].realtime_verified is False
-    assert returned.accommodations[1].name == "未取得Hangzhou可核验酒店"
-    assert returned.accommodations[1].hotel_id == ""
-    assert returned.accommodations[1].price_summary == ""
-    assert returned.accommodations[1].room_summary == ""
-    assert returned.accommodations[1].cancellation_note == ""
+    assert len(returned.accommodations) == 1
 
 
 def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodation_without_evidence():
@@ -1822,8 +1806,7 @@ def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call()
     )
 
     assert len(calls) == 2
-    assert returned.accommodations[0].realtime_verified is False
-    assert returned.accommodations[0].name == "未取得Hangzhou可核验酒店"
+    assert returned.accommodations == []
 
 
 def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
