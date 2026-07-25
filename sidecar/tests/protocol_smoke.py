@@ -62,13 +62,23 @@ def main() -> int:
     events = [json.loads(line) for line in lines]
     if completed.returncode != 0:
         raise RuntimeError(f"sidecar exited with {completed.returncode}: {stderr}")
-    if not any(
-        event.get("type") == "progress" and event.get("stage") == "tool_validation"
-        for event in events
-    ):
+    validation_indices = [
+        index
+        for index, event in enumerate(events)
+        if event.get("type") == "progress" and event.get("stage") == "tool_validation"
+    ]
+    if not validation_indices:
         raise RuntimeError("sidecar stdout did not include tool_validation progress")
+    validation_index = validation_indices[0]
+    terminal_indices = [
+        index for index, event in enumerate(events) if event.get("type") in {"result", "error"}
+    ]
+    if any(index < validation_index for index in terminal_indices):
+        raise RuntimeError("sidecar emitted a terminal event before tool_validation progress")
     if not events or events[-1].get("type") != "result":
         raise RuntimeError("sidecar stdout did not end with a result event")
+    if validation_index >= len(events) - 1:
+        raise RuntimeError("tool_validation progress did not precede the final result event")
     print(f"protocol smoke passed: {len(events)} JSON events; final=result")
     return 0
 
