@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 import httpx
 from langchain.agents import create_agent
@@ -20,6 +21,7 @@ from travel_planner_agent.agent_runtime import (
     mark_live_transport_required,
 )
 from travel_planner_agent.schemas import PlanReport
+from travel_planner_agent.tool_mounting import filter_mountable_tools
 from travel_planner_agent.tools import travel_butler_tools
 
 TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
@@ -133,8 +135,12 @@ def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
         return []
 
 
-def create_travel_butler_agent(config: ServiceConfig | None = None):
+def create_travel_butler_agent(
+    config: ServiceConfig | None = None,
+    progress: Callable[[str, str], None] | None = None,
+):
     loaded_config = config or load_service_config()
+    model = build_chat_model(loaded_config)
     mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
     hotel_mcp_tools = (
         load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
@@ -151,9 +157,10 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
     local_tools = travel_butler_tools(
         include_transport_fallback=not requires_live_transport_evidence
     )
-    tools = [*hotel_mcp_tools, *mcp_tools, *local_tools]
+    candidate_tools = [*hotel_mcp_tools, *mcp_tools, *local_tools]
+    tools, _ = filter_mountable_tools(model, candidate_tools, progress=progress)
     agent = create_agent(
-        model=build_chat_model(loaded_config),
+        model=model,
         tools=tools,
         system_prompt=TRAVEL_BUTLER_SYSTEM_PROMPT,
         middleware=build_travel_butler_middleware(),
@@ -161,6 +168,18 @@ def create_travel_butler_agent(config: ServiceConfig | None = None):
         response_format=PlanReport,
         name="travel_butler_agent",
     )
-    mark_live_transport_required(agent, requires_live_transport_evidence)
-    mark_live_hotel_required(agent, requires_live_hotel_evidence)
+    mark_live_transport_required(
+        agent,
+        requires_live_transport_evidence
+        and any(getattr(tool, "name", None) == "12306_query-tickets" for tool in tools),
+    )
+    mark_live_hotel_required(
+        agent,
+        requires_live_hotel_evidence
+        and any(
+            getattr(tool, "name", None)
+            in {"hotel_searchHotels", "hotel_getHotelDetail"}
+            for tool in tools
+        ),
+    )
     return agent

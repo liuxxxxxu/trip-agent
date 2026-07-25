@@ -41,7 +41,7 @@ def generate_plan(request: PlanRequest, progress: Callable[[str, str], None]) ->
     config = load_service_config()
     live_transport = fetch_live_transport_options(request, config, progress)
     evidence_context = format_transport_evidence_context(live_transport)
-    agent = create_travel_butler_agent(config)
+    agent = create_travel_butler_agent(config, progress=progress)
     report = run_agent_with_repair(
         agent, request, progress, evidence_context=evidence_context
     )

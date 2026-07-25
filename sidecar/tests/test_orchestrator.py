@@ -51,7 +51,7 @@ def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.create_travel_butler_agent",
-        lambda config: created.update(agent_config=config) or fake_agent,
+        lambda config, progress=None: created.update(agent_config=config) or fake_agent,
     )
 
     def fake_run(agent, request, progress, evidence_context=""):
@@ -78,6 +78,42 @@ def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
     assert stages == ["validation"]
 
 
+def test_generate_plan_passes_progress_to_agent_factory(monkeypatch):
+    received = {}
+    report = sample_report()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config"
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress: None,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="": report,
+    )
+
+    def fake_create(config, progress=None):
+        received["config"] = config
+        progress("tool_validation", "fake tool available")
+        return object()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.create_travel_butler_agent", fake_create
+    )
+    events = []
+
+    generate_plan(sample_request(), lambda stage, message: events.append((stage, message)))
+
+    assert received["config"] == "config"
+    assert ("tool_validation", "fake tool available") in events
+
+
 def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
     report = sample_report()
     report.practical_reminders.append("实时交通证据不足，交通方案已按未实时验证处理")
@@ -99,7 +135,7 @@ def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
     live_transport = [PlanReport.model_validate({**report.model_dump(), "transport": live_transport}).transport[0]]
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress, evidence_context="": report,
@@ -141,7 +177,7 @@ def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
     captured = {}
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress, evidence_context="": report,
@@ -184,7 +220,7 @@ def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_una
     ).weather
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress, evidence_context="": report,
@@ -259,7 +295,7 @@ def test_generate_plan_removes_fabricated_verified_train_when_prefetch_is_empty(
             return {"structured_response": report, "messages": []}
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: FakeAgent())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: FakeAgent())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
         lambda request, config, progress: [],
@@ -299,7 +335,7 @@ def test_generate_plan_does_not_override_with_unverified_live_transport(monkeypa
     ).transport
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress, evidence_context="": report,
@@ -320,7 +356,7 @@ def test_generate_plan_does_not_override_with_unverified_live_transport(monkeypa
 
 def test_generate_plan_surfaces_clear_agent_runtime_error(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
         lambda agent, request, progress, evidence_context="": (_ for _ in ()).throw(RuntimeError("Agent did not return a valid PlanReport")),
@@ -357,7 +393,7 @@ def test_generate_plan_fetches_transport_before_agent_and_passes_evidence(monkey
     ]
 
     monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None: object())
 
     def fake_fetch_transport(request, config, progress):
         call_order.append("transport")

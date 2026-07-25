@@ -45,6 +45,46 @@ def test_create_agent_includes_local_tools_when_building_tool_menu(monkeypatch):
     assert "get_transport_context" in tool_names
 
 
+def test_create_travel_butler_agent_filters_unmountable_tools(monkeypatch):
+    from travel_planner_agent.agent_factory import create_travel_butler_agent
+
+    captured = {}
+    fake_model = object()
+    good_tool = type("Tool", (), {"name": "get_weather_context"})()
+    bad_tool = type("Tool", (), {"name": "broken_tool"})()
+    events = []
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.build_chat_model", lambda config: fake_model
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: []
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_hotel_mcp_tools", lambda url: []
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.travel_butler_tools",
+        lambda include_transport_fallback=True: [good_tool, bad_tool],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.filter_mountable_tools",
+        lambda model, tools, progress=None: ([good_tool], []),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.create_agent",
+        lambda **kwargs: captured.update(kwargs) or type("Agent", (), {})(),
+    )
+
+    create_travel_butler_agent(
+        ServiceConfig(llm_model="openai:gpt-4.1-mini"),
+        progress=lambda stage, message: events.append((stage, message)),
+    )
+
+    assert captured["model"] is fake_model
+    assert captured["tools"] == [good_tool]
+
+
 def test_middleware_allows_ticket_and_price_evidence_calls():
     from travel_planner_agent.agent_factory import build_travel_butler_middleware
 
@@ -110,6 +150,10 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
     )
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [remote_tool])
     monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.filter_mountable_tools",
+        lambda model, tools, progress=None: (tools, []),
+    )
+    monkeypatch.setattr(
         "travel_planner_agent.agent_factory.create_agent",
         lambda **kwargs: captured.update(kwargs) or fake_agent,
     )
@@ -169,6 +213,10 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", fake_load_12306)
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", fake_load_hotel)
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.filter_mountable_tools",
+        lambda model, tools, progress=None: (tools, []),
+    )
     monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
     monkeypatch.setattr("travel_planner_agent.agent_factory.mark_live_transport_required", lambda agent, required: None)
 
