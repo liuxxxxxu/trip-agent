@@ -14,6 +14,7 @@ import travel_planner_agent.stdio_server as stdio_server
 
 
 def fake_generate(request, progress):
+    progress("tool_validation", "get_weather_context available for agent mounting.")
     progress("agent_generation", "Generated a deterministic smoke-test report.")
     return PlanReport.model_validate(
         {
@@ -61,6 +62,11 @@ def main() -> int:
     events = [json.loads(line) for line in lines]
     if completed.returncode != 0:
         raise RuntimeError(f"sidecar exited with {completed.returncode}: {stderr}")
+    if not any(
+        event.get("type") == "progress" and event.get("stage") == "tool_validation"
+        for event in events
+    ):
+        raise RuntimeError("sidecar stdout did not include tool_validation progress")
     if not events or events[-1].get("type") != "result":
         raise RuntimeError("sidecar stdout did not end with a result event")
     print(f"protocol smoke passed: {len(events)} JSON events; final=result")
