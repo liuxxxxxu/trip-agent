@@ -1,15 +1,35 @@
+import asyncio
 from datetime import date
 
 import pytest
 
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.live_transport import (
+    _call_mcp_tool,
     _fetch_live_transport_options_async,
     _mcp_text_payload,
     _select_trains,
     format_transport_evidence_context,
 )
 from travel_planner_agent.schemas import PlanRequest, TransportOption
+
+
+class HangingTool:
+    name = "12306_query-tickets"
+
+    async def ainvoke(self, payload):
+        await asyncio.sleep(10)
+        return [{"text": "{}"}]
+
+
+@pytest.mark.asyncio
+async def test_call_mcp_tool_times_out(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.live_transport.MCP_TOOL_TIMEOUT_SECONDS", 0.01
+    )
+
+    with pytest.raises(TimeoutError):
+        await _call_mcp_tool(HangingTool(), {"from_station": "上海"})
 
 
 def sample_request() -> PlanRequest:

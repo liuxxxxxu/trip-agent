@@ -10,6 +10,13 @@ from travel_planner_agent.agent_factory import _load_12306_mcp_tools
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.schemas import PlanRequest, TransportOption
 
+MCP_LOAD_TIMEOUT_SECONDS = 8
+MCP_TOOL_TIMEOUT_SECONDS = 20
+
+
+async def _call_mcp_tool(tool: object, payload: dict[str, object]) -> object:
+    return await asyncio.wait_for(tool.ainvoke(payload), timeout=MCP_TOOL_TIMEOUT_SECONDS)
+
 NO_SEAT_TEXT = {"", "无", "--"}
 
 
@@ -144,7 +151,8 @@ async def _fetch_direction(
     price_tool = tools.get("12306_query-ticket-price")
     if ticket_tool is None or price_tool is None:
         return []
-    ticket_result = await ticket_tool.ainvoke(
+    ticket_result = await _call_mcp_tool(
+        ticket_tool,
         {"from_station": from_city, "to_station": to_city, "train_date": travel_date}
     )
     ticket_payload = _mcp_text_payload(ticket_result)
@@ -162,7 +170,8 @@ async def _fetch_direction(
         ticket_from_station = str(train.get("from_station") or from_city)
         ticket_to_station = str(train.get("to_station") or to_city)
         price_payload = _mcp_text_payload(
-            await price_tool.ainvoke(
+            await _call_mcp_tool(
+                price_tool,
                 {
                     "from_station": ticket_from_station,
                     "to_station": ticket_to_station,
@@ -201,7 +210,10 @@ async def _fetch_live_transport_options_async(
 ) -> list[TransportOption]:
     tools = {
         tool.name: tool
-        for tool in await _load_12306_mcp_tools(config.mcp_12306_url)
+        for tool in await asyncio.wait_for(
+            _load_12306_mcp_tools(config.mcp_12306_url),
+            timeout=MCP_LOAD_TIMEOUT_SECONDS,
+        )
         if isinstance(getattr(tool, "name", None), str)
     }
     outbound = await _fetch_direction(
