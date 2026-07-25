@@ -15,49 +15,34 @@ from travel_planner_agent.agent_factory import (
 from travel_planner_agent.schemas import PlanReport
 
 
-def test_system_prompt_prioritizes_structured_plan_report_over_markdown_layout():
-    assert "完整且可校验的 PlanReport" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "如实设置 `realtime_verified`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "至少尝试一次可用工具调用" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "收集支持性依据" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "天气、交通、地图或景点以及旅行指南" not in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "工具不可用时" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "诚实、可执行的降级建议" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "Markdown 语法" not in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "强制使用表格" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
+    assert "首日" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "返程出发" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "历史" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "文化" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "酒店名称、地点、理由" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
-def test_system_prompt_requires_direct_12306_ticket_and_price_evidence():
-    assert "12306_query-tickets" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "12306_query-ticket-price" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "时段外备选" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "每程最多 3 个" in TRAVEL_BUTLER_SYSTEM_PROMPT
+def test_create_agent_includes_local_tools_when_building_tool_menu(monkeypatch):
+    captured = {}
 
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
+    monkeypatch.setattr("travel_planner_agent.agent_factory.load_hotel_mcp_tools", lambda url: [])
 
-def test_system_prompt_requires_ordered_search_and_detail_hotel_evidence():
-    assert (
-        "`realtime_verified=true` requires matching successful "
-        "`hotel_searchHotels` evidence and later matching successful "
-        "`hotel_getHotelDetail` evidence."
-    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "Leave unavailable detail fields empty" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "搜索或详情数据才能支持 `realtime_verified=true`" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    def fake_create_agent(**kwargs):
+        captured.update(kwargs)
+        return object()
 
+    monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", fake_create_agent)
 
-def test_system_prompt_requests_six_hotel_recommendations():
-    assert "6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "补足到 6 组" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "最多 3 个预算" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    create_travel_butler_agent(ServiceConfig(llm_model="openai:gpt-4.1-mini"))
 
-
-def test_system_prompt_derives_hotel_stay_nights_from_request_dates():
-    assert "`hotel_searchHotels`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`place` 设置为匹配 `destination_city`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`checkInDate` 设置为 `departure_date`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`stayNights` 设置为 `max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "`max(1, (return_date - departure_date).days)`" in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "目的地或用户指定住宿区域" not in TRAVEL_BUTLER_SYSTEM_PROMPT
-    assert "行程天数减一且至少为 1 晚" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert "get_weather_context" in tool_names
+    assert "search_baidu_places" in tool_names
+    assert "retrieve_travel_guide_context" in tool_names
+    assert "get_transport_context" in tool_names
 
 
 def test_middleware_allows_ticket_and_price_evidence_calls():
@@ -103,8 +88,9 @@ def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
 
     assert agent is fake_agent
     assert captured["model"] is fake_model
-    assert captured["tools"] == []
-    assert "资深、务实且亲切的人文旅行规划师" in captured["system_prompt"]
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert {"get_weather_context", "get_transport_context", "search_baidu_places", "retrieve_travel_guide_context", "rank_accommodation_candidates"}.issubset(tool_names)
+    assert "资深、务实、亲切的人文旅行规划师" in captured["system_prompt"]
     assert captured["middleware"] == ("limits",)
     assert captured["checkpointer"] == "memory"
     assert captured["response_format"] is PlanReport
@@ -130,12 +116,14 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool not in captured["tools"]
-    assert captured["tools"] == []
+    assert remote_tool in captured["tools"]
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert "get_transport_context" not in tool_names
+    assert {"get_weather_context", "search_baidu_places", "retrieve_travel_guide_context", "rank_accommodation_candidates"}.issubset(tool_names)
     assert agent.requires_live_transport_evidence is True
 
 
-def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty(monkeypatch):
+def test_create_travel_butler_agent_includes_local_fallback_tools_when_mcp_is_empty(monkeypatch):
     captured = {}
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
@@ -152,7 +140,8 @@ def test_create_travel_butler_agent_omits_local_fallback_tools_when_mcp_is_empty
 
     create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert captured["tools"] == []
+    tool_names = {tool.name for tool in captured["tools"]}
+    assert {"get_weather_context", "get_transport_context", "search_baidu_places", "retrieve_travel_guide_context", "rank_accommodation_candidates"}.issubset(tool_names)
 
 
 class _FakeTool:
@@ -193,7 +182,7 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     tool_names = {tool.name for tool in captured["tools"]}
     assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
     assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
-    assert "hotel_searchHotels" in captured["system_prompt"]
+    assert "酒店名称、地点、理由" in captured["system_prompt"]
     assert fake_agent.requires_live_hotel_evidence is True
 
 

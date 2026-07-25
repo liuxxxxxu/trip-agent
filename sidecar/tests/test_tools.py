@@ -1,7 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 
 from travel_planner_agent.tools import travel_butler_tools
 from travel_planner_agent.tools.accommodation import (
+    downgrade_to_accommodation_guidance,
+    is_generic_accommodation_name,
     rank_accommodation_candidates,
     rank_accommodations,
 )
@@ -240,6 +242,7 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
                         "name": "West Lake",
                         "address": "Xihu District",
                         "uid": "poi-1",
+                        "tag": "natural scenery; lake",
                         "overall_rating": 4.8,
                     },
                     {
@@ -263,12 +266,94 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert captured["url"] == "https://api.map.baidu.com/place/v2/search"
     assert captured["params"]["ak"] == "secret"
     assert captured["params"]["query"] == "Hangzhou museums views"
-    assert captured["params"]["tag"] == "museums、views"
+    assert captured["params"]["tag"] == "museums\u3001views"
     assert captured["timeout"] == 20
     assert all(isinstance(item, Recommendation) for item in recommendations)
     assert recommendations[0].realtime_verified is True
     assert recommendations[0].name == "West Lake"
     assert "museums" in recommendations[0].reason
+    assert "百度地图实时POI" in recommendations[0].reason
+    assert "历史文化" in recommendations[0].reason
+    assert "游览价值" in recommendations[0].reason
+    assert "偏好匹配" in recommendations[0].reason
+    assert "评分 4.8" in recommendations[0].reason
+    assert "历史文化：百度地图本次仅确认POI名称、位置、评分；" in recommendations[0].reason
+    assert "natural scenery; lake" not in recommendations[0].reason
+    assert "半日内的核心参观点" not in recommendations[0].reason
+
+
+def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_missing(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [{"name": "West Lake", "address": "Xihu District"}],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou",
+        ["museums"],
+        ServiceConfig(baidu_ak="secret"),
+    )
+
+    reason = recommendations[0].reason
+    assert "历史文化：百度地图本次仅确认POI名称、位置；" in reason
+    assert "游览价值：请结合开放时间、交通和个人行程安排游览时长" in reason
+
+
+def test_fetch_baidu_attractions_filters_nameless_provider_results(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {"address": "Unknown Road", "uid": "poi-without-name"},
+                    {"name": "West Lake", "address": "Xihu District", "uid": "poi-1"},
+                ],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert [item.name for item in recommendations] == ["West Lake"]
+    assert all(item.realtime_verified for item in recommendations)
+
+
+def test_fetch_baidu_attractions_ignores_generic_history_category_metadata(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        "name": "City Museum",
+                        "address": "Central District",
+                        "tag": "museum",
+                        "category": "museum",
+                        "type": "museum",
+                    }
+                ],
+            }
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou",
+        ["museums"],
+        ServiceConfig(baidu_ak="secret"),
+    )
+
+    reason = recommendations[0].reason
+    assert "历史文化：百度地图本次仅确认POI名称、位置；" in reason
+    assert "历史文化相关信息为museum" not in reason
 
 
 def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
@@ -277,6 +362,31 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_config_missing():
     assert recommendations
     assert recommendations[0].realtime_verified is False
     assert "Hangzhou" in recommendations[0].name
+    assert "核心景区" in recommendations[0].name
+    assert "未取得实时POI验证" in recommendations[0].reason
+    assert "出行前请用地图核对开放时间和位置" in recommendations[0].reason
+    assert "核心城区" in recommendations[0].location_note
+    for visible_field in (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    ):
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
+
+
+def test_fetch_baidu_attractions_area_fallback_uses_first_visit_copy_without_preferences():
+    recommendations = fetch_baidu_attractions("Hangzhou", [], ServiceConfig())
+
+    assert recommendations
+    assert recommendations[0].realtime_verified is False
+    visible_fields = (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    )
+    assert "首次到访" in recommendations[0].reason
+    for visible_field in visible_fields:
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
 
 
 def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fails(monkeypatch):
@@ -300,6 +410,16 @@ def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fail
     assert recommendations
     assert recommendations[0].realtime_verified is False
     assert "Hangzhou" in recommendations[0].name
+    assert "核心景区" in recommendations[0].name
+    assert "未取得实时POI验证" in recommendations[0].reason
+    assert "出行前请用地图核对开放时间和位置" in recommendations[0].reason
+    assert "核心城区" in recommendations[0].location_note
+    for visible_field in (
+        recommendations[0].name,
+        recommendations[0].reason,
+        recommendations[0].location_note,
+    ):
+        assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
 
 
 def test_weather_tool_wrapper_delegates_and_returns_section(monkeypatch):
@@ -359,29 +479,94 @@ def test_maps_tool_wrapper_delegates_and_returns_recommendations(monkeypatch):
     assert recommendations == [Recommendation(name="West Lake", reason="normalized")]
 
 
+
+def test_weather_filters_seven_day_payload_to_trip_dates():
+    weather = build_weather_section(
+        destination_city="\u5a23\ue1bc\u5d21",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        forecast_days=[
+            {"date": "2026-07-24", "text": "\u704f\u5fdb\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-25", "text": "\u6fb6\u6c2b\u7c2f", "temp_max": "31", "temp_min": "25"},
+            {"date": "2026-07-26", "text": "\u93c5?", "temp_max": "33", "temp_min": "26"},
+            {"date": "2026-07-27", "text": "\u95c3?", "temp_max": "32", "temp_min": "25"},
+            {"date": "2026-07-28", "text": "\u95c3\u7538\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-29", "text": "\u93c5?", "temp_max": "34", "temp_min": "26"},
+            {"date": "2026-07-30", "text": "\u93c5?", "temp_max": "35", "temp_min": "27"},
+        ],
+        today=date(2026, 7, 24),
+    )
+
+    assert weather.mode == "real_forecast"
+    assert "2026-07-24: \u704f\u5fdb\u6d26 24-30°C" in weather.summary
+    assert "2026-07-27: \u95c3? 25-32°C" in weather.summary
+    assert "2026-07-28" not in weather.summary
+    assert len([part for part in weather.summary.split("\uff1b") if "2026-07-" in part]) == 4
+
+
+def test_weather_reports_missing_trip_dates_without_showing_out_of_trip_dates():
+    weather = build_weather_section(
+        destination_city="\u5a23\ue1bc\u5d21",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        forecast_days=[
+            {"date": "2026-07-24", "text": "\u704f\u5fdb\u6d26", "temp_max": "30", "temp_min": "24"},
+            {"date": "2026-07-25", "text": "\u6fb6\u6c2b\u7c2f", "temp_max": "31", "temp_min": "25"},
+            {"date": "2026-07-28", "text": "\u95c3\u7538\u6d26", "temp_max": "30", "temp_min": "24"},
+        ],
+        today=date(2026, 7, 24),
+    )
+
+    assert weather.mode == "seasonal_guidance"
+    assert "\u5df2\u53d6\u5f97\u65c5\u884c\u65e5\u671f\u5185\u90e8\u5206\u5929\u6c14" in weather.summary
+    assert "\u7f3a\u5c11 2026-07-26\u30012026-07-27" in weather.summary
+    assert "2026-07-28" not in weather.summary
+
 def test_weather_marks_missing_forecast_data_as_unavailable():
     weather = build_weather_section(
-        destination_city="杭州",
+        destination_city="\u676d\u5dde",
         departure_date=date(2027, 8, 10),
         return_date=date(2027, 8, 12),
         forecast_days=[],
+        today=date(2027, 8, 1),
     )
 
     assert weather.mode == "unavailable"
-    assert "unavailable" in weather.summary
+    assert "\u5b9e\u65f6\u5929\u6c14\u6570\u636e\u5f53\u524d\u4e0d\u53ef\u7528" in weather.summary
 
 
 def test_weather_marks_dates_beyond_available_forecast_as_seasonal_guidance():
     weather = build_weather_section(
-        destination_city="杭州",
+        destination_city="\u676d\u5dde",
         departure_date=date(2027, 8, 10),
         return_date=date(2027, 8, 12),
-        forecast_days=[{"date": "2026-08-10", "text": "晴"}],
+        forecast_days=[{"date": "2026-08-10", "text": "\u6674"}],
         today=date(2026, 8, 1),
     )
 
     assert weather.mode == "seasonal_guidance"
-    assert "beyond the real-time forecast window" in weather.summary
+    assert "\u5f53\u524d\u53ea\u80fd\u63d0\u4f9b\u5b63\u8282\u6027\u5929\u6c14\u5efa\u8bae" in weather.summary
+
+
+def test_weather_tool_marks_empty_forecast_beyond_window_as_seasonal_guidance(monkeypatch):
+    today = date.today()
+    departure_date = today + timedelta(days=20)
+    return_date = departure_date + timedelta(days=2)
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.weather.fetch_hefeng_forecast",
+        lambda *args, **kwargs: [],
+    )
+
+    weather = get_weather_context.invoke(
+        {
+            "destination_city": "Hangzhou",
+            "departure_date": departure_date,
+            "return_date": return_date,
+        }
+    )
+
+    assert weather.mode == "seasonal_guidance"
+    assert "超出实时预报窗口" in weather.summary
 
 
 def test_weather_downgrades_trip_outside_returned_three_day_forecast():
@@ -398,27 +583,67 @@ def test_weather_downgrades_trip_outside_returned_three_day_forecast():
     )
 
     assert weather.mode == "seasonal_guidance"
+    assert "缺少 2026-08-05、2026-08-06、2026-08-07" in weather.summary
+    assert "超出实时预报窗口" not in weather.summary
 
 
 def test_accommodation_ranking_prefers_budget_and_location_fit():
     ranked = rank_accommodations(
         candidates=[
-            {"name": "远郊商务酒店", "area": "远郊", "price_level": 2, "rating": 4.8},
-            {"name": "湖滨便捷酒店", "area": "湖滨", "price_level": 2, "rating": 4.5},
-            {"name": "豪华度假酒店", "area": "湖滨", "price_level": 5, "rating": 4.9},
+            {"name": "\u8fdc\u90ca\u5546\u52a1\u9152\u5e97", "area": "\u8fdc\u90ca", "price_level": 2, "rating": 4.8},
+            {"name": "\u6e56\u6ee8\u4fbf\u6377\u9152\u5e97", "area": "\u6e56\u6ee8", "price_level": 2, "rating": 4.5},
+            {"name": "\u8c6a\u534e\u5ea6\u5047\u9152\u5e97", "area": "\u6e56\u6ee8", "price_level": 5, "rating": 4.9},
         ],
         budget_min=1500,
         budget_max=3000,
-        preference_tags=["轻松"],
+        preference_tags=["\u8f7b\u677e"],
     )
 
-    assert ranked[0].name == "湖滨便捷酒店"
+    assert ranked[0].name == "\u6e56\u6ee8\u4fbf\u6377\u9152\u5e97"
     assert isinstance(ranked[0], AccommodationOption)
     assert ranked[0].realtime_verified is False
-    assert "not real-time verified" in ranked[0].reason
+    assert "非实时住宿建议" in ranked[0].reason
     assert ranked[0].price_summary == ""
     assert ranked[0].room_summary == ""
     assert ranked[0].cancellation_note == ""
+
+
+def test_generic_accommodation_names_are_detected():
+    assert is_generic_accommodation_name("淮南火车站附近连锁酒店")
+    assert is_generic_accommodation_name("湖山商圈住宿策略")
+    assert is_generic_accommodation_name("淮南 accommodation guidance")
+    assert is_generic_accommodation_name("station area chain hotel")
+    assert not is_generic_accommodation_name("如家连锁酒店淮南火车站店")
+    assert is_generic_accommodation_name("")
+    assert is_generic_accommodation_name("未命名住宿")
+    assert not is_generic_accommodation_name("全季酒店淮南火车站店")
+    assert not is_generic_accommodation_name("淮南万达嘉华酒店")
+
+
+def test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel():
+    option = AccommodationOption(
+        name="淮南火车站附近连锁酒店",
+        location_note="淮南火车站、湖山附近",
+        reason="交通方便",
+        realtime_verified=True,
+        hotel_id="fake",
+        price_summary="300元",
+        room_summary="大床房",
+        cancellation_note="免费取消",
+    )
+
+    downgrade_to_accommodation_guidance(option, "淮南")
+
+    assert option.name == ""
+    assert option.location_note == "淮南火车站、湖山附近"
+    assert option.reason == (
+        "未取得具体酒店证据；建议优先在该区域筛选真实酒店名称、评分和交通距离后再预订。"
+    )
+    assert option.realtime_verified is False
+    assert option.hotel_id == ""
+    assert option.price_summary == ""
+    assert option.room_summary == ""
+    assert option.cancellation_note == ""
 
 
 def test_transport_tool_wrapper_delegates_to_fallback_builder(monkeypatch):
@@ -475,3 +700,12 @@ def test_travel_butler_tools_contains_required_agent_tools():
         "retrieve_travel_guide_context",
         "rank_accommodation_candidates",
     }.issubset(tool_names)
+def test_transport_fallback_does_not_invent_train_numbers():
+    options = get_transport_context.invoke(
+        {"departure_city": "上海", "destination_city": "淮南"}
+    )
+
+    assert len(options) == 2
+    assert all(option.realtime_verified is False for option in options)
+    assert all(option.train_no == "未取得实时车次" for option in options)
+    assert all("G" not in option.train_no and "D" not in option.train_no for option in options)

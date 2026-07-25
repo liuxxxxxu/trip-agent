@@ -29,7 +29,7 @@ const returnTransport = computed(() => props.transport.filter((item) => item.dir
             :data-testid="`ticket-row-${direction}`"
           >
             <div class="ticket-route">
-              <strong>{{ item.departure_station }} -&gt; {{ item.arrival_station }}</strong>
+              <strong>{{ item.train_no }} {{ item.departure_station }} -&gt; {{ item.arrival_station }}</strong>
             </div>
             <dl class="ticket-meta">
               <div><dt>时间</dt><dd>{{ item.departure_time }} -&gt; {{ item.arrival_time }}</dd></div>

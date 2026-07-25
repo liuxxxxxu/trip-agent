@@ -1,41 +1,90 @@
-# Task 3 Report
+# Task 3 Report: Concrete Hotel Output and Three-Field Hotel Cards
 
 ## Status
 
-Completed. The agent now loads optional Streamable HTTP MCP tools from the local 12306 server and combines them with the existing local travel tools.
+Completed and self-reviewed.
 
-## Implementation
+## Changes
 
-- Added configurable `mcp_12306_url`, defaulting to `http://127.0.0.1:8000/mcp`.
-- Added `MCP_12306_URL` / `mcp_12306_url` configuration support using existing source precedence.
-- Added the direct `MultiServerMCPClient` loader with `http` transport and prefixed tool names.
-- Kept local tools, including `get_transport_context`, when MCP loading fails or returns no tools.
+- Added generic accommodation-name detection and downgrade helpers in
+  `sidecar/travel_planner_agent/tools/accommodation.py`.
+- Downgraded generic hotel names in the agent runtime before handling ordinary
+  non-real-time recommendations, preserving area guidance while clearing
+  unverified hotel details.
+- Replaced the accommodation fallback reason with readable Chinese guidance.
+- Simplified hotel cards to show only name, location, and reason.
+- Updated runtime and desktop assertions for the new concrete-hotel contract.
 
-## Tests
+## TDD Evidence
 
-- Focused: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_config.py tests/test_agent_factory.py -q` — 17 passed.
-- Full sidecar suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest -q` — 71 passed.
+1. Added the specified helper tests and ran them before implementation.
+   They failed with an `ImportError` because the helpers did not exist.
+2. Added the helper/runtime implementation. The English generic-name assertion
+   initially failed because whitespace had been removed from the input but not
+   from the marker. Normalizing marker whitespace fixed the required behavior.
+3. Updated the desktop report-view test before the template change. It failed
+   because room, price, and cancellation details were still rendered.
+4. Removed the metadata block and reran the focused suite.
 
-Both pytest invocations emitted a non-fatal Windows temporary-directory cleanup `PermissionError` after successful test completion.
+## Verification
 
-## Concern
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_tools.py::test_generic_accommodation_names_are_detected sidecar\tests\test_tools.py::test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel sidecar\tests\test_agent_runtime.py -v
+npm.cmd --prefix apps/desktop run test -- PlanReportView.test.ts
+```
 
-The synchronous loader uses `asyncio.run`, so agent construction must remain outside an already-running event loop. This matches the current synchronous agent factory usage.
+Results: 79 Python tests passed; 9 desktop tests passed.
 
-## Hardening follow-up
+## Self-Review
 
-- The synchronous loader now rejects calls from a running event loop before it creates a coroutine, eliminating the un-awaited-coroutine path.
-- Only `httpx` transport errors, MCP protocol errors, and OS-level transport errors trigger the optional remote-tool fallback; programming and library-contract errors surface normally.
-- Added isolated tests for MCP client construction, remote connection fallback, unexpected-error propagation, and the synchronous event-loop contract.
-- Follow-up focused tests: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_config.py tests/test_agent_factory.py -q` — 21 passed.
-- Follow-up full suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest -q` — 75 passed.
+- Confirmed generic names are downgraded before evidence-status handling.
+- Confirmed downgrades preserve an existing area and clear hotel identity,
+  price, room, cancellation, and real-time verification fields.
+- Confirmed only the three requested fields remain in hotel cards.
+- Ran `git diff --check`; no whitespace errors found.
 
-The same non-fatal Windows temporary-directory cleanup `PermissionError` was emitted after each successful pytest run.
+## Review-Finding Fix
 
-## Config-precedence coverage follow-up
+- Changed accommodation downgrades to clear the hotel name instead of creating a
+  synthetic `未取得{city}可核验酒店` name, then filtered non-concrete entries from
+  the runtime report.
+- Expanded generic-name detection for blank values, `未命名住宿`, `淮南连锁酒店`,
+  and `station area chain hotel`.
+- Added a frontend filter and a plain empty state so generic guidance and its
+  location, reason, and metadata cannot render as hotel cards.
 
-- Added an isolated no-network test proving the `MCP_12306_URL` precedence order: environment variable, app configuration JSON `mcp_12306_url`, then dotenv value.
-- Config tests: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_config.py -q` — 12 passed.
-- Full sidecar suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest -q` — 76 passed.
+### Verification
 
-The non-fatal Windows temporary-directory cleanup `PermissionError` remains after successful pytest completion.
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_tools.py::test_generic_accommodation_names_are_detected sidecar\tests\test_tools.py::test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel sidecar\tests\test_agent_runtime.py -v
+npm.cmd --prefix apps/desktop run test -- PlanReportView.test.ts
+git diff --check
+```
+
+Results: 79 focused Python tests passed; 10 desktop tests passed; `git diff --check`
+completed with no whitespace errors.
+
+## Re-review Fix: Evidence-Backed Hotel Cards Only
+
+- Updated runtime report filtering so only accommodations with
+  `realtime_verified=True` remain in final report data. This removes unverified
+  concrete-looking entries such as `Fabricated Hotel`, rather than merely
+  clearing their metadata.
+- Strengthened the desktop accommodation filter with the same verification
+  condition as a defensive display guard.
+- Updated the runtime regression to expect `Fabricated Hotel` to be removed,
+  and updated the desktop regression to confirm an unverified
+  concrete-looking hotel produces no `hotel-card` and shows the empty state.
+- Hotel cards continue to contain only name, location, and reason. No booking,
+  reservation, or MCP lifecycle behavior was added.
+
+### Re-review Verification
+
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_tools.py::test_generic_accommodation_names_are_detected sidecar\tests\test_tools.py::test_downgrade_to_accommodation_guidance_keeps_area_but_not_fake_hotel sidecar\tests\test_agent_runtime.py -v
+npm.cmd --prefix apps/desktop run test -- PlanReportView.test.ts
+git diff --check
+```
+
+Results: 79 focused Python tests passed; 10 desktop tests passed; `git diff --check`
+completed with no whitespace errors.

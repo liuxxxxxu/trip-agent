@@ -1,67 +1,73 @@
-# Task 6 Report: Vue Desktop Experience
+# Task 6 Report: Richer Baidu Attraction Recommendations
 
-Status: DONE_WITH_CONCERNS
+## Status
 
-Commit hash(es): a7a901b
+DONE
 
-Files changed:
-- apps/desktop/src/types.ts
-- apps/desktop/src/api/tauri.ts
-- apps/desktop/src/components/PlannerForm.vue
-- apps/desktop/src/components/SettingsPage.vue
-- apps/desktop/src/components/GenerationProgress.vue
-- apps/desktop/src/components/PlanReportView.vue
-- apps/desktop/src/components/HistoryView.vue
-- apps/desktop/src/components/PlannerForm.test.ts
-- apps/desktop/src/components/PlanReportView.test.ts
-- apps/desktop/src/App.vue
-- apps/desktop/src/styles.css
-- .superpowers/sdd/task-6-report.md
+## Implementation
 
-TDD evidence:
-- RED: Added the required PlannerForm and PlanReportView tests first. `npm.cmd --prefix apps/desktop run test` failed because both component modules were absent.
-- GREEN: Implemented the components and extracted the form submission decision plus report section model into component-module production logic used by the templates. The required tests pass.
+- Added `_preference_text` to consistently join preference tags and provide a first-visit fallback.
+- Added `_build_attraction_reason`, producing Baidu POI, historical-cultural, sightseeing-value, preference-match, location, and optional rating sections.
+- Updated Baidu-backed recommendations to use the richer reason builder.
+- Updated area-level fallback copy to readable Chinese while preserving its unverified status and location note.
+- Added assertions covering the required reason sections and rating output.
 
-Verification:
-- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
-- PASS: `apps/desktop/node_modules/.bin/vite.cmd build` (run from `apps/desktop`) - production bundle built successfully.
-- FAIL (environment/toolchain): `npm.cmd --prefix apps/desktop run build` reaches `vue-tsc` but fails on existing missing Node/ESNext type libraries in dependency declarations (`@types/node`, `setImmediate`, `Symbol.asyncDispose`). The Task 6 duplicate `PlanReport` import reported in the same run was fixed; Vite successfully transforms the completed UI.
+## TDD Evidence
 
-Self-review and concerns:
-- All changes are within the Task 6 allowed write set. Existing unrelated files were left untouched.
-- Component interaction tests are runner-safe module behavior tests because the installed Vitest setup lacks a DOM environment and adding `jsdom` would require editing `apps/desktop/package.json`, outside the allowed write set.
-- The configured config and history paths are local relative defaults (`config.json`, `history`) because the Tauri command API accepts explicit filesystem paths and no app-directory command is provided.
+1. Added the five required reason assertions.
+2. Ran the focused test before implementation: it failed because the existing reason was terse English and did not contain the new sections.
+3. Implemented the minimal helper-based behavior.
+4. Ran the two required attraction tests: `2 passed`.
+5. Ran the full `sidecar/tests/test_tools.py` module: `24 passed`.
 
-## Task 6 Build Fix
+## Self-Review
 
-- Added `@types/node` to the desktop devDependencies and updated the TypeScript `lib` to `ESNext` so `vue-tsc` can resolve Vitest/Vite/Rollup Node and async-disposal declarations.
-- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
-- PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.
+- The production diff is limited to `sidecar/travel_planner_agent/tools/maps.py`.
+- The test diff is limited to the specified Baidu attraction test in `sidecar/tests/test_tools.py`.
+- Existing request parameters, rating extraction, location normalization, fallback behavior, and `realtime_verified` flags remain intact.
+- `git diff --check` completed without whitespace errors.
 
-## Review Fixes
+## Commit
 
-- Changed desktop startup to call `loadConfig("config.json")`; the Tauri loader returns the empty template only when that file is absent, preserving saved settings on relaunch.
-- Added `happy-dom` and configured Vitest for DOM component tests. PlannerForm now verifies its rendered validation alert, and PlanReportView verifies its rendered report headings.
-- Added tablist/tab ARIA semantics and overflow-safe report value styling for long, JSON-like content.
-- PASS: `npm.cmd --prefix apps/desktop run test` - 2 test files passed, 2 tests passed.
-- PASS: `npm.cmd --prefix apps/desktop run build` - typecheck passed and Vite production build completed.
+- `fd74b3f fix: enrich attraction recommendations`
 
-## Live 12306 MCP documentation and final verification
+## Concerns
 
-Status: PASS
+None. The worktree contains pre-existing unrelated Task 1-5 report/brief changes, which were not modified or staged.
 
-Files changed:
-- README.md
+## Review Follow-up
 
-Documentation:
-- Added the `Live 12306 ticket candidates` setup section after Runtime prerequisites.
-- Documented the Docker pull/run commands for `drfccv/mcp-server-12306:latest`,
-  the default `http://127.0.0.1:8000/mcp` endpoint, the non-secret
-  `MCP_12306_URL` / `mcp_12306_url` overrides, and truthful non-real-time
-  guidance when the container transport is unavailable.
+- Updated attraction reasons to extract scalar Baidu POI `tag`, `category`, `type`, and descriptive detail fields from both the result and `detail_info` payloads.
+- Historical-cultural and sightseeing-value sections now cite returned metadata when available; otherwise they explicitly limit the claim to fields Baidu confirmed and direct users to official context, opening times, transport, and itinerary constraints.
+- Removed unsupported universal claims that every POI has historical-cultural importance or is a half-day core attraction.
+- Strengthened both area-fallback tests with readable Chinese copy and replacement-character checks while preserving `realtime_verified=False`.
 
-Verification:
-- PASS: `npm.cmd run test` — 79 Python tests, all Rust tests, 14 frontend
-  tests, the frontend production build, and the protocol smoke test passed.
-- PASS: `Invoke-RestMethod http://127.0.0.1:8000/schema/tools` — the local MCP
-  schema exposed both `query-tickets` and `query-ticket-price`.
+## Review Test Summary
+
+- Focused attraction tests: `4 passed`.
+- Full `sidecar/tests/test_tools.py`: `25 passed`.
+- `git diff --check`: passed with no whitespace errors.
+
+## Second Re-review Fix
+
+- Restricted historical-cultural evidence to explicitly named history/culture fields or values with clear historical-cultural markers. Generic Baidu `tag`, `category`, and `type` metadata no longer becomes a historical-cultural claim.
+- Kept generic metadata on the cautious path: Baidu confirms the POI identity, location, and rating when supplied, but does not provide enough historical-cultural detail.
+- Strengthened both area-level fallback tests to check readable Chinese in all visible fields (`name`, `reason`, and `location_note`) and reject replacement-character and common mojibake markers.
+
+## Second Re-review Test Summary
+
+- Focused attraction tests: `4 passed`.
+- Full `sidecar/tests/test_tools.py`: `25 passed`.
+- `git diff --check`: passed with no whitespace errors.
+
+## Third Re-review Fix
+
+- Removed `tag`, `category`, and `type` from historical-cultural evidence extraction. Only substantive values from explicit history/culture or descriptive fields can support that section.
+- Added coverage proving generic `tag`, `category`, and `type` values of `museum` retain the cautious no-evidence wording.
+- Added an empty-preference fallback test that verifies the visible reason uses `首次到访` and that all visible fields are free of replacement-character and common mojibake markers.
+
+## Third Re-review Test Summary
+
+- Focused attraction tests: `6 passed`.
+- Full `sidecar/tests/test_tools.py`: `27 passed`.
+- `git diff --check`: passed with no whitespace errors.

@@ -17,6 +17,7 @@ from travel_planner_agent.schemas import (
     AccommodationOption,
     PlanReport,
     PlanRequest,
+    Recommendation,
     TransportOption,
 )
 
@@ -77,6 +78,32 @@ def test_build_agent_user_message_contains_structured_request_fields():
     assert "outbound_departure_time_end: 12:00" in message
     assert "return_departure_time_start: 14:00" in message
     assert "return_departure_time_end: 19:00" in message
+
+
+def test_build_agent_user_message_includes_evidence_context():
+    request = PlanRequest(
+        departure_city="Shanghai",
+        destination_city="Jinan",
+        departure_date=date(2026, 7, 24),
+        return_date=date(2026, 7, 27),
+        outbound_departure_time_start="08:00",
+        outbound_departure_time_end="10:00",
+        return_departure_time_start="15:00",
+        return_departure_time_end="17:00",
+        budget_min=1000,
+        budget_max=3000,
+        preference_tags=["history"],
+    )
+
+    message = build_agent_user_message(
+        request,
+        evidence_context="Verified transport:\noutbound G1252 Shanghai->Jinan 08:30-12:20",
+    )
+
+    assert "outbound_departure_time_start: 08:00" in message
+    assert "return_departure_time_end: 17:00" in message
+    assert "Verified transport:" in message
+    assert "outbound G1252 Shanghai->Jinan 08:30-12:20" in message
 
 
 def test_extract_plan_report_accepts_langchain_structured_response():
@@ -224,7 +251,7 @@ def verified_transport_option(direction: str, train_no: str) -> TransportOption:
 
 def live_ticket_messages(*, include_return: bool = True, ticket_status: str = "success", ticket_content=None):
     request = sample_request()
-    ticket_content = {"trains": [{"train_no": "G123"}]} if ticket_content is None else ticket_content
+    ticket_content = {"trains": [{"train_no": "G123"}, {"train_no": "G456"}]} if ticket_content is None else ticket_content
     messages = [
         {
             "tool_calls": [
@@ -295,7 +322,14 @@ def successful_price_messages(*train_numbers: str):
                     "name": "12306_query-ticket-price",
                     "tool_call_id": call_id,
                     "status": "success",
-                    "content": {"prices": [{"seat": "second", "price": 73}]},
+                    "content": {
+                        "data": [
+                            {
+                                "train_code": train_no,
+                                "prices": [{"seat": "second", "price": 73}],
+                            }
+                        ]
+                    },
                 },
             ]
         )
@@ -305,6 +339,7 @@ def successful_price_messages(*train_numbers: str):
 def verified_accommodation() -> AccommodationOption:
     return AccommodationOption(
         name="West Lake Hotel",
+        location_note="West Lake District",
         reason="Live option",
         realtime_verified=True,
         price_summary="CNY 350 including tax",
@@ -361,7 +396,14 @@ def matching_hotel_evidence_messages() -> list[dict[str, object]]:
         *successful_hotel_messages(
             "hotel_searchHotels",
             args=matching_hotel_search_args(),
-            payload={"results": [{"hotelName": "West Lake Hotel"}]},
+            payload={
+                "results": [
+                    {
+                        "hotelName": "West Lake Hotel",
+                        "address": "West Lake District",
+                    }
+                ]
+            },
             call_id="hotel-search",
         ),
         *successful_hotel_messages(
@@ -388,6 +430,34 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
     )
 
 
+def test_live_hotel_evidence_rejects_fabricated_location_note():
+    report = sample_report()
+    accommodation = verified_accommodation()
+    accommodation.location_note = "Fabricated station area"
+    report.accommodations = [accommodation]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {"messages": matching_hotel_evidence_messages()},
+            sample_request(),
+            report,
+        )
+
+
+def test_live_hotel_evidence_rejects_empty_location_note():
+    report = sample_report()
+    accommodation = verified_accommodation()
+    accommodation.location_note = ""
+    report.accommodations = [accommodation]
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(
+            {"messages": matching_hotel_evidence_messages()},
+            sample_request(),
+            report,
+        )
+
+
 @pytest.mark.parametrize(
     "search_payload",
     [
@@ -412,6 +482,7 @@ def test_live_hotel_evidence_accepts_nested_search_envelope_records(search_paylo
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -486,6 +557,7 @@ def test_live_hotel_evidence_accepts_detail_rooms_under_hotel_payload():
                         "data": {
                             "hotel": {
                                 "hotelName": "West Lake Hotel",
+                                "address": "West Lake District",
                                 "price": "CNY 350 including tax",
                                 "rooms": ["Deluxe room available"],
                                 "cancellationPolicy": "Free cancellation before 18:00",
@@ -525,7 +597,7 @@ def test_live_hotel_evidence_accepts_json_text_content_blocks():
                     payload=[
                         {
                             "type": "text",
-                            "text": '{"price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
+                            "text": '{"address": "West Lake District", "price": "CNY 350 including tax", "rooms": ["Deluxe room available"], "cancellationPolicy": "Free cancellation before 18:00"}',
                         }
                     ],
                     call_id="hotel-detail",
@@ -591,6 +663,7 @@ def test_live_hotel_evidence_derives_stay_nights_from_request_dates():
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -614,6 +687,7 @@ def test_live_hotel_evidence_rejects_verified_accommodation_with_all_detail_summ
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             **summaries,
@@ -802,6 +876,7 @@ def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -823,6 +898,7 @@ def test_live_hotel_evidence_accepts_detail_summaries_copied_from_payload():
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -841,6 +917,7 @@ def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_pay
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -862,6 +939,7 @@ def test_live_hotel_evidence_accepts_populated_partial_detail_summaries_from_pay
                     "hotel_getHotelDetail",
                     args={"hotelName": "West Lake Hotel"},
                     payload={
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                     },
@@ -879,6 +957,7 @@ def test_live_hotel_evidence_rejects_populated_cancellation_note_absent_from_pay
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1072,6 +1151,7 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
     report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1103,7 +1183,8 @@ def test_live_hotel_evidence_decodes_json_from_multiple_text_content_blocks():
                         {
                             "type": "text",
                             "text": (
-                                '{"price": "CNY 350 including tax", '
+                                '{"address": "West Lake District", '
+                                '"price": "CNY 350 including tax", '
                                 '"rooms": ["Deluxe room"], '
                                 '"cancellationPolicy": "Free cancellation before 18:00"}'
                             ),
@@ -1222,6 +1303,7 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
         AccommodationOption(
             name="West Lake Hotel",
             hotel_id="hotel-123",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1244,6 +1326,7 @@ def test_live_hotel_evidence_accepts_matching_hotel_id_in_search_and_detail():
                     args={"hotelId": "hotel-123"},
                     payload={
                         "hotelId": "hotel-123",
+                        "address": "West Lake District",
                         "price": "CNY 350 including tax",
                         "rooms": ["Deluxe room available"],
                         "cancellationPolicy": "Free cancellation before 18:00",
@@ -1672,19 +1755,8 @@ def test_run_agent_with_repair_downgrades_accommodations_after_two_failed_hotel_
         FakeAgent(), sample_request(), lambda stage, message: None
     )
 
-    accommodation = returned.accommodations[0]
+    assert returned.accommodations == []
     assert len(calls) == 2
-    assert all(
-        not accommodation.realtime_verified
-        for accommodation in returned.accommodations
-    )
-    assert accommodation.realtime_verified is False
-    assert accommodation.hotel_id == ""
-    assert accommodation.price_summary == ""
-    assert accommodation.room_summary == ""
-    assert accommodation.cancellation_note == ""
-    assert accommodation.name == "Hangzhou accommodation guidance"
-    assert "not verified" in accommodation.reason
 
 
 def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evidence():
@@ -1723,15 +1795,10 @@ def test_run_agent_with_repair_downgrades_only_accommodations_without_hotel_evid
     assert returned.accommodations[0].price_summary == "CNY 350 including tax"
     assert returned.accommodations[0].room_summary == "Deluxe room available"
     assert returned.accommodations[0].cancellation_note == "Free cancellation before 18:00"
-    assert returned.accommodations[1].realtime_verified is False
-    assert returned.accommodations[1].name == "Hangzhou accommodation guidance"
-    assert returned.accommodations[1].hotel_id == ""
-    assert returned.accommodations[1].price_summary == ""
-    assert returned.accommodations[1].room_summary == ""
-    assert returned.accommodations[1].cancellation_note == ""
+    assert len(returned.accommodations) == 1
 
 
-def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodation_without_evidence():
+def test_run_agent_with_repair_removes_unverified_accommodation_without_evidence():
     report = sample_report()
     report.accommodations = [
         AccommodationOption(
@@ -1761,12 +1828,7 @@ def test_run_agent_with_repair_clears_detail_fields_from_unverified_accommodatio
         FakeAgent(), sample_request(), lambda stage, message: None
     )
 
-    accommodation = returned.accommodations[0]
-    assert accommodation.realtime_verified is False
-    assert accommodation.hotel_id == ""
-    assert accommodation.price_summary == ""
-    assert accommodation.room_summary == ""
-    assert accommodation.cancellation_note == ""
+    assert returned.accommodations == []
 
 
 def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call():
@@ -1822,8 +1884,7 @@ def test_run_agent_with_repair_downgrades_detail_result_that_precedes_its_call()
     )
 
     assert len(calls) == 2
-    assert returned.accommodations[0].realtime_verified is False
-    assert returned.accommodations[0].name == "Hangzhou accommodation guidance"
+    assert returned.accommodations == []
 
 
 def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
@@ -1833,6 +1894,7 @@ def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
     repaired_report.accommodations = [
         AccommodationOption(
             name="West Lake Hotel",
+            location_note="West Lake District",
             reason="Live option",
             realtime_verified=True,
             price_summary="CNY 350 including tax",
@@ -1907,7 +1969,12 @@ def test_live_transport_evidence_accepts_mcp_train_date_argument():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "tool_calls": [
@@ -1927,7 +1994,12 @@ def test_live_transport_evidence_accepts_mcp_train_date_argument():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -1965,7 +2037,12 @@ def test_live_transport_evidence_accepts_city_station_mcp_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "tool_calls": [
@@ -1985,7 +2062,12 @@ def test_live_transport_evidence_accepts_city_station_mcp_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -2025,7 +2107,12 @@ def test_live_transport_evidence_accepts_json_string_tool_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "outbound-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G123\"}]}",
+                    }
+                ],
             },
             {
                 "additional_kwargs": {
@@ -2049,7 +2136,12 @@ def test_live_transport_evidence_accepts_json_string_tool_arguments():
                 "name": "12306_query-tickets",
                 "tool_call_id": "return-ticket",
                 "status": "success",
-                "content": [{"type": "text", "text": "{\"success\": true}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "{\"success\": true, \"trains\": [{\"train_no\": \"G456\"}]}",
+                    }
+                ],
             },
             *successful_price_messages("G123", "G456"),
         ]
@@ -2095,6 +2187,123 @@ def test_live_transport_evidence_rejects_verified_candidate_without_matching_pri
         )
 
 
+def test_live_transport_evidence_rejects_ticket_payload_without_reported_train():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages(
+            ticket_content={"trains": [{"train_no": "G999"}, {"train_no": "G456"}]}
+        )
+        + successful_price_messages("G123", "G456")
+    }
+
+    with pytest.raises(RuntimeError, match="returned 12306 ticket records.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_provider_failed_ticket_payload_with_train():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages(
+            ticket_content={
+                "success": False,
+                "trains": [{"train_no": "G123"}, {"train_no": "G456"}],
+            }
+        )
+        + successful_price_messages("G123", "G456")
+    }
+
+    with pytest.raises(RuntimeError, match="returned 12306 ticket records"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_price_payload_without_reported_train_price():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages()
+        + [
+            {
+                "tool_calls": [
+                    {
+                        "id": "price-g123",
+                        "name": "12306_query-ticket-price",
+                        "args": {"train_no": "G123"},
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-ticket-price",
+                "tool_call_id": "price-g123",
+                "status": "success",
+                "content": {
+                    "data": [
+                        {
+                            "train_code": "G999",
+                            "prices": [{"seat": "second", "price": 73}],
+                        }
+                    ]
+                },
+            },
+            *successful_price_messages("G456"),
+        ]
+    }
+
+    with pytest.raises(RuntimeError, match="fare evidence.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_evidence_rejects_price_payload_without_actual_price_value():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    output = {
+        "messages": live_ticket_messages()
+        + [
+            {
+                "tool_calls": [
+                    {
+                        "id": "price-g123",
+                        "name": "12306_query-ticket-price",
+                        "args": {"train_no": "G123"},
+                    }
+                ]
+            },
+            {
+                "type": "tool",
+                "name": "12306_query-ticket-price",
+                "tool_call_id": "price-g123",
+                "status": "success",
+                "content": {
+                    "data": [
+                        {
+                            "train_code": "G123",
+                            "prices": [{"seat": "second"}],
+                        }
+                    ]
+                },
+            },
+            *successful_price_messages("G456"),
+        ]
+    }
+
+    with pytest.raises(RuntimeError, match="fare evidence.*G123"):
+        validate_live_transport_evidence(output, sample_request(), report)
+
+
 def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     report = sample_report()
     fallback = verified_transport_option("outbound", "G123")
@@ -2104,7 +2313,7 @@ def test_live_transport_evidence_accepts_non_verified_transport_fallback():
     validate_live_transport_evidence({"messages": []}, sample_request(), report)
 
 
-def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
+def test_run_agent_with_repair_removes_verified_transport_without_live_evidence():
     report = sample_report()
     fallback = verified_transport_option("outbound", "G123")
     fallback.realtime_verified = True
@@ -2127,7 +2336,174 @@ def test_run_agent_with_repair_leaves_transport_evidence_to_orchestrator():
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
     assert returned is report
-    assert returned.transport[0].realtime_verified is True
+    assert returned.transport == []
+
+
+def test_run_agent_with_repair_removes_unverified_concrete_train_number():
+    report = sample_report()
+    fallback = verified_transport_option("outbound", "G9999")
+    fallback.realtime_verified = False
+    report.transport = [fallback]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": report, "messages": []}
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.transport == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {"structured_response": report, "messages": []}
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_from_failed_baidu_payload():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    {
+                        "type": "tool",
+                        "name": "search_baidu_places",
+                        "tool_call_id": "baidu-places",
+                        "status": "success",
+                        "content": {
+                            "success": False,
+                            "results": [{"name": "Imaginary Museum"}],
+                        },
+                    },
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_run_agent_with_repair_removes_verified_attraction_from_numeric_failed_baidu_status():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Imaginary Museum",
+            location_note="West Lake",
+            reason="Agent claimed live Baidu evidence.",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    {
+                        "type": "tool",
+                        "name": "search_baidu_places",
+                        "tool_call_id": "baidu-places",
+                        "status": "success",
+                        "content": {
+                            "status": 1,
+                            "results": [{"name": "Imaginary Museum"}],
+                        },
+                    },
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert returned.attractions == []
+
+
+def test_live_hotel_evidence_rejects_location_note_backed_only_by_price_field():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="CNY 350 including tax",
+            reason="Live option",
+            realtime_verified=True,
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+        )
+    ]
+    output = {
+        "messages": successful_hotel_messages(
+            "hotel_searchHotels",
+            args={"hotelName": "West Lake Hotel"},
+            payload={
+                "hotels": [
+                    {
+                        "name": "West Lake Hotel",
+                        "address": "West Lake District",
+                        "price": "CNY 350 including tax",
+                    }
+                ]
+            },
+            call_id="hotel-search",
+        )
+        + successful_hotel_messages(
+            "hotel_getHotelDetail",
+            args={"hotelName": "West Lake Hotel"},
+            payload={
+                "hotelName": "West Lake Hotel",
+                "address": "West Lake District",
+                "price": "CNY 350 including tax",
+                "rooms": ["Deluxe room available"],
+                "cancellationPolicy": "Free cancellation before 18:00",
+            },
+            call_id="hotel-detail",
+        )
+    }
+
+    with pytest.raises(RuntimeError, match="hotel_getHotelDetail"):
+        validate_live_hotel_evidence(output, sample_request(), report)
 
 
 def test_run_agent_with_repair_returns_valid_report_when_evidence_is_incomplete():

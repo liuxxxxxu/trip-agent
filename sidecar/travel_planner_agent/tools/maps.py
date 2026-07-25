@@ -9,13 +9,131 @@ from travel_planner_agent.schemas import Recommendation
 BAIDU_PLACES_URL = "https://api.map.baidu.com/place/v2/search"
 
 
+def _preference_text(preference_tags: list[str]) -> str:
+    return "、".join(preference_tags) if preference_tags else "首次到访"
+
+
+def _build_attraction_reason(
+    destination_city: str,
+    preference_tags: list[str],
+    location_note: str,
+    rating: str | None,
+    history_culture_metadata: list[str],
+) -> str:
+    metadata_text = "；".join(history_culture_metadata)
+    if metadata_text:
+        history_culture = f"历史文化：百度地图返回的历史文化相关信息为{metadata_text}；可结合官方介绍补充背景。"
+        sightseeing_value = (
+            f"游览价值：可将{metadata_text}作为筛选线索；"
+            "请结合开放时间、交通和个人行程安排游览时长。"
+        )
+    else:
+        confirmed_fields = ["POI名称"]
+        if location_note:
+            confirmed_fields.append("位置")
+        if rating:
+            confirmed_fields.append("评分")
+        history_culture = f"历史文化：百度地图本次仅确认{'、'.join(confirmed_fields)}；可结合官方介绍补充历史文化背景。"
+        sightseeing_value = "游览价值：请结合开放时间、交通和个人行程安排游览时长。"
+    parts = [
+        f"百度地图实时POI显示这是{destination_city}的可核验景点。",
+        history_culture,
+        sightseeing_value,
+        f"偏好匹配：检索条件包含{_preference_text(preference_tags)}；建议再核对是否符合偏好。",
+    ]
+    if location_note:
+        parts.append(f"地点：{location_note}。")
+    if rating:
+        parts.append(f"评分 {rating}。")
+    return "".join(parts)
+
+
+def _extract_history_culture_metadata(item: dict[str, object]) -> list[str]:
+    sources: list[dict[str, object]] = [item]
+    detail_info = item.get("detail_info")
+    if isinstance(detail_info, dict):
+        sources.append(detail_info)
+
+    history_culture_keys = (
+        "history",
+        "culture",
+        "historical_culture",
+        "heritage",
+        "cultural_relic",
+        "cultural_heritage",
+        "历史",
+        "文化",
+        "历史文化",
+        "文物",
+    )
+    history_culture_markers = (
+        "历史",
+        "文化",
+        "文物",
+        "遗址",
+        "古迹",
+        "古建筑",
+        "古城",
+        "纪念",
+        "博物馆",
+        "人文",
+        "传统",
+        "非遗",
+        "historical",
+        "cultural",
+        "heritage",
+        "museum",
+        "ancient",
+        "archaeological",
+        "memorial",
+    )
+    descriptive_keys = (
+        "description",
+        "intro",
+        "introduction",
+        "summary",
+        "detail",
+    )
+    generic_category_values = {
+        "museum",
+        "heritage",
+        "memorial",
+        "博物馆",
+        "遗产",
+        "纪念馆",
+    }
+    values: list[str] = []
+    for source in sources:
+        for key in (*descriptive_keys, *history_culture_keys):
+            value = source.get(key)
+            candidates = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+            for candidate in candidates:
+                if not isinstance(candidate, str):
+                    continue
+                candidate = candidate.strip()
+                normalized_candidate = candidate.casefold()
+                is_substantive = len(candidate) >= 20 or sum("\u4e00" <= char <= "\u9fff" for char in candidate) >= 8
+                if (
+                    candidate
+                    and is_substantive
+                    and normalized_candidate not in generic_category_values
+                    and (
+                        key in history_culture_keys
+                        or any(marker in normalized_candidate for marker in history_culture_markers)
+                    )
+                ):
+                    values.append(candidate)
+
+    return list(dict.fromkeys(values))
+
+
 def build_area_level_attractions(destination_city: str, preference_tags: list[str]) -> list[Recommendation]:
-    tags = "、".join(preference_tags) if preference_tags else "首次到访"
+    tags = _preference_text(preference_tags)
     return [
         Recommendation(
             name=f"{destination_city}核心景区",
             reason=(
-                f"未取得实时POI验证，按{tags}偏好提供区域级建议，"
+                f"未取得实时POI验证，按{tags}偏好提供区域级建议；"
                 "出行前请用地图核对开放时间和位置。"
             ),
             location_note="核心城区或主要景区片区",
@@ -71,25 +189,30 @@ def fetch_baidu_attractions(
         results = [item for item in raw_results if isinstance(item, dict)]
 
     recommendations: list[Recommendation] = []
-    for item in results[:5]:
-        name = str(item.get("name") or f"{destination_city} attraction")
+    for item in results:
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        name = raw_name.strip()
         location_note = str(item.get("address") or item.get("area") or "")
-        reason_parts = [f"Real-time Baidu Places result for {destination_city}"]
-        if preference_tags:
-            reason_parts.append(f"matched preferences: {', '.join(preference_tags)}")
-        if location_note:
-            reason_parts.append(f"location: {location_note}")
         rating = _extract_rating(item)
-        if rating:
-            reason_parts.append(f"rating: {rating}")
+        history_culture_metadata = _extract_history_culture_metadata(item)
         recommendations.append(
             Recommendation(
                 name=name,
-                reason="; ".join(reason_parts),
+                reason=_build_attraction_reason(
+                    destination_city,
+                    preference_tags,
+                    location_note,
+                    rating,
+                    history_culture_metadata,
+                ),
                 location_note=location_note,
                 realtime_verified=True,
             )
         )
+        if len(recommendations) == 5:
+            break
 
     return recommendations or build_area_level_attractions(destination_city, preference_tags)
 
