@@ -1,7 +1,10 @@
 import io
 import json
 import builtins
+import threading
 
+from travel_planner_agent import agent_runtime
+from travel_planner_agent.agent_runtime import run_agent_with_repair
 from travel_planner_agent.schemas import PlanReport
 from travel_planner_agent.stdio_server import (
     configure_standard_streams,
@@ -252,6 +255,47 @@ def test_process_line_emits_progress_before_generation_returns():
     process_line(json.dumps(request, ensure_ascii=False), generate, emitted.append)
 
     assert [json.loads(line)["type"] for line in emitted] == ["progress", "result"]
+
+
+def test_process_line_emits_error_for_agent_runtime_invocation_timeout(monkeypatch):
+    class HangingAgent:
+        def invoke(self, payload, config=None):
+            threading.Event().wait()
+
+    monkeypatch.setattr(agent_runtime, "AGENT_INVOCATION_TIMEOUT_SECONDS", 0.01)
+    emitted = []
+    request = {
+        "id": "req_runtime_timeout",
+        "type": "generate_plan",
+        "payload": {
+            "departure_city": "Shanghai",
+            "destination_city": "Hangzhou",
+            "departure_date": "2026-08-10",
+            "return_date": "2026-08-12",
+            "outbound_departure_time_start": "08:00",
+            "outbound_departure_time_end": "12:00",
+            "return_departure_time_start": "14:00",
+            "return_departure_time_end": "19:00",
+            "budget_min": 1500,
+            "budget_max": 3000,
+        },
+    }
+
+    process_line(
+        json.dumps(request),
+        lambda plan_request, progress: run_agent_with_repair(
+            HangingAgent(), plan_request, progress
+        ),
+        emitted.append,
+    )
+
+    event = next(
+        json.loads(line) for line in emitted if json.loads(line)["type"] == "error"
+    )
+    assert event["type"] == "error"
+    assert event["id"] == "req_runtime_timeout"
+    assert event["code"] == "GENERATION_FAILED"
+    assert "timed out during initial generation" in event["details"]["error"]
 
 
 def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):

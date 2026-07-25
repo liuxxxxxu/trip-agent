@@ -83,3 +83,16 @@ Timeouts propagate out of the async transport workflow and are handled by the ex
 
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py::test_load_12306_mcp_tools_returns_promptly_when_loading_times_out tests\test_agent_factory.py::test_load_hotel_mcp_tools_returns_promptly_when_loading_times_out tests\test_live_transport.py::test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out -v` - passed (3 passed).
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py tests\test_live_transport.py -v` - passed (32 passed).
+
+## Final Review Fix: Mounted Proxy Sync Contract and Terminal Timeout Protocol
+
+- Updated `_McpToolTimeoutProxy._run(...)` to accept LangChain's positional or expanded-keyword invocation convention and reconstruct the original MCP payload.
+- The proxy now delegates to an underlying synchronous `invoke(payload, config=...)` when available, bounds it in a daemon worker thread, and otherwise uses the existing bounded async `ainvoke(...)` path through `asyncio.run(...)`.
+- Added synchronous proxy success and timeout tests using `proxy.invoke({"from_station": "上海"})`; both assert the caller returns or raises promptly.
+- Strengthened the live transport loader timeout test so its fake loader records `CancelledError`, then asserts cancellation was observed.
+- Added a `process_line(...)` integration test that runs an agent-runtime invocation timeout and asserts the emitted protocol stream contains an explicit `ErrorEvent` with `GENERATION_FAILED`.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py::test_bounded_mcp_tool_sync_invoke_forwards_dict_payload tests\test_agent_factory.py::test_bounded_mcp_tool_sync_invoke_times_out tests\test_live_transport.py::test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out tests\test_stdio_server.py::test_process_line_emits_error_for_agent_runtime_invocation_timeout -v` - passed (4 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py tests\test_live_transport.py tests\test_stdio_server.py -v` - passed (47 passed).

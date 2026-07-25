@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import queue
+import threading
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -11,6 +13,7 @@ from langchain.agents.middleware import (
     ToolRetryMiddleware,
 )
 from langchain.chat_models import init_chat_model
+from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
@@ -90,8 +93,43 @@ class _McpToolTimeoutProxy(BaseTool):
             timeout=MCP_TOOL_TIMEOUT_SECONDS,
         )
 
-    def _run(self, input: object, config: object | None = None, **kwargs: object) -> object:
-        return asyncio.run(self.ainvoke(input, config=config, **kwargs))
+    def _run(
+        self,
+        *args: object,
+        config: RunnableConfig | None = None,
+        **kwargs: object,
+    ) -> object:
+        """Adapt LangChain's positional/keyword tool call convention to MCP input."""
+        payload = args[0] if len(args) == 1 and not kwargs else kwargs
+        invoke = getattr(self._tool, "invoke", None)
+        if callable(invoke):
+            return self._invoke_sync_with_timeout(invoke, payload, config)
+        return asyncio.run(self.ainvoke(payload, config=config))
+
+    @staticmethod
+    def _invoke_sync_with_timeout(
+        invoke: Callable[..., object], payload: object, config: RunnableConfig | None
+    ) -> object:
+        outcome: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
+
+        def call() -> None:
+            try:
+                outcome.put((True, invoke(payload, config=config)))
+            except BaseException as exc:
+                outcome.put((False, exc))
+
+        threading.Thread(target=call, daemon=True).start()
+        try:
+            succeeded, result = outcome.get(timeout=MCP_TOOL_TIMEOUT_SECONDS)
+        except queue.Empty as exc:
+            raise TimeoutError(
+                f"MCP tool invocation timed out after {MCP_TOOL_TIMEOUT_SECONDS} seconds."
+            ) from exc
+        if not succeeded:
+            if isinstance(result, BaseException):
+                raise result
+            raise RuntimeError("MCP tool invocation failed without an exception.")
+        return result
 
 
 def _with_mcp_invocation_timeout(tool: object) -> _McpToolTimeoutProxy:

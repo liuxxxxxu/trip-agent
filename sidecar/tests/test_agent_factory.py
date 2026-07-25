@@ -55,6 +55,46 @@ async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypa
     }
 
 
+def test_bounded_mcp_tool_sync_invoke_forwards_dict_payload():
+    received = {}
+
+    class AsyncMcpTool:
+        name = "12306_query-tickets"
+        description = "Look up train tickets."
+        args_schema = {"type": "object", "properties": {"from_station": {"type": "string"}}}
+
+        async def ainvoke(self, payload, config=None, **kwargs):
+            received["payload"] = payload
+            return {"ok": True}
+
+    result = _with_mcp_invocation_timeout(AsyncMcpTool()).invoke(
+        {"from_station": "上海"}
+    )
+
+    assert result == {"ok": True}
+    assert received["payload"] == {"from_station": "上海"}
+
+
+def test_bounded_mcp_tool_sync_invoke_times_out(monkeypatch):
+    class HangingMcpTool:
+        name = "12306_query-tickets"
+        description = "Look up train tickets."
+        args_schema = {"type": "object", "properties": {"from_station": {"type": "string"}}}
+
+        async def ainvoke(self, payload, config=None, **kwargs):
+            await asyncio.sleep(10)
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MCP_TOOL_TIMEOUT_SECONDS", 0.01
+    )
+
+    started_at = time.perf_counter()
+    with pytest.raises(TimeoutError):
+        _with_mcp_invocation_timeout(HangingMcpTool()).invoke({"from_station": "上海"})
+
+    assert time.perf_counter() - started_at < 0.5
+
+
 def test_create_agent_validates_and_mounts_wrapped_remote_mcp_tools(monkeypatch):
     captured = {}
 

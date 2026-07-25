@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import time
 from datetime import date
 
@@ -35,9 +36,15 @@ async def test_call_mcp_tool_times_out(monkeypatch):
 
 
 def test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out(monkeypatch):
+    cancellation_observed = threading.Event()
+
     async def hanging_load_tools(url):
-        await asyncio.sleep(10)
-        return []
+        try:
+            await asyncio.sleep(10)
+            return []
+        except asyncio.CancelledError:
+            cancellation_observed.set()
+            raise
 
     monkeypatch.setattr(
         "travel_planner_agent.live_transport._load_12306_mcp_tools",
@@ -61,6 +68,7 @@ def test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out(monk
         stage == "transport" and "unavailable" in message
         for stage, message in progress_messages
     )
+    assert cancellation_observed.is_set()
 
 
 def sample_request() -> PlanRequest:
