@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import httpx
 import pytest
 from mcp.shared.exceptions import McpError
@@ -287,6 +290,23 @@ def test_load_12306_mcp_tools_returns_empty_for_remote_connection_failure(monkey
     assert load_12306_mcp_tools("http://12306.example/mcp") == []
 
 
+def test_load_12306_mcp_tools_returns_promptly_when_loading_times_out(monkeypatch):
+    async def slow_load_tools(url):
+        await asyncio.sleep(10)
+        return []
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory._load_12306_mcp_tools", slow_load_tools
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MCP_LOAD_TIMEOUT_SECONDS", 0.01
+    )
+
+    started_at = time.perf_counter()
+    assert load_12306_mcp_tools("http://12306.example/mcp") == []
+    assert time.perf_counter() - started_at < 0.5
+
+
 def test_load_12306_mcp_tools_surfaces_programming_errors(monkeypatch):
     class BrokenMCPClient:
         def __init__(self, *args, **kwargs):
@@ -349,6 +369,23 @@ def test_load_hotel_mcp_tools_returns_empty_for_connection_failure(monkeypatch, 
     monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FailingMCPClient)
 
     assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
+
+
+def test_load_hotel_mcp_tools_returns_promptly_when_loading_times_out(monkeypatch):
+    async def slow_load_tools(url):
+        await asyncio.sleep(10)
+        return []
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory._load_hotel_mcp_tools", slow_load_tools
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MCP_LOAD_TIMEOUT_SECONDS", 0.01
+    )
+
+    started_at = time.perf_counter()
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
+    assert time.perf_counter() - started_at < 0.5
 
 
 @pytest.mark.asyncio

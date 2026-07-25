@@ -37,3 +37,16 @@ The new timeout test was run before the production helper existed and failed dur
 ## Behavior and Concerns
 
 Timeouts propagate out of the async transport workflow and are handled by the existing `fetch_live_transport_options` boundary, which reports the unavailable live query and returns an empty option list. No changes were made to `agent_factory` or `agent_runtime`; no real LLM, MCP server, or external API is required by the tests.
+
+## Re-review Fix: Factory MCP Load Timeouts
+
+- Added the factory-local `MCP_LOAD_TIMEOUT_SECONDS = 8` constant to avoid importing `live_transport` and creating a circular dependency.
+- Wrapped both the 12306 and hotel asynchronous loaders in `asyncio.wait_for(...)` inside the coroutine supplied to `asyncio.run(...)`.
+- Downgrade loader timeouts to `[]`, matching existing optional remote-tool failure behavior.
+- Added 12306 and hotel timeout regression tests with slow cancellable loaders and a prompt public-wrapper completion assertion.
+- Tightened the live transport loading timeout test: its fake loader returns `[]` after a long sleep, and the public entry point must return `[]` with unavailable progress within 0.5 seconds.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py::test_load_12306_mcp_tools_returns_promptly_when_loading_times_out tests\test_agent_factory.py::test_load_hotel_mcp_tools_returns_promptly_when_loading_times_out tests\test_live_transport.py::test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out -v` - passed (3 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py tests\test_live_transport.py -v` - passed (32 passed).

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 from langchain.agents import create_agent
@@ -57,6 +57,9 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 """
 
 
+MCP_LOAD_TIMEOUT_SECONDS = 8
+
+
 def build_chat_model(config: ServiceConfig):
     if not config.llm_model:
         raise RuntimeError("LLM_MODEL is required to create the travel butler agent.")
@@ -93,6 +96,15 @@ async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
     return await client.get_tools(server_name="12306")
 
 
+async def _load_mcp_tools_with_timeout(
+    load_tools: Callable[[str], Awaitable[list[object]]],
+    mcp_url: str,
+) -> list[object]:
+    return await asyncio.wait_for(
+        load_tools(mcp_url), timeout=MCP_LOAD_TIMEOUT_SECONDS
+    )
+
+
 def load_12306_mcp_tools(mcp_url: str) -> list[object]:
     """Synchronously load optional 12306 tools outside a running event loop."""
     try:
@@ -105,8 +117,10 @@ def load_12306_mcp_tools(mcp_url: str) -> list[object]:
         )
 
     try:
-        return asyncio.run(_load_12306_mcp_tools(mcp_url))
-    except (httpx.HTTPError, McpError, OSError):
+        return asyncio.run(
+            _load_mcp_tools_with_timeout(_load_12306_mcp_tools, mcp_url)
+        )
+    except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
 
 
@@ -130,8 +144,10 @@ def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
         )
 
     try:
-        return asyncio.run(_load_hotel_mcp_tools(mcp_url))
-    except (httpx.HTTPError, McpError, OSError):
+        return asyncio.run(
+            _load_mcp_tools_with_timeout(_load_hotel_mcp_tools, mcp_url)
+        )
+    except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
 
 

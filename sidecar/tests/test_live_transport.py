@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import date
 
 import pytest
@@ -36,6 +37,7 @@ async def test_call_mcp_tool_times_out(monkeypatch):
 def test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out(monkeypatch):
     async def hanging_load_tools(url):
         await asyncio.sleep(10)
+        return []
 
     monkeypatch.setattr(
         "travel_planner_agent.live_transport._load_12306_mcp_tools",
@@ -46,12 +48,14 @@ def test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out(monk
     )
     progress_messages = []
 
+    started_at = time.perf_counter()
     options = fetch_live_transport_options(
         sample_request(),
         ServiceConfig(mcp_12306_url="http://mcp.example"),
         progress=lambda stage, message: progress_messages.append((stage, message)),
     )
 
+    assert time.perf_counter() - started_at < 0.5
     assert options == []
     assert any(
         stage == "transport" and "unavailable" in message
