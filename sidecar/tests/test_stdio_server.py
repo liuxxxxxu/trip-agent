@@ -295,7 +295,7 @@ def test_process_line_emits_error_for_agent_runtime_invocation_timeout(monkeypat
     assert event["type"] == "error"
     assert event["id"] == "req_runtime_timeout"
     assert event["code"] == "GENERATION_FAILED"
-    assert "timed out during initial generation" in event["details"]["error"]
+    assert "timed out during first_generation" in event["details"]["error"]
 
 
 def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):

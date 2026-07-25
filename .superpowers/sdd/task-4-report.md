@@ -21,3 +21,13 @@ Command:
 `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\\tests\\test_agent_runtime.py -v`
 
 Result: **93 passed** in 0.95 seconds.
+
+## Fix
+
+Updated the stale stdio-server assertion from `initial generation` to `first_generation` to match the current runtime error phase.
+
+Command:
+
+`D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_stdio_server.py sidecar\tests\test_agent_runtime.py -v`
+
+Result: **104 passed** in 8.74 seconds.
