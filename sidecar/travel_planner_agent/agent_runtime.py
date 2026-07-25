@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import queue
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
@@ -20,6 +22,8 @@ REQUIRED_TOOL_NAMES = {
     "map_or_attraction": {"search_baidu_places"},
     "rag": {"retrieve_travel_guide_context"},
 }
+
+AGENT_INVOCATION_TIMEOUT_SECONDS = 120
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
@@ -996,11 +1000,36 @@ def validate_required_evidence(agent_output: object) -> None:
         )
 
 
-def _invoke_agent(agent, message: str, thread_id: str) -> object:
-    return agent.invoke(
-        {"messages": [{"role": "user", "content": message}]},
-        config={"configurable": {"thread_id": thread_id}},
-    )
+def _invoke_agent(agent, message: str, thread_id: str, phase: str) -> object:
+    result_queue: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
+
+    def invoke() -> None:
+        try:
+            result_queue.put(
+                (
+                    True,
+                    agent.invoke(
+                        {"messages": [{"role": "user", "content": message}]},
+                        config={"configurable": {"thread_id": thread_id}},
+                    ),
+                )
+            )
+        except Exception as error:
+            result_queue.put((False, error))
+
+    threading.Thread(target=invoke, daemon=True).start()
+    try:
+        succeeded, result = result_queue.get(timeout=AGENT_INVOCATION_TIMEOUT_SECONDS)
+    except queue.Empty as error:
+        raise RuntimeError(
+            f"Agent invocation timed out during {phase} after "
+            f"{AGENT_INVOCATION_TIMEOUT_SECONDS} seconds"
+        ) from error
+
+    if succeeded:
+        return result
+
+    raise RuntimeError(f"Agent invocation failed during {phase}: {result}") from result
 
 
 def _downgrade_accommodations_to_non_realtime_guidance(
@@ -1116,7 +1145,7 @@ def run_agent_with_repair(
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
-    first_output = _invoke_agent(agent, message, thread_id)
+    first_output = _invoke_agent(agent, message, thread_id, "initial generation")
 
     try:
         progress("validation", "Validating structured PlanReport output.")
@@ -1135,7 +1164,7 @@ def run_agent_with_repair(
             f"{message}\n\nThe previous output was invalid: {first_error}. "
             "Return a complete PlanReport."
         )
-        repaired_output = _invoke_agent(agent, repair_message, thread_id)
+        repaired_output = _invoke_agent(agent, repair_message, thread_id, "repair")
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)

@@ -1,7 +1,10 @@
 from datetime import date
+import threading
+import time
 
 import pytest
 
+import travel_planner_agent.agent_runtime as agent_runtime
 from travel_planner_agent.agent_runtime import (
     agent_requires_live_hotel,
     build_agent_user_message,
@@ -2577,3 +2580,36 @@ def test_run_agent_with_repair_error_includes_repair_failure_reason_for_invalid_
         run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
     assert "Field required" in str(exc_info.value)
+
+
+def test_run_agent_with_repair_times_out_hanging_initial_generation_promptly(monkeypatch):
+    monkeypatch.setattr(agent_runtime, "AGENT_INVOCATION_TIMEOUT_SECONDS", 0.01)
+
+    class HangingAgent:
+        def invoke(self, payload, config=None):
+            threading.Event().wait()
+
+    start = time.monotonic()
+    with pytest.raises(
+        RuntimeError,
+        match=r"Agent invocation timed out during initial generation after 0.01 seconds",
+    ):
+        run_agent_with_repair(
+            HangingAgent(), sample_request(), lambda stage, message: None
+        )
+
+    assert time.monotonic() - start < 0.5
+
+
+def test_run_agent_with_repair_wraps_initial_generation_invoke_exception():
+    class FailingAgent:
+        def invoke(self, payload, config=None):
+            raise OSError("provider connection lost")
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"Agent invocation failed during initial generation: provider connection lost",
+    ):
+        run_agent_with_repair(
+            FailingAgent(), sample_request(), lambda stage, message: None
+        )

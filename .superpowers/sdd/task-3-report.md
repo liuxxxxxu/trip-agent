@@ -38,6 +38,20 @@ The new timeout test was run before the production helper existed and failed dur
 
 Timeouts propagate out of the async transport workflow and are handled by the existing `fetch_live_transport_options` boundary, which reports the unavailable live query and returns an empty option list. No changes were made to `agent_factory` or `agent_runtime`; no real LLM, MCP server, or external API is required by the tests.
 
+## Review Fix: Agent Invocation Timeout
+
+- Added `AGENT_INVOCATION_TIMEOUT_SECONDS = 120` in `agent_runtime`.
+- `_invoke_agent` now accepts a `phase`, runs `agent.invoke(...)` in a daemon worker thread, and returns its result through a queue.
+- A timeout raises `RuntimeError` with the phase and configured timeout; provider exceptions are wrapped as `RuntimeError` with the phase and original error text.
+- Initial generation and repair calls pass `initial generation` and `repair` respectively, so `stdio_server` can emit its existing explicit `ErrorEvent` path rather than waiting for the Rust process timeout.
+- Added fake hanging-agent and raw invoke-exception regression tests. No real LLM, MCP, or external API is used.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_runtime.py -k 'times_out_hanging_initial_generation_promptly or wraps_initial_generation_invoke_exception' -v` - passed (2 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_runtime.py -v` - passed (91 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m py_compile travel_planner_agent\agent_runtime.py tests\test_agent_runtime.py` - passed.
+
 ## Re-review Fix: Factory MCP Load Timeouts
 
 - Added the factory-local `MCP_LOAD_TIMEOUT_SECONDS = 8` constant to avoid importing `live_transport` and creating a circular dependency.
