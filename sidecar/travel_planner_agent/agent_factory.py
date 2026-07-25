@@ -103,8 +103,23 @@ class _McpToolTimeoutProxy(BaseTool):
         payload = args[0] if len(args) == 1 and not kwargs else kwargs
         invoke = getattr(self._tool, "invoke", None)
         if callable(invoke):
-            return self._invoke_sync_with_timeout(invoke, payload, config)
-        return asyncio.run(self.ainvoke(payload, config=config))
+            try:
+                return self._invoke_sync_with_timeout(invoke, payload, config)
+            except NotImplementedError:
+                pass
+        return self._ainvoke_from_sync(payload, config)
+
+    def _ainvoke_from_sync(
+        self, payload: object, config: RunnableConfig | None
+    ) -> object:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.ainvoke(payload, config=config))
+        raise RuntimeError(
+            "MCP tool does not support synchronous invocation in a running event loop; "
+            "use ainvoke instead."
+        )
 
     @staticmethod
     def _invoke_sync_with_timeout(

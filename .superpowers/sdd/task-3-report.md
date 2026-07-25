@@ -96,3 +96,12 @@ Timeouts propagate out of the async transport workflow and are handled by the ex
 
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py::test_bounded_mcp_tool_sync_invoke_forwards_dict_payload tests\test_agent_factory.py::test_bounded_mcp_tool_sync_invoke_times_out tests\test_live_transport.py::test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out tests\test_stdio_server.py::test_process_line_emits_error_for_agent_runtime_invocation_timeout -v` - passed (4 passed).
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests\test_agent_factory.py tests\test_live_transport.py tests\test_stdio_server.py -v` - passed (47 passed).
+
+## Final MCP StructuredTool Compatibility Fix
+
+- `_McpToolTimeoutProxy._run(...)` now catches `NotImplementedError` from an underlying synchronous `invoke(...)` and falls back to the existing bounded `ainvoke(...)` path through `asyncio.run(...)` when no event loop is running.
+- Added regressions using a real coroutine-only `langchain_core.tools.StructuredTool`: synchronous proxy invocation returns the coroutine result, and the same fallback obeys the configured timeout.
+
+### Verification
+
+- `D:\anaconda\python.exe -m pytest tests\test_agent_factory.py -v` - passed (30 passed).

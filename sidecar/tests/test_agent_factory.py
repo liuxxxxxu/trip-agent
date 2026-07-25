@@ -3,6 +3,7 @@ import time
 
 import httpx
 import pytest
+from langchain_core.tools import StructuredTool
 from mcp.shared.exceptions import McpError
 from mcp.types import ErrorData
 
@@ -73,6 +74,43 @@ def test_bounded_mcp_tool_sync_invoke_forwards_dict_payload():
 
     assert result == {"ok": True}
     assert received["payload"] == {"from_station": "上海"}
+
+
+def test_bounded_mcp_tool_sync_invoke_uses_coroutine_only_structured_tool():
+    async def lookup_city(city: str) -> dict[str, str]:
+        return {"city": city}
+
+    tool = StructuredTool.from_function(
+        coroutine=lookup_city,
+        name="lookup_city",
+        description="Look up a city.",
+    )
+
+    result = _with_mcp_invocation_timeout(tool).invoke({"city": "Shanghai"})
+
+    assert result == {"city": "Shanghai"}
+
+
+def test_bounded_mcp_tool_sync_invoke_times_out_for_coroutine_only_structured_tool(
+    monkeypatch,
+):
+    async def hang() -> None:
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MCP_TOOL_TIMEOUT_SECONDS", 0.01
+    )
+    tool = StructuredTool.from_function(
+        coroutine=hang,
+        name="hang",
+        description="Never returns.",
+    )
+
+    started_at = time.perf_counter()
+    with pytest.raises(TimeoutError):
+        _with_mcp_invocation_timeout(tool).invoke({})
+
+    assert time.perf_counter() - started_at < 0.5
 
 
 def test_bounded_mcp_tool_sync_invoke_times_out(monkeypatch):
