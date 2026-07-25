@@ -2592,7 +2592,7 @@ def test_run_agent_with_repair_times_out_hanging_initial_generation_promptly(mon
     start = time.monotonic()
     with pytest.raises(
         RuntimeError,
-        match=r"Agent invocation timed out during initial generation after 0.01 seconds",
+        match=r"Agent invocation timed out during first_generation after 0.01 seconds",
     ):
         run_agent_with_repair(
             HangingAgent(), sample_request(), lambda stage, message: None
@@ -2601,15 +2601,59 @@ def test_run_agent_with_repair_times_out_hanging_initial_generation_promptly(mon
     assert time.monotonic() - start < 0.5
 
 
-def test_run_agent_with_repair_wraps_initial_generation_invoke_exception():
+def test_run_agent_with_repair_wraps_first_generation_invoke_exception():
     class FailingAgent:
         def invoke(self, payload, config=None):
             raise OSError("provider connection lost")
 
     with pytest.raises(
         RuntimeError,
-        match=r"Agent invocation failed during initial generation: provider connection lost",
+        match=r"Agent invocation failed during first_generation: provider connection lost",
     ):
         run_agent_with_repair(
             FailingAgent(), sample_request(), lambda stage, message: None
         )
+
+
+def test_run_agent_with_repair_wraps_repair_invoke_exception():
+    calls = 0
+
+    class FailingAgent:
+        def invoke(self, payload, config=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
+            raise TimeoutError("model timed out")
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"Agent invocation failed during repair_generation: model timed out",
+    ):
+        run_agent_with_repair(
+            FailingAgent(), sample_request(), lambda stage, message: None
+        )
+
+
+def test_run_agent_with_repair_times_out_hanging_repair_generation_promptly(monkeypatch):
+    monkeypatch.setattr(agent_runtime, "AGENT_INVOCATION_TIMEOUT_SECONDS", 0.01)
+    calls = 0
+
+    class HangingRepairAgent:
+        def invoke(self, payload, config=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"structured_response": {"overview": {"destination": "Hangzhou"}}}
+            threading.Event().wait()
+
+    start = time.monotonic()
+    with pytest.raises(
+        RuntimeError,
+        match=r"Agent invocation timed out during repair_generation after 0.01 seconds",
+    ):
+        run_agent_with_repair(
+            HangingRepairAgent(), sample_request(), lambda stage, message: None
+        )
+
+    assert time.monotonic() - start < 0.5

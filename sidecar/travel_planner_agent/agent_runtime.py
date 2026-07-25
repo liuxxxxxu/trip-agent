@@ -1145,7 +1145,7 @@ def run_agent_with_repair(
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
-    first_output = _invoke_agent(agent, message, thread_id, "initial generation")
+    first_output = _invoke_agent(agent, message, thread_id, "first_generation")
 
     try:
         progress("validation", "Validating structured PlanReport output.")
@@ -1164,7 +1164,9 @@ def run_agent_with_repair(
             f"{message}\n\nThe previous output was invalid: {first_error}. "
             "Return a complete PlanReport."
         )
-        repaired_output = _invoke_agent(agent, repair_message, thread_id, "repair")
+        repaired_output = _invoke_agent(
+            agent, repair_message, thread_id, "repair_generation"
+        )
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
