@@ -38,6 +38,25 @@ The new timeout test was run before the production helper existed and failed dur
 
 Timeouts propagate out of the async transport workflow and are handled by the existing `fetch_live_transport_options` boundary, which reports the unavailable live query and returns an empty option list. No changes were made to `agent_factory` or `agent_runtime`; no real LLM, MCP server, or external API is required by the tests.
 
+## Fix: Bound Mounted Remote MCP Tool Invocation
+
+- Added `MCP_TOOL_TIMEOUT_SECONDS = 20` in `agent_factory.py`.
+- Wrapped all loaded 12306 and hotel MCP tools before candidate validation and final `create_agent` construction.
+- The wrapper is a `BaseTool` proxy that preserves the original `name`, `description`, and `args_schema`, delegates other attributes with `__getattr__`, and bounds `ainvoke(...)` with `asyncio.wait_for(...)`.
+- The synchronous `BaseTool` path routes through the same bounded async call using `asyncio.run(...)`; callers already in an event loop must use `ainvoke(...)`, as required by normal async usage.
+- Timeout exceptions intentionally propagate from the tool call so the agent/runtime can emit an explicit failure instead of hanging.
+- Added fake-tool coverage that proves a hanging `ainvoke` fails promptly and that 12306 and hotel proxies are passed through both mount validation and final agent creation. No real LLM, MCP server, or external API was used.
+
+### TDD Evidence
+
+- Before implementation: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_bounded_mcp_tool_times_out_while_preserving_mount_schema sidecar\tests\test_agent_factory.py::test_create_agent_validates_and_mounts_wrapped_remote_mcp_tools -v` failed during collection because `MCP_TOOL_TIMEOUT_SECONDS` and `_with_mcp_invocation_timeout` did not yet exist.
+- After implementation, each new test passed in isolation.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -v` - passed (26 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m py_compile sidecar\travel_planner_agent\agent_factory.py sidecar\tests\test_agent_factory.py` - passed.
+
 ## Review Fix: Agent Invocation Timeout
 
 - Added `AGENT_INVOCATION_TIMEOUT_SECONDS = 120` in `agent_runtime`.

@@ -11,9 +11,11 @@ from langchain.agents.middleware import (
     ToolRetryMiddleware,
 )
 from langchain.chat_models import init_chat_model
+from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
 from mcp.shared.exceptions import McpError
+from pydantic import PrivateAttr
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
 from travel_planner_agent.agent_runtime import (
@@ -58,6 +60,46 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 
 
 MCP_LOAD_TIMEOUT_SECONDS = 8
+MCP_TOOL_TIMEOUT_SECONDS = 20
+
+
+class _McpToolTimeoutProxy(BaseTool):
+    """Preserve an MCP tool's schema while bounding each remote invocation."""
+
+    _tool: object = PrivateAttr()
+
+    def __init__(self, tool: object):
+        super().__init__(
+            name=getattr(tool, "name"),
+            description=getattr(tool, "description", ""),
+            args_schema=getattr(tool, "args_schema", None),
+        )
+        self._tool = tool
+
+    def __getattr__(self, name: str) -> object:
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            return getattr(self._tool, name)
+
+    async def ainvoke(
+        self, input: object, config: object | None = None, **kwargs: object
+    ) -> object:
+        return await asyncio.wait_for(
+            self._tool.ainvoke(input, config=config, **kwargs),
+            timeout=MCP_TOOL_TIMEOUT_SECONDS,
+        )
+
+    def _run(self, input: object, config: object | None = None, **kwargs: object) -> object:
+        return asyncio.run(self.ainvoke(input, config=config, **kwargs))
+
+
+def _with_mcp_invocation_timeout(tool: object) -> _McpToolTimeoutProxy:
+    return _McpToolTimeoutProxy(tool)
+
+
+def _with_mcp_invocation_timeouts(tools: list[object]) -> list[object]:
+    return [_with_mcp_invocation_timeout(tool) for tool in tools]
 
 
 def build_chat_model(config: ServiceConfig):
@@ -157,8 +199,10 @@ def create_travel_butler_agent(
 ):
     loaded_config = config or load_service_config()
     model = build_chat_model(loaded_config)
-    mcp_tools = load_12306_mcp_tools(loaded_config.mcp_12306_url)
-    hotel_mcp_tools = (
+    mcp_tools = _with_mcp_invocation_timeouts(
+        load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    )
+    hotel_mcp_tools = _with_mcp_invocation_timeouts(
         load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
         if loaded_config.mcp_hotel_url
         else []

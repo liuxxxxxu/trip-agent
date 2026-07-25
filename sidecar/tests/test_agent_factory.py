@@ -9,6 +9,7 @@ from mcp.types import ErrorData
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
     TRAVEL_BUTLER_SYSTEM_PROMPT,
+    _with_mcp_invocation_timeout,
     build_chat_model,
     build_plan_report_checkpointer,
     create_travel_butler_agent,
@@ -24,6 +25,84 @@ def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
     assert "历史" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "文化" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "酒店名称、地点、理由" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypatch):
+    class HangingMcpTool:
+        name = "12306_query-tickets"
+        description = "Look up train tickets."
+        args_schema = {"type": "object", "properties": {"from_station": {"type": "string"}}}
+
+        async def ainvoke(self, payload, config=None, **kwargs):
+            await asyncio.sleep(10)
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MCP_TOOL_TIMEOUT_SECONDS", 0.01
+    )
+    tool = _with_mcp_invocation_timeout(HangingMcpTool())
+
+    started_at = time.perf_counter()
+    with pytest.raises(TimeoutError):
+        await tool.ainvoke({"from_station": "Shanghai"})
+
+    assert time.perf_counter() - started_at < 0.5
+    assert tool.name == "12306_query-tickets"
+    assert tool.description == "Look up train tickets."
+    assert tool.args_schema == {
+        "type": "object",
+        "properties": {"from_station": {"type": "string"}},
+    }
+
+
+def test_create_agent_validates_and_mounts_wrapped_remote_mcp_tools(monkeypatch):
+    captured = {}
+
+    class FakeMcpTool:
+        description = "Remote tool."
+        args_schema = {"type": "object", "properties": {}}
+
+        def __init__(self, name):
+            self.name = name
+
+        async def ainvoke(self, payload, config=None, **kwargs):
+            return {"ok": True}
+
+    transport_tool = FakeMcpTool("12306_query-tickets")
+    hotel_tool = FakeMcpTool("hotel_searchHotels")
+    fake_agent = type("Agent", (), {})()
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_12306_mcp_tools",
+        lambda url: [transport_tool],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.load_hotel_mcp_tools",
+        lambda url: [hotel_tool],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.filter_mountable_tools",
+        lambda model, tools, progress=None: (captured.setdefault("validated", tools), []),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.create_agent",
+        lambda **kwargs: captured.update(final_tools=kwargs["tools"]) or fake_agent,
+    )
+
+    create_travel_butler_agent(
+        ServiceConfig(
+            llm_model="openai:gpt-4.1-mini",
+            mcp_hotel_url="http://hotel.example/mcp",
+        )
+    )
+
+    for tools in (captured["validated"], captured["final_tools"]):
+        by_name = {tool.name: tool for tool in tools}
+        assert by_name["12306_query-tickets"] is not transport_tool
+        assert by_name["hotel_searchHotels"] is not hotel_tool
+        assert by_name["12306_query-tickets"].args_schema is transport_tool.args_schema
+        assert by_name["hotel_searchHotels"].args_schema is hotel_tool.args_schema
 
 
 def test_create_agent_includes_local_tools_when_building_tool_menu(monkeypatch):
@@ -163,7 +242,7 @@ def test_create_travel_butler_agent_includes_loaded_12306_mcp_tools(monkeypatch)
 
     agent = create_travel_butler_agent(ServiceConfig(llm_model="gpt-4.1-mini"))
 
-    assert remote_tool in captured["tools"]
+    assert remote_tool not in captured["tools"]
     tool_names = {tool.name for tool in captured["tools"]}
     assert "get_transport_context" not in tool_names
     assert {"get_weather_context", "search_baidu_places", "retrieve_travel_guide_context", "rank_accommodation_candidates"}.issubset(tool_names)
