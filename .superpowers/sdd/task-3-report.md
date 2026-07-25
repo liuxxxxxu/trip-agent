@@ -23,6 +23,17 @@ The new timeout test was run before the production helper existed and failed dur
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\\tests\\test_live_transport.py -v` — 7 passed.
 - `D:\anaconda\envs\langchain1.2\python.exe -m py_compile sidecar\\travel_planner_agent\\live_transport.py sidecar\\tests\\test_live_transport.py` — passed.
 
+## Review Fix: MCP Loading Timeout Regression Test
+
+- Added `test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out` to cover a hanging `_load_12306_mcp_tools` call through the public synchronous boundary.
+- The test sets `MCP_LOAD_TIMEOUT_SECONDS` to `0.01`, asserts the result is `[]`, and asserts a transport-unavailable progress message is emitted.
+- No production code changes were necessary.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\\tests\\test_live_transport.py::test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out -v` - passed (1 passed).
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\\tests\\test_live_transport.py -v` - passed (8 passed).
+
 ## Behavior and Concerns
 
 Timeouts propagate out of the async transport workflow and are handled by the existing `fetch_live_transport_options` boundary, which reports the unavailable live query and returns an empty option list. No changes were made to `agent_factory` or `agent_runtime`; no real LLM, MCP server, or external API is required by the tests.

@@ -9,6 +9,7 @@ from travel_planner_agent.live_transport import (
     _fetch_live_transport_options_async,
     _mcp_text_payload,
     _select_trains,
+    fetch_live_transport_options,
     format_transport_evidence_context,
 )
 from travel_planner_agent.schemas import PlanRequest, TransportOption
@@ -30,6 +31,32 @@ async def test_call_mcp_tool_times_out(monkeypatch):
 
     with pytest.raises(TimeoutError):
         await _call_mcp_tool(HangingTool(), {"from_station": "上海"})
+
+
+def test_fetch_live_transport_options_downgrades_when_mcp_loading_times_out(monkeypatch):
+    async def hanging_load_tools(url):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(
+        "travel_planner_agent.live_transport._load_12306_mcp_tools",
+        hanging_load_tools,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.live_transport.MCP_LOAD_TIMEOUT_SECONDS", 0.01
+    )
+    progress_messages = []
+
+    options = fetch_live_transport_options(
+        sample_request(),
+        ServiceConfig(mcp_12306_url="http://mcp.example"),
+        progress=lambda stage, message: progress_messages.append((stage, message)),
+    )
+
+    assert options == []
+    assert any(
+        stage == "transport" and "unavailable" in message
+        for stage, message in progress_messages
+    )
 
 
 def sample_request() -> PlanRequest:
