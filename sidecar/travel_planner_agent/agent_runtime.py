@@ -11,6 +11,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.deadline import GenerationDeadline
 from travel_planner_agent.tools.accommodation import (
     downgrade_to_accommodation_guidance,
     is_generic_accommodation_name,
@@ -1000,7 +1001,13 @@ def validate_required_evidence(agent_output: object) -> None:
         )
 
 
-def _invoke_agent(agent, message: str, thread_id: str, phase: str) -> object:
+def _invoke_agent(
+    agent,
+    message: str,
+    thread_id: str,
+    phase: str,
+    deadline: GenerationDeadline | None = None,
+) -> object:
     result_queue: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
 
     def invoke() -> None:
@@ -1019,8 +1026,15 @@ def _invoke_agent(agent, message: str, thread_id: str, phase: str) -> object:
 
     threading.Thread(target=invoke, daemon=True).start()
     try:
-        succeeded, result = result_queue.get(timeout=AGENT_INVOCATION_TIMEOUT_SECONDS)
+        timeout = (
+            deadline.capped_timeout(AGENT_INVOCATION_TIMEOUT_SECONDS, f"agent {phase}")
+            if deadline is not None
+            else AGENT_INVOCATION_TIMEOUT_SECONDS
+        )
+        succeeded, result = result_queue.get(timeout=timeout)
     except queue.Empty as error:
+        if deadline is not None:
+            deadline.require_remaining(f"agent {phase}")
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after "
             f"{AGENT_INVOCATION_TIMEOUT_SECONDS} seconds"
@@ -1140,12 +1154,17 @@ def run_agent_with_repair(
     request: PlanRequest,
     progress: Callable[[str, str], None],
     evidence_context: str = "",
+    deadline: GenerationDeadline | None = None,
 ) -> PlanReport:
+    if deadline is not None:
+        deadline.require_remaining("agent runtime")
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
-    first_output = _invoke_agent(agent, message, thread_id, "first_generation")
+    first_output = _invoke_agent(
+        agent, message, thread_id, "first_generation", deadline=deadline
+    )
 
     try:
         progress("validation", "Validating structured PlanReport output.")
@@ -1165,7 +1184,11 @@ def run_agent_with_repair(
             "Return a complete PlanReport."
         )
         repaired_output = _invoke_agent(
-            agent, repair_message, thread_id, "repair_generation"
+            agent,
+            repair_message,
+            thread_id,
+            "repair_generation",
+            deadline=deadline,
         )
         try:
             progress("validation", "Validating repaired PlanReport output.")

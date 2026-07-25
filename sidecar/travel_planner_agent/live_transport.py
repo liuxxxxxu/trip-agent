@@ -8,14 +8,34 @@ from typing import Any
 
 from travel_planner_agent.agent_factory import _load_12306_mcp_tools
 from travel_planner_agent.config import ServiceConfig
+from travel_planner_agent.deadline import (
+    GenerationDeadline,
+    GenerationDeadlineExceededError,
+)
 from travel_planner_agent.schemas import PlanRequest, TransportOption
 
 MCP_LOAD_TIMEOUT_SECONDS = 8
 MCP_TOOL_TIMEOUT_SECONDS = 20
 
 
-async def _call_mcp_tool(tool: object, payload: dict[str, object]) -> object:
-    return await asyncio.wait_for(tool.ainvoke(payload), timeout=MCP_TOOL_TIMEOUT_SECONDS)
+async def _call_mcp_tool(
+    tool: object,
+    payload: dict[str, object],
+    *,
+    deadline: GenerationDeadline | None = None,
+    phase: str = "live transport query",
+) -> object:
+    timeout = (
+        deadline.capped_timeout(MCP_TOOL_TIMEOUT_SECONDS, phase)
+        if deadline is not None
+        else MCP_TOOL_TIMEOUT_SECONDS
+    )
+    try:
+        return await asyncio.wait_for(tool.ainvoke(payload), timeout=timeout)
+    except TimeoutError:
+        if deadline is not None:
+            deadline.require_remaining(phase)
+        raise
 
 NO_SEAT_TEXT = {"", "无", "--"}
 
@@ -146,6 +166,7 @@ async def _fetch_direction(
     travel_date: str,
     window_start: str,
     window_end: str,
+    deadline: GenerationDeadline | None = None,
 ) -> list[TransportOption]:
     ticket_tool = tools.get("12306_query-tickets")
     price_tool = tools.get("12306_query-ticket-price")
@@ -153,7 +174,9 @@ async def _fetch_direction(
         return []
     ticket_result = await _call_mcp_tool(
         ticket_tool,
-        {"from_station": from_city, "to_station": to_city, "train_date": travel_date}
+        {"from_station": from_city, "to_station": to_city, "train_date": travel_date},
+        deadline=deadline,
+        phase=f"{direction} live transport ticket query",
     )
     ticket_payload = _mcp_text_payload(ticket_result)
     trains = ticket_payload.get("trains") if isinstance(ticket_payload, dict) else None
@@ -177,7 +200,9 @@ async def _fetch_direction(
                     "to_station": ticket_to_station,
                     "train_date": travel_date,
                     "train_code": train_code,
-                }
+                },
+                deadline=deadline,
+                phase=f"{direction} live transport price query",
             )
         )
         has_price = _has_price_for_train(price_payload, train_code)
@@ -207,12 +232,18 @@ async def _fetch_direction(
 async def _fetch_live_transport_options_async(
     request: PlanRequest,
     config: ServiceConfig,
+    deadline: GenerationDeadline | None = None,
 ) -> list[TransportOption]:
+    load_timeout = (
+        deadline.capped_timeout(MCP_LOAD_TIMEOUT_SECONDS, "live transport tool loading")
+        if deadline is not None
+        else MCP_LOAD_TIMEOUT_SECONDS
+    )
     tools = {
         tool.name: tool
         for tool in await asyncio.wait_for(
             _load_12306_mcp_tools(config.mcp_12306_url),
-            timeout=MCP_LOAD_TIMEOUT_SECONDS,
+            timeout=load_timeout,
         )
         if isinstance(getattr(tool, "name", None), str)
     }
@@ -224,6 +255,7 @@ async def _fetch_live_transport_options_async(
         travel_date=request.departure_date.isoformat(),
         window_start=request.outbound_departure_time_start,
         window_end=request.outbound_departure_time_end,
+        deadline=deadline,
     )
     returning = await _fetch_direction(
         tools,
@@ -233,6 +265,7 @@ async def _fetch_live_transport_options_async(
         travel_date=request.return_date.isoformat(),
         window_start=request.return_departure_time_start,
         window_end=request.return_departure_time_end,
+        deadline=deadline,
     )
     return outbound + returning
 
@@ -241,11 +274,23 @@ def fetch_live_transport_options(
     request: PlanRequest,
     config: ServiceConfig,
     progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
 ) -> list[TransportOption]:
     if progress is not None:
         progress("transport", "Querying live 12306 ticket and fare candidates.")
     try:
-        return asyncio.run(_fetch_live_transport_options_async(request, config))
+        return asyncio.run(
+            _fetch_live_transport_options_async(request, config, deadline=deadline)
+        )
+    except GenerationDeadlineExceededError:
+        raise
+    except TimeoutError:
+        if deadline is not None:
+            deadline.require_remaining("live transport prefetch")
+        if progress is not None:
+            progress("transport", "Live 12306 transport query unavailable: timed out")
+        return []
     except Exception as exc:
         if progress is not None:
             progress("transport", f"Live 12306 transport query unavailable: {exc}")

@@ -21,6 +21,7 @@ from mcp.shared.exceptions import McpError
 from pydantic import PrivateAttr
 
 from travel_planner_agent.config import ServiceConfig, load_service_config, split_provider_model
+from travel_planner_agent.deadline import GenerationDeadline
 from travel_planner_agent.agent_runtime import (
     mark_live_hotel_required,
     mark_live_transport_required,
@@ -70,14 +71,16 @@ class _McpToolTimeoutProxy(BaseTool):
     """Preserve an MCP tool's schema while bounding each remote invocation."""
 
     _tool: object = PrivateAttr()
+    _deadline: GenerationDeadline | None = PrivateAttr(default=None)
 
-    def __init__(self, tool: object):
+    def __init__(self, tool: object, deadline: GenerationDeadline | None = None):
         super().__init__(
             name=getattr(tool, "name"),
             description=getattr(tool, "description", ""),
             args_schema=getattr(tool, "args_schema", None),
         )
         self._tool = tool
+        self._deadline = deadline
 
     def __getattr__(self, name: str) -> object:
         try:
@@ -88,10 +91,21 @@ class _McpToolTimeoutProxy(BaseTool):
     async def ainvoke(
         self, input: object, config: object | None = None, **kwargs: object
     ) -> object:
-        return await asyncio.wait_for(
-            self._tool.ainvoke(input, config=config, **kwargs),
-            timeout=MCP_TOOL_TIMEOUT_SECONDS,
+        timeout = (
+            self._deadline.capped_timeout(
+                MCP_TOOL_TIMEOUT_SECONDS, "agent MCP tool invocation"
+            )
+            if self._deadline is not None
+            else MCP_TOOL_TIMEOUT_SECONDS
         )
+        try:
+            return await asyncio.wait_for(
+                self._tool.ainvoke(input, config=config, **kwargs), timeout=timeout
+            )
+        except TimeoutError:
+            if self._deadline is not None:
+                self._deadline.require_remaining("agent MCP tool invocation")
+            raise
 
     def _run(
         self,
@@ -121,9 +135,8 @@ class _McpToolTimeoutProxy(BaseTool):
             "use ainvoke instead."
         )
 
-    @staticmethod
     def _invoke_sync_with_timeout(
-        invoke: Callable[..., object], payload: object, config: RunnableConfig | None
+        self, invoke: Callable[..., object], payload: object, config: RunnableConfig | None
     ) -> object:
         outcome: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
 
@@ -135,8 +148,17 @@ class _McpToolTimeoutProxy(BaseTool):
 
         threading.Thread(target=call, daemon=True).start()
         try:
-            succeeded, result = outcome.get(timeout=MCP_TOOL_TIMEOUT_SECONDS)
+            timeout = (
+                self._deadline.capped_timeout(
+                    MCP_TOOL_TIMEOUT_SECONDS, "agent MCP tool invocation"
+                )
+                if self._deadline is not None
+                else MCP_TOOL_TIMEOUT_SECONDS
+            )
+            succeeded, result = outcome.get(timeout=timeout)
         except queue.Empty as exc:
+            if self._deadline is not None:
+                self._deadline.require_remaining("agent MCP tool invocation")
             raise TimeoutError(
                 f"MCP tool invocation timed out after {MCP_TOOL_TIMEOUT_SECONDS} seconds."
             ) from exc
@@ -147,12 +169,16 @@ class _McpToolTimeoutProxy(BaseTool):
         return result
 
 
-def _with_mcp_invocation_timeout(tool: object) -> _McpToolTimeoutProxy:
-    return _McpToolTimeoutProxy(tool)
+def _with_mcp_invocation_timeout(
+    tool: object, deadline: GenerationDeadline | None = None
+) -> _McpToolTimeoutProxy:
+    return _McpToolTimeoutProxy(tool, deadline=deadline)
 
 
-def _with_mcp_invocation_timeouts(tools: list[object]) -> list[object]:
-    return [_with_mcp_invocation_timeout(tool) for tool in tools]
+def _with_mcp_invocation_timeouts(
+    tools: list[object], deadline: GenerationDeadline | None = None
+) -> list[object]:
+    return [_with_mcp_invocation_timeout(tool, deadline=deadline) for tool in tools]
 
 
 def build_chat_model(config: ServiceConfig):
@@ -194,13 +220,24 @@ async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
 async def _load_mcp_tools_with_timeout(
     load_tools: Callable[[str], Awaitable[list[object]]],
     mcp_url: str,
+    deadline: GenerationDeadline | None = None,
 ) -> list[object]:
-    return await asyncio.wait_for(
-        load_tools(mcp_url), timeout=MCP_LOAD_TIMEOUT_SECONDS
+    timeout = (
+        deadline.capped_timeout(MCP_LOAD_TIMEOUT_SECONDS, "MCP tool loading")
+        if deadline is not None
+        else MCP_LOAD_TIMEOUT_SECONDS
     )
+    try:
+        return await asyncio.wait_for(load_tools(mcp_url), timeout=timeout)
+    except TimeoutError:
+        if deadline is not None:
+            deadline.require_remaining("MCP tool loading")
+        raise
 
 
-def load_12306_mcp_tools(mcp_url: str) -> list[object]:
+def load_12306_mcp_tools(
+    mcp_url: str, *, deadline: GenerationDeadline | None = None
+) -> list[object]:
     """Synchronously load optional 12306 tools outside a running event loop."""
     try:
         asyncio.get_running_loop()
@@ -213,7 +250,9 @@ def load_12306_mcp_tools(mcp_url: str) -> list[object]:
 
     try:
         return asyncio.run(
-            _load_mcp_tools_with_timeout(_load_12306_mcp_tools, mcp_url)
+            _load_mcp_tools_with_timeout(
+                _load_12306_mcp_tools, mcp_url, deadline=deadline
+            )
         )
     except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
@@ -227,7 +266,9 @@ async def _load_hotel_mcp_tools(mcp_url: str) -> list[object]:
     return await client.get_tools(server_name="hotel")
 
 
-def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+def load_hotel_mcp_tools(
+    mcp_url: str, *, deadline: GenerationDeadline | None = None
+) -> list[object]:
     """Synchronously load optional hotel tools outside a running event loop."""
     try:
         asyncio.get_running_loop()
@@ -240,7 +281,9 @@ def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
 
     try:
         return asyncio.run(
-            _load_mcp_tools_with_timeout(_load_hotel_mcp_tools, mcp_url)
+            _load_mcp_tools_with_timeout(
+                _load_hotel_mcp_tools, mcp_url, deadline=deadline
+            )
         )
     except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
@@ -249,16 +292,34 @@ def load_hotel_mcp_tools(mcp_url: str) -> list[object]:
 def create_travel_butler_agent(
     config: ServiceConfig | None = None,
     progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
 ):
+    if deadline is not None:
+        deadline.require_remaining("agent factory")
     loaded_config = config or load_service_config()
     model = build_chat_model(loaded_config)
-    mcp_tools = _with_mcp_invocation_timeouts(
-        load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    loaded_12306_tools = (
+        load_12306_mcp_tools(loaded_config.mcp_12306_url, deadline=deadline)
+        if deadline is not None
+        else load_12306_mcp_tools(loaded_config.mcp_12306_url)
     )
-    hotel_mcp_tools = _with_mcp_invocation_timeouts(
-        load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
+    loaded_hotel_tools = (
+        (
+            load_hotel_mcp_tools(loaded_config.mcp_hotel_url, deadline=deadline)
+            if deadline is not None
+            else load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
+        )
         if loaded_config.mcp_hotel_url
         else []
+    )
+    mcp_tools = _with_mcp_invocation_timeouts(
+        loaded_12306_tools,
+        deadline=deadline,
+    )
+    hotel_mcp_tools = _with_mcp_invocation_timeouts(
+        loaded_hotel_tools,
+        deadline=deadline,
     )
     requires_live_transport_evidence = any(
         getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
@@ -271,6 +332,8 @@ def create_travel_butler_agent(
         include_transport_fallback=not requires_live_transport_evidence
     )
     candidate_tools = [*hotel_mcp_tools, *mcp_tools, *local_tools]
+    if deadline is not None:
+        deadline.require_remaining("agent tool validation")
     tools, _ = filter_mountable_tools(model, candidate_tools, progress=progress)
     agent = create_agent(
         model=model,

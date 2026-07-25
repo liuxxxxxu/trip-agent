@@ -196,6 +196,37 @@ def test_handle_line_returns_generation_failed_when_agent_runtime_fails():
     assert "Agent did not return a valid PlanReport" in event["details"]["error"]
 
 
+def test_handle_line_returns_terminal_error_when_generation_deadline_is_exceeded():
+    def generate(request, progress):
+        raise RuntimeError("Sidecar generation deadline exceeded before weather fetch")
+
+    line = json.dumps(
+        {
+            "id": "req_generation_deadline",
+            "type": "generate_plan",
+            "payload": {
+                "departure_city": "Shanghai",
+                "destination_city": "Hangzhou",
+                "departure_date": "2026-08-10",
+                "return_date": "2026-08-12",
+                "outbound_departure_time_start": "08:00",
+                "outbound_departure_time_end": "12:00",
+                "return_departure_time_start": "14:00",
+                "return_departure_time_end": "19:00",
+                "budget_min": 1500,
+                "budget_max": 3000,
+            },
+        }
+    )
+
+    event = json.loads(handle_line(line, generate)[0])
+
+    assert event["type"] == "error"
+    assert event["id"] == "req_generation_deadline"
+    assert event["code"] == "GENERATION_FAILED"
+    assert event["details"]["error"] == "Sidecar generation deadline exceeded before weather fetch"
+
+
 def test_handle_line_returns_authentication_failed_for_401_errors():
     def generate(request, progress):
         raise RuntimeError("Error code: 401; Unauthorized")
