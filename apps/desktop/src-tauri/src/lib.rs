@@ -77,7 +77,7 @@ fn export_markdown(app: tauri::AppHandle, id: String, report: PlanReport) -> Res
     let path = app_paths(&app)?.exports_directory.join(format!("{id}.md"));
     export_markdown_file(&path, &report).map_err(|error| error.to_string())
 }
-
+//后端注册给前端用的命令
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![

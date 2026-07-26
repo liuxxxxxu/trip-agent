@@ -29,6 +29,17 @@ def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
     assert "酒店名称、地点、理由" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_evidence_driven_hotel_reasons():
+    prompt = TRAVEL_BUTLER_SYSTEM_PROMPT
+
+    assert "酒店推荐理由必须基于 Verified evidence context" in prompt
+    assert "hotel MCP" in prompt
+    assert "Baidu nearby POI" in prompt
+    assert "RAG lodging context" in prompt
+    assert "不要套用固定句式" in prompt
+    assert "适合作为住宿落点" in prompt
+
+
 @pytest.mark.asyncio
 async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypatch):
     class HangingMcpTool:
@@ -577,6 +588,27 @@ def test_load_hotel_mcp_tools_returns_empty_for_connection_failure(monkeypatch, 
             raise error
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FailingMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
+
+
+def test_load_hotel_mcp_tools_returns_empty_for_grouped_connection_failure(
+    monkeypatch,
+):
+    class FailingMCPClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def get_tools(self, *, server_name):
+            raise ExceptionGroup(
+                "unhandled errors in a TaskGroup",
+                [httpx.ConnectError("connection refused")],
+            )
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.MultiServerMCPClient",
+        FailingMCPClient,
+    )
 
     assert load_hotel_mcp_tools("http://hotel.example/mcp") == []
 

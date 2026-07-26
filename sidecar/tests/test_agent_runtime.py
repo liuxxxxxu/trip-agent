@@ -43,6 +43,29 @@ def sample_request() -> PlanRequest:
     )
 
 
+def test_verified_hotel_reason_keeps_evidence_and_avoids_stock_template():
+    accommodation = AccommodationOption(
+        name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+        reason=(
+            "\u8fd9\u5bb6\u66f4\u9002\u5408\u628a\u9884\u7b97\u7559\u7ed9\u5e02\u5185\u4ea4\u901a\u548c\u9910\u996e\uff1a"
+            "\u9152\u5e97\u5730\u5740\u5728\u9ec4\u571f\u5cad\u8def296\u53f7\uff0c"
+            "3\u665a\u603b\u4ef7733CNY\uff1bRAG\u4f4f\u5bbf\u7ecf\u9a8c\u63d0\u793a\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58\uff0c"
+            "\u767e\u5ea6\u5468\u8fb9POI\u8fd4\u56de\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9\uff0c\u53ef\u4f5c\u4e3a\u51fa\u884c\u6838\u5bf9\u70b9\u3002"
+        ),
+        location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+        realtime_verified=True,
+        hotel_id="hotel-1",
+        price_summary="3\u665a\u603b\u4ef7733CNY",
+    )
+
+    assert "\u9ec4\u571f\u5cad\u8def296\u53f7" in accommodation.reason
+    assert "733CNY" in accommodation.reason
+    assert "\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9" in accommodation.reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in accommodation.reason
+    assert "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb" not in accommodation.reason
+    assert "\u9002\u5408\u7528\u6765\u548c\u540c\u7247\u533a\u9152\u5e97\u6bd4\u8f83\u9884\u7b97\u4e0e\u6027\u4ef7\u6bd4" not in accommodation.reason
+
+
 def sample_report() -> PlanReport:
     return PlanReport.model_validate(
         {

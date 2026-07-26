@@ -78,25 +78,28 @@ describe("App", () => {
     });
   });
 
-  test("saves a generated report and refreshes history", async () => {
+  test("shows the generated report before history persistence finishes", async () => {
+    api.saveHistory.mockReturnValueOnce(new Promise<unknown>(() => {}));
     const wrapper = mount(App);
     await flushPromises();
 
     wrapper.findComponent(PlannerForm).vm.$emit("submit-plan", request);
     await flushPromises();
 
+    expect(wrapper.text()).toContain(report.overview.destination);
+    expect(wrapper.findComponent(PlannerForm).props("disabled")).toBe(false);
     expect(api.saveHistory).toHaveBeenCalledWith(report);
-    expect(api.listHistory).toHaveBeenCalledOnce();
+    expect(api.listHistory).not.toHaveBeenCalled();
   });
 
-  test("deletes a history entry and refreshes the list", async () => {
+  test("deletes a history entry without reloading the full list", async () => {
     const historyEntry = {
       id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
-      title: "Hangzhou · 2026-08-10 to 2026-08-12",
+      title: "History entry",
       created_at: "2026-07-18T00:00:00Z",
       report,
     };
-    api.listHistory.mockResolvedValueOnce([historyEntry]).mockResolvedValueOnce([]);
+    api.listHistory.mockResolvedValueOnce([historyEntry]);
     const wrapper = mount(App);
     await flushPromises();
 
@@ -106,7 +109,7 @@ describe("App", () => {
     await flushPromises();
 
     expect(api.deleteHistory).toHaveBeenCalledWith(historyEntry.id);
-    expect(api.listHistory).toHaveBeenCalledTimes(2);
+    expect(api.listHistory).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).not.toContain(historyEntry.title);
   });
 
@@ -150,7 +153,7 @@ describe("App", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain(historyEntry.title);
-    expect(wrapper.get('[role="alert"]').text()).toContain("删除历史记录失败");
+    expect(wrapper.get('[role="alert"]').text()).toContain("delete history failed");
   });
 
   test("disables a history entry delete button while deletion is in flight", async () => {

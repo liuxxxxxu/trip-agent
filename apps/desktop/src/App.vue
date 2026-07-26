@@ -59,12 +59,20 @@ async function createPlan(request: PlanRequest) {
   try {
     const generated = await generatePlan(request);
     report.value = generated;
-    await saveHistory(generated);
-    await refreshHistory();
-  } catch (reason) {
-    error.value = `生成失败：${String(reason)}`;
-  } finally {
     generating.value = false;
+    void persistGeneratedReport(generated);
+  } catch (reason) {
+    error.value = `generate plan failed: ${String(reason)}`;
+    generating.value = false;
+  }
+}
+
+async function persistGeneratedReport(generated: PlanReport) {
+  try {
+    const saved = await saveHistory(generated);
+    historyEntries.value = [saved, ...historyEntries.value.filter((entry) => entry.id !== saved.id)];
+  } catch (reason) {
+    error.value = `save history failed: ${String(reason)}`;
   }
 }
 
@@ -100,7 +108,7 @@ async function exportHistory(entry: HistoryEntry) {
 }
 
 async function removeHistory(entry: HistoryEntry) {
-  if (deletingHistoryId.value || !window.confirm("确定要删除这条历史记录吗？")) {
+  if (deletingHistoryId.value || !window.confirm("Delete this history entry?")) {
     return;
   }
 
@@ -108,9 +116,9 @@ async function removeHistory(entry: HistoryEntry) {
   error.value = "";
   try {
     await deleteHistory(entry.id);
-    await refreshHistory();
+    historyEntries.value = historyEntries.value.filter((item) => item.id !== entry.id);
   } catch (reason) {
-    error.value = `删除历史记录失败：${String(reason)}`;
+    error.value = `delete history failed: ${String(reason)}`;
   } finally {
     deletingHistoryId.value = null;
   }

@@ -2,8 +2,13 @@ from datetime import date
 
 import pytest
 
-from travel_planner_agent.agent_orchestrator import fetch_weather_section, generate_plan
+from travel_planner_agent.agent_orchestrator import (
+    _rewrite_stock_hotel_reasons,
+    fetch_weather_section,
+    generate_plan,
+)
 from travel_planner_agent.deadline import GenerationDeadline
+from travel_planner_agent.rag.travel_guide import GuideRetrievalResult, GuideSnippet
 from travel_planner_agent.schemas import AccommodationOption, PlanReport, PlanRequest
 
 
@@ -239,6 +244,490 @@ def test_generate_plan_fills_missing_accommodations_from_live_hotel_fallback(mon
     generated = generate_plan(sample_request(), lambda stage, message: None)
 
     assert generated.accommodations == live_hotels
+
+
+def test_generate_plan_passes_hotel_baidu_and_rag_evidence_to_agent(monkeypatch):
+    request = sample_request()
+    captured = {}
+    live_hotels = [
+        AccommodationOption(
+            name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+            reason="fallback",
+            location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+            price_summary="3\u665a\u603b\u4ef7\uff1a733CNY",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        captured["evidence_context"] = evidence_context
+        report = sample_report()
+        report.accommodations = live_hotels
+        return report
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda destination_city, hotel_options, config: (
+            "Baidu nearby POI context for hotel candidates:\n"
+            "- \u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97: \u9ec4\u571f\u5cad\u5730\u94c1\u7ad9"
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda destination_city, limit=3, config=None: GuideRetrievalResult(
+            status="available",
+            snippets=[
+                GuideSnippet(
+                    content="\u957f\u6c99\u4f4f\u5bbf\u5efa\u8bae\uff1a\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58\u3002",
+                    metadata={"source": "fixture"},
+                )
+            ],
+            message="ok",
+        ),
+    )
+
+    generate_plan(request, lambda *_: None)
+
+    context = captured["evidence_context"]
+    assert "Verified live hotel candidates from hotel MCP" in context
+    assert "\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97" in context
+    assert "3\u665a\u603b\u4ef7\uff1a733CNY" in context
+    assert "Baidu nearby POI context for hotel candidates" in context
+    assert "\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9" in context
+    assert "RAG lodging context" in context
+    assert "\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58" in context
+
+
+def test_generate_plan_uses_live_hotel_fallback_only_when_agent_has_no_accommodations(
+    monkeypatch,
+):
+    request = sample_request()
+    live_hotels = [
+        AccommodationOption(
+            name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+            reason="fallback",
+            location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        return sample_report()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="no_context", snippets=[], message="none"
+        ),
+    )
+
+    generated = generate_plan(request, lambda *_: None)
+
+    assert generated.accommodations == live_hotels
+
+
+def test_generate_plan_rewrites_live_hotel_fallback_with_reason_agent(monkeypatch):
+    request = sample_request().model_copy(update={"destination_city": "\u6e58\u6f6d"})
+    live_hotels = [
+        AccommodationOption(
+            name="\u7ef4\u4e5f\u7eb3\u56fd\u9645\u9152\u5e97(\u6e58\u6f6d\u4e2d\u5fc3\u5e97)",
+            reason="\u9760\u8fd1\u6e58\u6f6d\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+            price_summary="3\u665a\u603b\u4ef7\uff1a598CNY",
+        )
+    ]
+    captured = {}
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        return sample_report()
+
+    async def fake_rewrite_with_agent(
+        accommodations,
+        request,
+        config,
+        *,
+        baidu_hotel_context,
+        lodging_guide_context,
+        deadline=None,
+    ):
+        captured["hotel_names"] = [hotel.name for hotel in accommodations]
+        captured["baidu"] = baidu_hotel_context
+        captured["rag"] = lodging_guide_context
+        accommodations[0].reason = "\u6a21\u578b\u8865\u5199\uff1a\u9002\u5408\u4f4f\u5728\u6e58\u6f6d\u4e2d\u5fc3\u9644\u8fd1\uff0c\u4ef7\u683c\u548c\u5730\u5740\u90fd\u5339\u914d\u8fd9\u6b21\u884c\u7a0b\u3002"
+        return True
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "Baidu nearby POI context for hotel candidates:\n- hotel: 湘潭中心",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="available",
+            snippets=[
+                GuideSnippet(
+                    content="\u6e58\u6f6d\u4f4f\u5bbf\u5efa\u8bae\uff1a\u5e02\u4e2d\u5fc3\u9002\u5408\u8854\u63a5\u9910\u996e\u548c\u77ed\u9014\u6253\u8f66\u3002",
+                    metadata={"source": "fixture"},
+                )
+            ],
+            message="ok",
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
+        fake_rewrite_with_agent,
+    )
+
+    generated = generate_plan(request, lambda *_: None)
+
+    assert captured["hotel_names"] == ["\u7ef4\u4e5f\u7eb3\u56fd\u9645\u9152\u5e97(\u6e58\u6f6d\u4e2d\u5fc3\u5e97)"]
+    assert "\u6e58\u6f6d\u4e2d\u5fc3" in captured["baidu"]
+    assert "\u5e02\u4e2d\u5fc3\u9002\u5408\u8854\u63a5\u9910\u996e" in captured["rag"]
+    assert generated.accommodations[0].reason.startswith("\u6a21\u578b\u8865\u5199")
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in generated.accommodations[0].reason
+
+
+def test_generate_plan_rewrites_live_hotel_fallback_reason_from_evidence(
+    monkeypatch,
+):
+    request = sample_request().model_copy(update={"destination_city": "\u5a04\u5e95"})
+    stock_reason = (
+        "\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9\uff0c"
+        "\u53bb\u4e3b\u8981\u6e38\u73a9\u533a\u3001\u8f66\u7ad9\u6216\u5546\u5708\u65f6\u66f4\u5bb9\u6613\u5b89\u6392\u51fa\u884c\u8282\u594f"
+    )
+    live_hotels = [
+        AccommodationOption(
+            name="\u5a04\u5e95\u57ce\u533a\u9152\u5e97",
+            reason=stock_reason,
+            location_note="\u6c10\u661f\u8def1393\u53f7",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+            price_summary="3\u665a\u603b\u4ef7\uff1a555CNY\uff08\u7ea6185CNY/\u665a\uff09",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        return sample_report()
+
+    async def unavailable_reason_agent(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: (
+            "Baidu nearby POI context for hotel candidates:\n"
+            "- \u5a04\u5e95\u57ce\u533a\u9152\u5e97: \u5a04\u5e95\u7ad9"
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="available",
+            snippets=[
+                GuideSnippet(
+                    content="\u5a04\u5e95\u4f4f\u5bbf\u5efa\u8bae\uff1a\u57ce\u533a\u4f4f\u5bbf\u66f4\u9002\u5408\u8854\u63a5\u8f66\u7ad9\u548c\u5e02\u5185\u9910\u996e\u3002",
+                    metadata={"source": "fixture"},
+                )
+            ],
+            message="ok",
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
+        unavailable_reason_agent,
+    )
+
+    generated = generate_plan(request, lambda *_: None)
+    reason = generated.accommodations[0].reason
+
+    assert "\u6c10\u661f\u8def1393\u53f7" in reason
+    assert "555CNY" in reason
+    assert "\u5a04\u5e95\u7ad9" in reason
+    assert "\u57ce\u533a\u4f4f\u5bbf\u66f4\u9002\u5408\u8854\u63a5\u8f66\u7ad9" in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
+    assert "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb" not in reason
+    assert "\u9002\u5408\u7528\u6765\u548c\u540c\u7247\u533a\u9152\u5e97\u6bd4\u8f83\u9884\u7b97\u4e0e\u6027\u4ef7\u6bd4" not in reason
+
+
+def test_generate_plan_does_not_use_unrelated_rag_lodging_context(monkeypatch):
+    request = sample_request().model_copy(update={"destination_city": "\u5a04\u5e95"})
+    live_hotels = [
+        AccommodationOption(
+            name="\u5a04\u5e95\u57ce\u533a\u9152\u5e97",
+            reason="\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u6c10\u661f\u8def1393\u53f7",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+            price_summary="3\u665a\u603b\u4ef7\uff1a555CNY",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        return sample_report()
+
+    async def unavailable_reason_agent(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="available",
+            snippets=[
+                GuideSnippet(
+                    content="\u76ee\u7684\u5730: \u6c5f\u897f\u7701\u4e0a\u9976\u5e02\u5a7a\u6e90\u53bf\u7bc1\u5cad\u6751 \u4f4f\u5bbf\u63a8\u8350: \u63a8\u8350\u4f4f\u5728\u6751\u5b50\u91cc\u7684\u7279\u8272\u6c11\u5bbf\u3002",
+                    metadata={"source": "fixture"},
+                )
+            ],
+            message="ok",
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
+        unavailable_reason_agent,
+    )
+
+    generated = generate_plan(request, lambda *_: None)
+    reason = generated.accommodations[0].reason
+
+    assert "\u6c10\u661f\u8def1393\u53f7" in reason
+    assert "555CNY" in reason
+    assert "\u5a7a\u6e90" not in reason
+    assert "\u7bc1\u5cad" not in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
+
+
+def test_rewrite_stock_hotel_reasons_varies_by_hotel_evidence():
+    hotels = [
+        AccommodationOption(
+            name="\u83f2\u4f26\u9152\u5e97(\u5a04\u5e95\u9ad8\u94c1\u5357\u7ad9\u5e02\u653f\u5e9c\u5e97)",
+            reason="\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u6e58\u4e2d\u5927\u9053249\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a414CNY\uff08\u7ea6138CNY/\u665a\uff09",
+        ),
+        AccommodationOption(
+            name="\u83ab\u6797\u98ce\u5c1a\u9152\u5e97(\u5a04\u5e95\u6b65\u6b65\u9ad8\u5e7f\u573a\u4e2d\u5fc3\u533b\u9662\u5e97)",
+            reason="\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u957f\u9752\u8857372\u53f7\u534e\u878d\u5927\u53a6",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a417CNY\uff08\u7ea6139CNY/\u665a\uff09",
+        ),
+    ]
+
+    _rewrite_stock_hotel_reasons(
+        hotels,
+        destination_city="\u5a04\u5e95",
+        baidu_hotel_context="",
+        lodging_guide_context="",
+    )
+
+    assert "\u5230\u79bb\u7ad9" in hotels[0].reason
+    assert "\u751f\u6d3b\u914d\u5957" in hotels[1].reason
+    assert hotels[0].reason != hotels[1].reason
+    for hotel in hotels:
+        assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in hotel.reason
+
+
+def test_rewrite_stock_hotel_reason_hides_tooling_language():
+    hotels = [
+        AccommodationOption(
+            name="\u7ef4\u4e5f\u7eb3\u56fd\u9645\u9152\u5e97(\u6e58\u6f6d\u4e2d\u5fc3\u5e97)",
+            reason="\u9760\u8fd1\u6e58\u6f6d\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7",
+            realtime_verified=True,
+            price_summary="\u67e5\u4ef7\u6210\u529f\u30023\u665a\u603b\u4ef7\uff1a598CNY\uff08\u7ea6199.33CNY/\u665a\uff09",
+        )
+    ]
+
+    _rewrite_stock_hotel_reasons(
+        hotels,
+        destination_city="\u6e58\u6f6d",
+        baidu_hotel_context="",
+        lodging_guide_context="",
+    )
+
+    reason = hotels[0].reason
+    assert "\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7" in reason
+    assert "598CNY" in reason
+    assert "\u9152\u5e97 MCP" not in reason
+    assert "\u67e5\u4ef7\u6210\u529f" not in reason
+    assert "\u9884\u7b97\u578b\u5019\u9009" not in reason
 
 
 def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_unavailable(

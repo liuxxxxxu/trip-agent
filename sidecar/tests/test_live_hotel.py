@@ -5,8 +5,9 @@ from travel_planner_agent.live_hotel import (
     _accommodations_from_hotel_payload,
     _fetch_live_hotel_options,
     _hotel_search_places,
+    format_hotel_evidence_context,
 )
-from travel_planner_agent.schemas import PlanRequest
+from travel_planner_agent.schemas import AccommodationOption, PlanRequest
 
 
 class FakeHotelSearchTool:
@@ -48,6 +49,40 @@ def sample_request(**overrides):
     }
     data.update(overrides)
     return PlanRequest(**data)
+
+
+def test_format_hotel_evidence_context_lists_provider_facts():
+    option = AccommodationOption(
+        name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+        reason="fallback reason",
+        location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+        realtime_verified=True,
+        hotel_id="hotel-1",
+        price_summary="3\u665a\u603b\u4ef7\uff1a733CNY\uff08\u7ea6244.33CNY/\u665a\uff09",
+        room_summary="\u5927\u5e8a\u623f\u53ef\u8ba2",
+        cancellation_note="\u5165\u4f4f\u524d1\u5929\u53ef\u53d6\u6d88",
+    )
+
+    context = format_hotel_evidence_context([option])
+
+    assert "Verified live hotel candidates" in context
+    assert "\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97" in context
+    assert "\u9ec4\u571f\u5cad\u8def296\u53f7" in context
+    assert "3\u665a\u603b\u4ef7\uff1a733CNY\uff08\u7ea6244.33CNY/\u665a\uff09" in context
+    assert "\u5927\u5e8a\u623f\u53ef\u8ba2" in context
+    assert "\u5165\u4f4f\u524d1\u5929\u53ef\u53d6\u6d88" in context
+    assert "fallback reason" not in context
+
+
+def test_format_hotel_evidence_context_returns_empty_for_no_verified_hotels():
+    option = AccommodationOption(
+        name="\u957f\u6c99\u4f4f\u5bbf\u5efa\u8bae",
+        reason="\u975e\u5b9e\u65f6\u4f4f\u5bbf\u5efa\u8bae",
+        location_note="\u957f\u6c99\u6838\u5fc3\u5546\u5708",
+        realtime_verified=False,
+    )
+
+    assert format_hotel_evidence_context([option]) == ""
 
 
 def test_accommodations_from_rollinggo_hotel_information_list_payload():

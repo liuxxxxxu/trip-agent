@@ -18,6 +18,29 @@ HOTEL_FETCH_TIMEOUT_SECONDS = 30
 HOTEL_RECOMMENDATION_LIMIT = 6
 
 
+def format_hotel_evidence_context(options: list[AccommodationOption]) -> str:
+    verified = [option for option in options if option.realtime_verified]
+    if not verified:
+        return ""
+
+    lines = ["Verified live hotel candidates from hotel MCP:"]
+    for index, option in enumerate(verified[:HOTEL_RECOMMENDATION_LIMIT], start=1):
+        facts = [
+            f"name={option.name.strip()}",
+            f"location={option.location_note.strip()}",
+        ]
+        if option.hotel_id.strip():
+            facts.append(f"hotel_id={option.hotel_id.strip()}")
+        if option.price_summary.strip():
+            facts.append(f"price={option.price_summary.strip()}")
+        if option.room_summary.strip():
+            facts.append(f"room={option.room_summary.strip()}")
+        if option.cancellation_note.strip():
+            facts.append(f"cancellation={option.cancellation_note.strip()}")
+        lines.append(f"{index}. " + "; ".join(facts))
+    return "\n".join(lines)
+
+
 def fetch_live_hotel_options(
     request: PlanRequest,
     config: ServiceConfig,

@@ -68,6 +68,33 @@ def test_retrieve_travel_guide_context_returns_typed_snippets(monkeypatch):
     assert result.snippets == [travel_guide.GuideSnippet(content="night market tip", metadata={"source": "milvus"})]
 
 
+def test_retrieve_lodging_guide_context_queries_city_with_lodging_intent(monkeypatch):
+    captured = {}
+
+    def fake_retrieve(query, limit=5, config=None):
+        captured["query"] = query
+        captured["limit"] = limit
+        return travel_guide.GuideRetrievalResult(
+            status="available",
+            snippets=[
+                travel_guide.GuideSnippet(
+                    content="\u957f\u6c99\u4f4f\u5bbf\u5efa\u8bae\uff1a\u4e94\u4e00\u5e7f\u573a\u65b9\u4fbf\u591c\u6e38\uff0c\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58\u3002",
+                    metadata={"source": "fixture"},
+                )
+            ],
+            message="ok",
+        )
+
+    monkeypatch.setattr(travel_guide, "retrieve_guide_context", fake_retrieve)
+
+    result = travel_guide.retrieve_lodging_guide_context("\u957f\u6c99", limit=3)
+
+    assert captured["query"] == "\u957f\u6c99 \u4f4f\u5bbf \u9152\u5e97 \u5546\u5708 \u4ea4\u901a \u591c\u6e38"
+    assert captured["limit"] == 3
+    assert result.status == "available"
+    assert "\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58" in result.snippets[0].content
+
+
 def test_requests_embedding_uses_embedding_configuration_and_bearer_auth(monkeypatch):
     captured = {}
 

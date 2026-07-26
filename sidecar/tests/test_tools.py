@@ -11,7 +11,9 @@ from travel_planner_agent.tools.accommodation import (
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.schemas import AccommodationOption, Recommendation, WeatherSection
 from travel_planner_agent.tools.maps import (
+    BAIDU_PLACES_URL,
     fetch_baidu_attractions,
+    fetch_baidu_hotel_area_context,
     search_baidu_places,
 )
 from travel_planner_agent.tools.weather import build_weather_section
@@ -388,6 +390,66 @@ def test_fetch_baidu_attractions_area_fallback_uses_first_visit_copy_without_pre
     assert "首次到访" in recommendations[0].reason
     for visible_field in visible_fields:
         assert not any(marker in visible_field for marker in ("\ufffd", "锟", "Ã", "Â", "â", "ï¿½"))
+
+
+def test_fetch_baidu_hotel_area_context_summarizes_nearby_pois(monkeypatch):
+    captured = {}
+
+    def fake_get(url, params=None, timeout=None):
+        captured["url"] = url
+        captured["params"] = params
+        captured["timeout"] = timeout
+        return _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        "name": "\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9",
+                        "address": "\u957f\u6c99\u5e02\u5929\u5fc3\u533a",
+                    },
+                    {
+                        "name": "\u4faf\u5bb6\u5858\u5546\u5708",
+                        "address": "\u957f\u6c99\u5e02\u96e8\u82b1\u533a",
+                    },
+                ],
+            }
+        )
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    option = AccommodationOption(
+        name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+        reason="",
+        location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+        realtime_verified=True,
+        hotel_id="hotel-1",
+    )
+
+    context = fetch_baidu_hotel_area_context(
+        "\u957f\u6c99",
+        [option],
+        ServiceConfig(baidu_ak="test-ak"),
+    )
+
+    assert captured["url"] == BAIDU_PLACES_URL
+    assert captured["params"]["region"] == "\u957f\u6c99"
+    assert "\u9ec4\u571f\u5cad\u8def296\u53f7 \u5468\u8fb9 \u5730\u94c1 \u666f\u70b9 \u5546\u5708" in captured["params"]["query"]
+    assert "Baidu nearby POI context for hotel candidates" in context
+    assert "\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97" in context
+    assert "\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9" in context
+    assert "\u4faf\u5bb6\u5858\u5546\u5708" in context
+
+
+def test_fetch_baidu_hotel_area_context_returns_empty_without_key():
+    option = AccommodationOption(
+        name="\u957f\u6c99\u9ec4\u571f\u5cad\u9152\u5e97",
+        reason="",
+        location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+        realtime_verified=True,
+    )
+
+    context = fetch_baidu_hotel_area_context("\u957f\u6c99", [option], ServiceConfig())
+
+    assert context == ""
 
 
 def test_fetch_baidu_attractions_returns_area_fallback_when_provider_status_fails(monkeypatch):

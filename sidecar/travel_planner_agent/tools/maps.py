@@ -7,7 +7,7 @@ import requests
 from langchain_core.tools import StructuredTool
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
-from travel_planner_agent.schemas import Recommendation
+from travel_planner_agent.schemas import AccommodationOption, Recommendation
 
 BAIDU_PLACES_URL = "https://api.map.baidu.com/place/v2/search"
 
@@ -231,6 +231,68 @@ async def fetch_baidu_attractions_async(
         preference_tags,
         config,
     )
+
+
+def fetch_baidu_hotel_area_context(
+    destination_city: str,
+    hotel_options: list[AccommodationOption],
+    config: ServiceConfig,
+) -> str:
+    baidu_ak = getattr(config, "baidu_ak", "")
+    if not baidu_ak:
+        return ""
+
+    verified_hotels = [
+        option
+        for option in hotel_options
+        if option.realtime_verified and (option.location_note.strip() or option.name.strip())
+    ]
+    if not verified_hotels:
+        return ""
+
+    lines = ["Baidu nearby POI context for hotel candidates:"]
+    for option in verified_hotels[:3]:
+        anchor = option.location_note.strip() or option.name.strip()
+        params: dict[str, object] = {
+            "query": f"{anchor} \u5468\u8fb9 \u5730\u94c1 \u666f\u70b9 \u5546\u5708",
+            "region": destination_city,
+            "output": "json",
+            "scope": 2,
+            "page_size": 5,
+            "page_num": 0,
+            "ak": baidu_ak,
+        }
+        try:
+            response = requests.get(BAIDU_PLACES_URL, params=params, timeout=20)
+            response.raise_for_status()
+            payload = response.json()
+        except Exception:
+            continue
+
+        if not isinstance(payload, dict) or payload.get("status") not in (0, "0"):
+            continue
+        raw_results = payload.get("results")
+        if not isinstance(raw_results, list):
+            continue
+
+        pois: list[str] = []
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            address = item.get("address") or item.get("area") or ""
+            poi_text = name.strip()
+            if isinstance(address, str) and address.strip():
+                poi_text = f"{poi_text}({address.strip()})"
+            pois.append(poi_text)
+            if len(pois) == 3:
+                break
+        if pois:
+            lines.append(f"- {option.name.strip()}: " + "\u3001".join(pois))
+
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def _search_baidu_places(destination_city: str, preference_tags: list[str]) -> str:

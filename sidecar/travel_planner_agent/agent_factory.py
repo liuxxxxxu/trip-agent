@@ -46,7 +46,11 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 
 # 酒店要求
 - accommodations 面向用户只需要酒店名称、地点、理由。
-- 只有工具返回的具体酒店名才能作为酒店名称。不要编造“火车站附近连锁酒店”“商圈酒店”等伪具体名称。
+- 只有 hotel MCP 或 Verified evidence context 中出现的具体酒店名才能作为酒店名称。不要编造“火车站附近连锁酒店”“商圈酒店”等伪具体名称。
+- 酒店推荐理由必须基于 Verified evidence context 中的 hotel MCP 候选、Baidu nearby POI context 和 RAG lodging context。优先解释“为什么这家适合本次行程”，而不是复述“查价成功”。
+- 每条酒店理由至少引用一个具体酒店事实，例如地址、价格、房型、取消信息或酒店搜索返回的片区；如果 Baidu nearby POI 或 RAG lodging context 可用，再引用一个周边 POI、商圈、地铁、景点关系或目的地住宿经验。
+- 不要套用固定句式；禁止把每家酒店都写成“适合作为住宿落点”“便于提前评估打车、地铁或步行距离”“适合用来和同片区酒店比较预算与性价比”。
+- 没有百度或 RAG 酒店相关证据时，可以只依据 hotel MCP 的地址、价格、房态和取消信息给出保守理由，但不要暗示已经核验周边交通或景点距离。
 - 没有可核验酒店时，返回诚实的非实时住宿建议，realtime_verified=false。
 
 # 景点要求
@@ -302,6 +306,10 @@ async def load_12306_mcp_tools_async(
         return await _load_mcp_tools_with_timeout(
             _load_12306_mcp_tools, mcp_url, deadline=deadline
         )
+    except ExceptionGroup as exc:
+        if _is_recoverable_mcp_load_error(exc):
+            return []
+        raise
     except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
 
@@ -322,6 +330,16 @@ async def _load_mcp_tools_with_timeout(
         if deadline is not None:
             deadline.require_remaining("MCP tool loading")
         raise
+
+
+def _is_recoverable_mcp_load_error(error: BaseException) -> bool:
+    if isinstance(error, (TimeoutError, httpx.HTTPError, McpError, OSError)):
+        return True
+    if isinstance(error, BaseExceptionGroup):
+        return bool(error.exceptions) and all(
+            _is_recoverable_mcp_load_error(child) for child in error.exceptions
+        )
+    return False
 
 
 def load_12306_mcp_tools(
@@ -368,6 +386,10 @@ async def load_hotel_mcp_tools_async(
             mcp_url,
             deadline=deadline,
         )
+    except ExceptionGroup as exc:
+        if _is_recoverable_mcp_load_error(exc):
+            return []
+        raise
     except (TimeoutError, httpx.HTTPError, McpError, OSError):
         return []
 

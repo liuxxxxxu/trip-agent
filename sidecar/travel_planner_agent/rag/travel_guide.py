@@ -204,6 +204,15 @@ async def retrieve_guide_context_async(
     )
 
 
+def retrieve_lodging_guide_context(
+    destination_city: str,
+    limit: int = 3,
+    config: ServiceConfig | None = None,
+) -> GuideRetrievalResult:
+    query = f"{destination_city.strip()} \u4f4f\u5bbf \u9152\u5e97 \u5546\u5708 \u4ea4\u901a \u591c\u6e38".strip()
+    return retrieve_guide_context(query, limit=limit, config=config)
+
+
 def search_guide_rows(destination_city: str, limit: int, config: ServiceConfig) -> list[GuideRow]:
     from pymilvus import MilvusClient
 
