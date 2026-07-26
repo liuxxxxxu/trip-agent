@@ -146,8 +146,15 @@ class _McpToolTimeoutProxy(BaseTool):
             else MCP_TOOL_TIMEOUT_SECONDS
         )
         try:
+            ainvoke = getattr(self._tool, "ainvoke", None)
+            if callable(ainvoke):
+                return await asyncio.wait_for(
+                    ainvoke(input, config=config, **kwargs), timeout=timeout
+                )
+            invoke = getattr(self._tool, "invoke")
             return await asyncio.wait_for(
-                self._tool.ainvoke(input, config=config, **kwargs), timeout=timeout
+                asyncio.to_thread(invoke, input, config=config, **kwargs),
+                timeout=timeout,
             )
         except TimeoutError:
             if self._deadline is not None:
@@ -288,6 +295,17 @@ async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
     return await client.get_tools(server_name="12306")
 
 
+async def load_12306_mcp_tools_async(
+    mcp_url: str, *, deadline: GenerationDeadline | None = None
+) -> list[object]:
+    try:
+        return await _load_mcp_tools_with_timeout(
+            _load_12306_mcp_tools, mcp_url, deadline=deadline
+        )
+    except (TimeoutError, httpx.HTTPError, McpError, OSError):
+        return []
+
+
 async def _load_mcp_tools_with_timeout(
     load_tools: Callable[[str], Awaitable[list[object]]],
     mcp_url: str,
@@ -319,14 +337,7 @@ def load_12306_mcp_tools(
             "load_12306_mcp_tools cannot be called from a running event loop."
         )
 
-    try:
-        return asyncio.run(
-            _load_mcp_tools_with_timeout(
-                _load_12306_mcp_tools, mcp_url, deadline=deadline
-            )
-        )
-    except (TimeoutError, httpx.HTTPError, McpError, OSError):
-        return []
+    return asyncio.run(load_12306_mcp_tools_async(mcp_url, deadline=deadline))
 
 
 async def _load_hotel_mcp_tools(mcp_url: str, mcp_key: str | None = None) -> list[object]:
@@ -338,6 +349,27 @@ async def _load_hotel_mcp_tools(mcp_url: str, mcp_key: str | None = None) -> lis
         tool_name_prefix=True,
     )
     return await client.get_tools(server_name="hotel")
+
+
+async def load_hotel_mcp_tools_async(
+    mcp_url: str,
+    *,
+    mcp_key: str | None = None,
+    deadline: GenerationDeadline | None = None,
+) -> list[object]:
+    try:
+        load_tools = (
+            (lambda url: _load_hotel_mcp_tools(url, mcp_key=mcp_key))
+            if mcp_key
+            else _load_hotel_mcp_tools
+        )
+        return await _load_mcp_tools_with_timeout(
+            load_tools,
+            mcp_url,
+            deadline=deadline,
+        )
+    except (TimeoutError, httpx.HTTPError, McpError, OSError):
+        return []
 
 
 def load_hotel_mcp_tools(
@@ -356,47 +388,24 @@ def load_hotel_mcp_tools(
             "load_hotel_mcp_tools cannot be called from a running event loop."
         )
 
-    try:
-        load_tools = (
-            (lambda url: _load_hotel_mcp_tools(url, mcp_key=mcp_key))
-            if mcp_key
-            else _load_hotel_mcp_tools
+    return asyncio.run(
+        load_hotel_mcp_tools_async(
+            mcp_url,
+            mcp_key=mcp_key,
+            deadline=deadline,
         )
-        return asyncio.run(
-            _load_mcp_tools_with_timeout(
-                load_tools,
-                mcp_url,
-                deadline=deadline,
-            )
-        )
-    except (TimeoutError, httpx.HTTPError, McpError, OSError):
-        return []
+    )
 
 
-def create_travel_butler_agent(
-    config: ServiceConfig | None = None,
+def _create_travel_butler_agent_from_tools(
+    loaded_config: ServiceConfig,
+    loaded_12306_tools: list[object],
+    loaded_hotel_tools: list[object],
     progress: Callable[[str, str], None] | None = None,
     *,
     deadline: GenerationDeadline | None = None,
 ):
-    if deadline is not None:
-        deadline.require_remaining("agent factory")
-    loaded_config = config or load_service_config()
     model = build_chat_model(loaded_config)
-    loaded_12306_tools = (
-        load_12306_mcp_tools(loaded_config.mcp_12306_url, deadline=deadline)
-        if deadline is not None
-        else load_12306_mcp_tools(loaded_config.mcp_12306_url)
-    )
-    loaded_hotel_tools = (
-        load_hotel_mcp_tools(
-            loaded_config.mcp_hotel_url,
-            mcp_key=loaded_config.mcp_hotel_key,
-            deadline=deadline,
-        )
-        if loaded_config.mcp_hotel_url
-        else []
-    )
     mcp_tools = _with_mcp_invocation_timeouts(
         loaded_12306_tools,
         deadline=deadline,
@@ -451,3 +460,66 @@ def create_travel_butler_agent(
         ),
     )
     return agent
+
+
+async def create_travel_butler_agent_async(
+    config: ServiceConfig | None = None,
+    progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
+):
+    if deadline is not None:
+        deadline.require_remaining("agent factory")
+    loaded_config = config or load_service_config()
+    loaded_12306_tools = await load_12306_mcp_tools_async(
+        loaded_config.mcp_12306_url,
+        deadline=deadline,
+    )
+    loaded_hotel_tools = (
+        await load_hotel_mcp_tools_async(
+            loaded_config.mcp_hotel_url,
+            mcp_key=loaded_config.mcp_hotel_key,
+            deadline=deadline,
+        )
+        if loaded_config.mcp_hotel_url
+        else []
+    )
+    return _create_travel_butler_agent_from_tools(
+        loaded_config,
+        loaded_12306_tools,
+        loaded_hotel_tools,
+        progress=progress,
+        deadline=deadline,
+    )
+
+
+def create_travel_butler_agent(
+    config: ServiceConfig | None = None,
+    progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
+):
+    if deadline is not None:
+        deadline.require_remaining("agent factory")
+    loaded_config = config or load_service_config()
+    loaded_12306_tools = (
+        load_12306_mcp_tools(loaded_config.mcp_12306_url, deadline=deadline)
+        if deadline is not None
+        else load_12306_mcp_tools(loaded_config.mcp_12306_url)
+    )
+    loaded_hotel_tools = (
+        load_hotel_mcp_tools(
+            loaded_config.mcp_hotel_url,
+            mcp_key=loaded_config.mcp_hotel_key,
+            deadline=deadline,
+        )
+        if loaded_config.mcp_hotel_url
+        else []
+    )
+    return _create_travel_butler_agent_from_tools(
+        loaded_config,
+        loaded_12306_tools,
+        loaded_hotel_tools,
+        progress=progress,
+        deadline=deadline,
+    )

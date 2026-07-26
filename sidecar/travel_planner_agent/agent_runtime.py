@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import queue
 import re
@@ -11,7 +12,10 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from travel_planner_agent.schemas import PlanReport, PlanRequest
-from travel_planner_agent.deadline import GenerationDeadline
+from travel_planner_agent.deadline import (
+    GenerationDeadline,
+    GenerationDeadlineExceededError,
+)
 from travel_planner_agent.tools.accommodation import (
     downgrade_to_accommodation_guidance,
     is_generic_accommodation_name,
@@ -28,6 +32,10 @@ AGENT_INVOCATION_TIMEOUT_SECONDS = 600
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
+
+
+class _AgentInvocationTimeoutError(TimeoutError):
+    pass
 
 
 def mark_live_transport_required(agent: object, required: bool) -> None:
@@ -120,13 +128,56 @@ def extract_plan_report(agent_output: object) -> PlanReport:
     if isinstance(agent_output, dict):
         for message in reversed(agent_output.get("messages", [])):
             content = _message_value(message, "content")
-            if not isinstance(content, str) or not content.strip():
-                continue
-            try:
-                return PlanReport.model_validate_json(_extract_json_content(content))
-            except (json.JSONDecodeError, ValidationError, ValueError):
-                continue
+            if report := _plan_report_from_content(content):
+                return report
     return PlanReport.model_validate(agent_output)
+
+
+def _plan_report_from_content(content: object) -> PlanReport | None:
+    for candidate in _content_candidates(content):
+        if report := _try_validate_plan_report(candidate):
+            return report
+        if isinstance(candidate, str):
+            try:
+                parsed = json.loads(_extract_json_content(candidate))
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if report := _try_validate_plan_report(parsed):
+                return report
+    return None
+
+
+def _content_candidates(content: object) -> list[object]:
+    if isinstance(content, str):
+        return [content] if content.strip() else []
+    if isinstance(content, dict):
+        candidates: list[object] = [content]
+        text = content.get("text")
+        if isinstance(text, str) and text.strip():
+            candidates.append(text)
+        return candidates
+    if isinstance(content, list):
+        candidates = []
+        for item in content:
+            candidates.extend(_content_candidates(item))
+        return candidates
+    return []
+
+
+def _try_validate_plan_report(candidate: object) -> PlanReport | None:
+    if isinstance(candidate, PlanReport):
+        return candidate
+    if isinstance(candidate, dict):
+        for key in ("report", "plan", "plan_report", "structured_response"):
+            nested = candidate.get(key)
+            if nested is not None:
+                if report := _try_validate_plan_report(nested):
+                    return report
+        try:
+            return PlanReport.model_validate(candidate)
+        except (ValidationError, ValueError):
+            return None
+    return None
 
 
 def _extract_json_content(content: str) -> str:
@@ -1097,12 +1148,55 @@ def validate_required_evidence(
         )
 
 
-def _invoke_agent(
+async def _invoke_agent_async(
     agent,
     message: str,
     thread_id: str,
     phase: str,
     deadline: GenerationDeadline | None = None,
+) -> object:
+    try:
+        timeout = (
+            deadline.capped_timeout(AGENT_INVOCATION_TIMEOUT_SECONDS, f"agent {phase}")
+            if deadline is not None
+            else AGENT_INVOCATION_TIMEOUT_SECONDS
+        )
+        if hasattr(agent, "ainvoke") and callable(agent.ainvoke):
+            try:
+                return await asyncio.wait_for(
+                    agent.ainvoke(
+                        {"messages": [{"role": "user", "content": message}]},
+                        config={"configurable": {"thread_id": thread_id}},
+                    ),
+                    timeout=timeout,
+                )
+            except TimeoutError as error:
+                raise _AgentInvocationTimeoutError from error
+        return _invoke_sync_agent_with_timeout(
+            agent,
+            {"messages": [{"role": "user", "content": message}]},
+            thread_id=thread_id,
+            timeout=timeout,
+        )
+    except _AgentInvocationTimeoutError as error:
+        raise RuntimeError(
+            f"Agent invocation timed out during {phase} after "
+            f"{timeout:g} seconds"
+        ) from error
+    except GenerationDeadlineExceededError as error:
+        raise RuntimeError(
+            f"Agent invocation timed out during {phase} after 0 seconds"
+        ) from error
+    except Exception as error:
+        raise RuntimeError(f"Agent invocation failed during {phase}: {error}") from error
+
+
+def _invoke_sync_agent_with_timeout(
+    agent,
+    payload: dict[str, object],
+    *,
+    thread_id: str,
+    timeout: float,
 ) -> object:
     result_queue: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
 
@@ -1112,32 +1206,34 @@ def _invoke_agent(
                 (
                     True,
                     agent.invoke(
-                        {"messages": [{"role": "user", "content": message}]},
+                        payload,
                         config={"configurable": {"thread_id": thread_id}},
                     ),
                 )
             )
-        except Exception as error:
+        except BaseException as error:
             result_queue.put((False, error))
 
     threading.Thread(target=invoke, daemon=True).start()
-    timeout = (
-        deadline.capped_timeout(AGENT_INVOCATION_TIMEOUT_SECONDS, f"agent {phase}")
-        if deadline is not None
-        else AGENT_INVOCATION_TIMEOUT_SECONDS
-    )
     try:
         succeeded, result = result_queue.get(timeout=timeout)
     except queue.Empty as error:
-        raise RuntimeError(
-            f"Agent invocation timed out during {phase} after "
-            f"{timeout:g} seconds"
-        ) from error
-
+        raise _AgentInvocationTimeoutError from error
     if succeeded:
         return result
+    if isinstance(result, BaseException):
+        raise result
+    raise RuntimeError("Agent invocation failed without an exception")
 
-    raise RuntimeError(f"Agent invocation failed during {phase}: {result}") from result
+
+def _invoke_agent(
+    agent,
+    message: str,
+    thread_id: str,
+    phase: str,
+    deadline: GenerationDeadline | None = None,
+) -> object:
+    return asyncio.run(_invoke_agent_async(agent, message, thread_id, phase, deadline))
 
 
 def _downgrade_accommodations_to_non_realtime_guidance(
@@ -1274,15 +1370,13 @@ def _recommendation_names_from_payload(payload: object) -> set[str]:
     return set()
 
 
-def run_agent_with_repair(
+async def run_agent_with_repair_async(
     agent,
     request: PlanRequest,
     progress: Callable[[str, str], None],
     evidence_context: str = "",
     deadline: GenerationDeadline | None = None,
 ) -> PlanReport:
-    if deadline is not None:
-        deadline.require_remaining("agent runtime")
     tool_name_aliases = getattr(agent, "_tool_name_aliases", {})
     if not isinstance(tool_name_aliases, dict):
         tool_name_aliases = {}
@@ -1290,7 +1384,7 @@ def run_agent_with_repair(
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
     progress("agent_generation", "Gathering evidence and generating structured report.")
-    first_output = _invoke_agent(
+    first_output = await _invoke_agent_async(
         agent, message, thread_id, "first_generation", deadline=deadline
     )
 
@@ -1326,9 +1420,12 @@ def run_agent_with_repair(
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
-            "Return a complete PlanReport."
+            "Return only one valid JSON object for PlanReport. Do not include markdown, "
+            "tool calls, commentary, or extra wrapper fields. The JSON object must include "
+            "these top-level keys exactly: overview, transport, weather, accommodations, "
+            "attractions, daily_itinerary, budget_estimate, practical_reminders."
         )
-        repaired_output = _invoke_agent(
+        repaired_output = await _invoke_agent_async(
             agent,
             repair_message,
             thread_id,
@@ -1382,3 +1479,21 @@ def run_agent_with_repair(
                 tool_name_aliases=tool_name_aliases,
             )
             return report
+
+
+def run_agent_with_repair(
+    agent,
+    request: PlanRequest,
+    progress: Callable[[str, str], None],
+    evidence_context: str = "",
+    deadline: GenerationDeadline | None = None,
+) -> PlanReport:
+    return asyncio.run(
+        run_agent_with_repair_async(
+            agent,
+            request,
+            progress,
+            evidence_context=evidence_context,
+            deadline=deadline,
+        )
+    )

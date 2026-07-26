@@ -247,30 +247,35 @@ async def _fetch_live_transport_options_async(
         )
         if isinstance(getattr(tool, "name", None), str)
     }
-    outbound = await _fetch_direction(
-        tools,
-        direction="outbound",
-        from_city=request.departure_city,
-        to_city=request.destination_city,
-        travel_date=request.departure_date.isoformat(),
-        window_start=request.outbound_departure_time_start,
-        window_end=request.outbound_departure_time_end,
-        deadline=deadline,
+    outbound_task = asyncio.create_task(
+        _fetch_direction(
+            tools,
+            direction="outbound",
+            from_city=request.departure_city,
+            to_city=request.destination_city,
+            travel_date=request.departure_date.isoformat(),
+            window_start=request.outbound_departure_time_start,
+            window_end=request.outbound_departure_time_end,
+            deadline=deadline,
+        )
     )
-    returning = await _fetch_direction(
-        tools,
-        direction="return",
-        from_city=request.destination_city,
-        to_city=request.departure_city,
-        travel_date=request.return_date.isoformat(),
-        window_start=request.return_departure_time_start,
-        window_end=request.return_departure_time_end,
-        deadline=deadline,
+    returning_task = asyncio.create_task(
+        _fetch_direction(
+            tools,
+            direction="return",
+            from_city=request.destination_city,
+            to_city=request.departure_city,
+            travel_date=request.return_date.isoformat(),
+            window_start=request.return_departure_time_start,
+            window_end=request.return_departure_time_end,
+            deadline=deadline,
+        )
     )
+    outbound, returning = await asyncio.gather(outbound_task, returning_task)
     return outbound + returning
 
 
-def fetch_live_transport_options(
+async def fetch_live_transport_options_async(
     request: PlanRequest,
     config: ServiceConfig,
     progress: Callable[[str, str], None] | None = None,
@@ -280,8 +285,10 @@ def fetch_live_transport_options(
     if progress is not None:
         progress("transport", "Querying live 12306 ticket and fare candidates.")
     try:
-        return asyncio.run(
-            _fetch_live_transport_options_async(request, config, deadline=deadline)
+        return await _fetch_live_transport_options_async(
+            request,
+            config,
+            deadline=deadline,
         )
     except GenerationDeadlineExceededError:
         raise
@@ -295,6 +302,23 @@ def fetch_live_transport_options(
         if progress is not None:
             progress("transport", f"Live 12306 transport query unavailable: {exc}")
         return []
+
+
+def fetch_live_transport_options(
+    request: PlanRequest,
+    config: ServiceConfig,
+    progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
+) -> list[TransportOption]:
+    return asyncio.run(
+        fetch_live_transport_options_async(
+            request,
+            config,
+            progress=progress,
+            deadline=deadline,
+        )
+    )
 
 
 def format_transport_evidence_context(options: list[TransportOption]) -> str:

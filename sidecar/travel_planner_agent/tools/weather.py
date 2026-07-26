@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import date, timedelta
 
 import requests
-from langchain_core.tools import tool
+from langchain_core.tools import StructuredTool
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 from travel_planner_agent.schemas import WeatherSection
@@ -136,6 +137,24 @@ def fetch_hefeng_forecast(
     return _parse_daily_forecasts(daily_items)
 
 
+async def fetch_hefeng_forecast_async(
+    destination_city: str,
+    config: ServiceConfig,
+    *,
+    departure_date: date | None = None,
+    return_date: date | None = None,
+    today: date | None = None,
+) -> list[dict[str, str]]:
+    return await asyncio.to_thread(
+        fetch_hefeng_forecast,
+        destination_city,
+        config,
+        departure_date=departure_date,
+        return_date=return_date,
+        today=today,
+    )
+
+
 def _forecast_days_for_trip(
     departure_date: date | None,
     return_date: date | None,
@@ -224,8 +243,7 @@ def _parse_daily_forecasts(daily_items: list[dict[str, object]]) -> list[dict[st
     return forecasts
 
 
-@tool
-def get_weather_context(
+def _get_weather_context(
     destination_city: str,
     departure_date: date,
     return_date: date,
@@ -248,3 +266,36 @@ def get_weather_context(
             _forecast_days_for_trip(departure_date, return_date, current_day) is None
         ),
     )
+
+
+async def _aget_weather_context(
+    destination_city: str,
+    departure_date: date,
+    return_date: date,
+) -> WeatherSection:
+    """Return normalized weather context for a destination and travel window."""
+    current_day = date.today()
+    forecast_days = await fetch_hefeng_forecast_async(
+        destination_city,
+        load_service_config(),
+        departure_date=departure_date,
+        return_date=return_date,
+    )
+    return build_weather_section(
+        destination_city=destination_city,
+        departure_date=departure_date,
+        return_date=return_date,
+        forecast_days=forecast_days,
+        today=current_day,
+        forecast_window_exceeded=(
+            _forecast_days_for_trip(departure_date, return_date, current_day) is None
+        ),
+    )
+
+
+get_weather_context = StructuredTool.from_function(
+    func=_get_weather_context,
+    coroutine=_aget_weather_context,
+    name="get_weather_context",
+    description="Return normalized weather context for a destination and travel window.",
+)

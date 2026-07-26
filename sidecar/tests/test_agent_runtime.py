@@ -126,6 +126,36 @@ def test_extract_plan_report_accepts_fenced_json_ai_message_content():
     assert extract_plan_report({"messages": [FakeAIMessage()]}) == report
 
 
+def test_extract_plan_report_accepts_text_block_message_content():
+    report = sample_report()
+    output = {
+        "messages": [
+            {
+                "content": [
+                    {"type": "text", "text": f"```json\n{report.model_dump_json()}\n```"}
+                ]
+            }
+        ]
+    }
+
+    assert extract_plan_report(output) == report
+
+
+def test_extract_plan_report_accepts_wrapped_report_json_message_content():
+    report = sample_report()
+    output = {
+        "messages": [
+            {
+                "content": {
+                    "report": report.model_dump(mode="json"),
+                }
+            }
+        ]
+    }
+
+    assert extract_plan_report(output) == report
+
+
 def test_validate_required_evidence_accepts_required_tool_calls():
     output = {
         "messages": [

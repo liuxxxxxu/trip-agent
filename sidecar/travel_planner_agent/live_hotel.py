@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import json
-import queue
-import threading
+import asyncio
 from collections.abc import Callable
-from typing import cast
 
 from travel_planner_agent.agent_factory import (
     _with_mcp_invocation_timeout,
     load_hotel_mcp_tools,
+    load_hotel_mcp_tools_async,
 )
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.deadline import GenerationDeadline
@@ -26,43 +25,77 @@ def fetch_live_hotel_options(
     *,
     deadline: GenerationDeadline | None = None,
 ) -> list[AccommodationOption]:
+    return asyncio.run(
+        fetch_live_hotel_options_async(
+            request,
+            config,
+            progress=progress,
+            deadline=deadline,
+        )
+    )
+
+
+async def fetch_live_hotel_options_async(
+    request: PlanRequest,
+    config: ServiceConfig,
+    progress: Callable[[str, str], None] | None = None,
+    *,
+    deadline: GenerationDeadline | None = None,
+) -> list[AccommodationOption]:
     if not getattr(config, "mcp_hotel_url", None):
         return []
     if progress is not None:
         progress("hotel", "Querying live hotel candidates.")
 
-    result_queue: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
+    tools = {
+        getattr(tool, "name", ""): _with_mcp_invocation_timeout(tool, deadline=deadline)
+        for tool in await load_hotel_mcp_tools_async(
+            config.mcp_hotel_url,
+            mcp_key=config.mcp_hotel_key,
+            deadline=deadline,
+        )
+    }
+    search_tool = tools.get("hotel_searchHotels")
+    if search_tool is None:
+        return []
 
-    def invoke() -> None:
+    stay_nights = max(1, (request.return_date - request.departure_date).days)
+    common_payload = _hotel_common_payload(request, stay_nights)
+    collected_options: list[AccommodationOption] = []
+    search_places = _hotel_search_places(request)
+    search_tasks = [
+        asyncio.create_task(
+            _invoke_hotel_search_tool_async(
+                search_tool,
+                {
+                    **common_payload,
+                    "place": place,
+                    "placeType": place_type,
+                }
+            )
+        )
+        for place, place_type in search_places
+    ]
+    for (place, _), task in zip(search_places, search_tasks, strict=False):
         try:
-            result_queue.put((True, _fetch_live_hotel_options(request, config, deadline)))
-        except Exception as error:
-            result_queue.put((False, error))
-
-    threading.Thread(target=invoke, daemon=True).start()
-    timeout = (
-        deadline.capped_timeout(HOTEL_FETCH_TIMEOUT_SECONDS, "hotel fetch")
-        if deadline is not None
-        else HOTEL_FETCH_TIMEOUT_SECONDS
-    )
-    try:
-        succeeded, result = result_queue.get(timeout=timeout)
-    except queue.Empty:
-        if progress is not None:
-            progress("hotel", "Live hotel query timed out; continuing without hotel fallback.")
-        return []
-    if not succeeded:
-        if progress is not None:
-            progress("hotel", f"Live hotel query unavailable: {result}")
-        return []
-    return cast(list[AccommodationOption], result)
+            payload = await task
+        except Exception:
+            continue
+        collected_options.extend(
+            _accommodations_from_hotel_payload(payload, search_place=place)
+        )
+    return _rank_live_hotel_options(collected_options, request)
 
 
 def _fetch_live_hotel_options(
     request: PlanRequest,
     config: ServiceConfig,
-    deadline: GenerationDeadline | None,
+    *,
+    deadline: GenerationDeadline | None = None,
 ) -> list[AccommodationOption]:
+    if not getattr(config, "mcp_hotel_url", None):
+        return []
+
     tools = {
         getattr(tool, "name", ""): _with_mcp_invocation_timeout(tool, deadline=deadline)
         for tool in load_hotel_mcp_tools(
@@ -76,19 +109,9 @@ def _fetch_live_hotel_options(
         return []
 
     stay_nights = max(1, (request.return_date - request.departure_date).days)
-    common_payload = {
-        "originQuery": f"{request.destination_city}\u4f4f\u5bbf {request.freeform_requirements}".strip(),
-        "countryCode": "CN",
-        "size": HOTEL_RECOMMENDATION_LIMIT,
-        "checkInParam": {
-            "checkInDate": request.departure_date.isoformat(),
-            "stayNights": stay_nights,
-            "adultCount": 2,
-        },
-    }
+    common_payload = _hotel_common_payload(request, stay_nights)
     collected_options: list[AccommodationOption] = []
-    search_places = _hotel_search_places(request)
-    for place, place_type in search_places:
+    for place, place_type in _hotel_search_places(request):
         try:
             payload = search_tool.invoke(
                 {
@@ -103,6 +126,31 @@ def _fetch_live_hotel_options(
             _accommodations_from_hotel_payload(payload, search_place=place)
         )
     return _rank_live_hotel_options(collected_options, request)
+
+
+async def _invoke_hotel_search_tool_async(
+    search_tool: object,
+    payload: dict[str, object],
+) -> object:
+    ainvoke = getattr(search_tool, "ainvoke", None)
+    if callable(ainvoke):
+        return await ainvoke(payload)
+    return await asyncio.to_thread(search_tool.invoke, payload)
+
+
+def _hotel_common_payload(
+    request: PlanRequest, stay_nights: int
+) -> dict[str, object]:
+    return {
+        "originQuery": f"{request.destination_city}\u4f4f\u5bbf {request.freeform_requirements}".strip(),
+        "countryCode": "CN",
+        "size": HOTEL_RECOMMENDATION_LIMIT,
+        "checkInParam": {
+            "checkInDate": request.departure_date.isoformat(),
+            "stayNights": stay_nights,
+            "adultCount": 2,
+        },
+    }
 
 
 def _hotel_search_places(request: PlanRequest) -> list[tuple[str, str]]:

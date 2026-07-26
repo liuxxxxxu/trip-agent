@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 import time
@@ -8,7 +9,7 @@ from typing import Literal
 import requests
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_core.tools import tool
+from langchain_core.tools import StructuredTool
 from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 
@@ -190,6 +191,19 @@ def retrieve_guide_context(
     )
 
 
+async def retrieve_guide_context_async(
+    destination_city: str,
+    limit: int = 5,
+    config: ServiceConfig | None = None,
+) -> GuideRetrievalResult:
+    return await asyncio.to_thread(
+        retrieve_guide_context,
+        destination_city,
+        limit,
+        config,
+    )
+
+
 def search_guide_rows(destination_city: str, limit: int, config: ServiceConfig) -> list[GuideRow]:
     from pymilvus import MilvusClient
 
@@ -225,10 +239,26 @@ def search_guide_rows(destination_city: str, limit: int, config: ServiceConfig) 
     return rows
 
 
-@tool
-def retrieve_travel_guide_context(destination_city: str, limit: int = 5) -> GuideRetrievalResult:
+def _retrieve_travel_guide_context(
+    destination_city: str, limit: int = 5
+) -> GuideRetrievalResult:
     """Retrieve prepared travel-guide snippets from Milvus for a destination."""
     return retrieve_guide_context(destination_city, limit=limit)
+
+
+async def _aretrieve_travel_guide_context(
+    destination_city: str, limit: int = 5
+) -> GuideRetrievalResult:
+    """Retrieve prepared travel-guide snippets from Milvus for a destination."""
+    return await retrieve_guide_context_async(destination_city, limit=limit)
+
+
+retrieve_travel_guide_context = StructuredTool.from_function(
+    func=_retrieve_travel_guide_context,
+    coroutine=_aretrieve_travel_guide_context,
+    name="retrieve_travel_guide_context",
+    description="Retrieve prepared travel-guide snippets from Milvus for a destination.",
+)
 
 
 def guide_row_to_document(row: GuideRow, source_metadata: dict[str, str]) -> Document:

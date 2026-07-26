@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 import requests
-from langchain_core.tools import tool
+from langchain_core.tools import StructuredTool
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 from travel_planner_agent.schemas import Recommendation
@@ -219,8 +220,20 @@ def fetch_baidu_attractions(
     return recommendations or build_area_level_attractions(destination_city, preference_tags)
 
 
-@tool
-def search_baidu_places(destination_city: str, preference_tags: list[str]) -> str:
+async def fetch_baidu_attractions_async(
+    destination_city: str,
+    preference_tags: list[str],
+    config: ServiceConfig,
+) -> list[Recommendation]:
+    return await asyncio.to_thread(
+        fetch_baidu_attractions,
+        destination_city,
+        preference_tags,
+        config,
+    )
+
+
+def _search_baidu_places(destination_city: str, preference_tags: list[str]) -> str:
     """Return normalized attraction recommendations for a destination."""
     recommendations = fetch_baidu_attractions(
         destination_city, preference_tags, load_service_config()
@@ -229,3 +242,22 @@ def search_baidu_places(destination_city: str, preference_tags: list[str]) -> st
         [recommendation.model_dump() for recommendation in recommendations],
         ensure_ascii=False,
     )
+
+
+async def _asearch_baidu_places(destination_city: str, preference_tags: list[str]) -> str:
+    """Return normalized attraction recommendations for a destination."""
+    recommendations = await fetch_baidu_attractions_async(
+        destination_city, preference_tags, load_service_config()
+    )
+    return json.dumps(
+        [recommendation.model_dump() for recommendation in recommendations],
+        ensure_ascii=False,
+    )
+
+
+search_baidu_places = StructuredTool.from_function(
+    func=_search_baidu_places,
+    coroutine=_asearch_baidu_places,
+    name="search_baidu_places",
+    description="Return normalized attraction recommendations for a destination.",
+)
