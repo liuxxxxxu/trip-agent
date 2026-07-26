@@ -157,6 +157,37 @@ def test_requests_embedding_batches_documents(monkeypatch):
     assert captured["json"] == {"model": "text-embedding-3-small", "input": ["lake transit", "night market"]}
 
 
+def test_requests_embedding_retries_transient_stream_failures(monkeypatch):
+    calls = {"count": 0}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [{"embedding": [0.1, 0.2]}]}
+
+    def fake_post(url, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise travel_guide.requests.exceptions.ChunkedEncodingError("incomplete read")
+        return FakeResponse()
+
+    monkeypatch.setattr("travel_planner_agent.rag.travel_guide.requests.post", fake_post)
+    monkeypatch.setattr("travel_planner_agent.rag.travel_guide.time.sleep", lambda seconds: None)
+
+    embedding = travel_guide.RequestsEmbedding(
+        ServiceConfig(
+            embedding_base_url="https://embedding.example/v1",
+            embedding_model="text-embedding-3-small",
+            embed_dimension=2,
+        )
+    )
+
+    assert embedding.embed_query("lake transit") == [0.1, 0.2]
+    assert calls["count"] == 2
+
+
 def test_retrieve_travel_guide_context_labels_vector_store_failures_unavailable(monkeypatch):
     def failing_search(destination_city, limit, config):
         raise RuntimeError("Milvus unavailable")

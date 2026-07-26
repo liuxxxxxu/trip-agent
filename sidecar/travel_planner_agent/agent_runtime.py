@@ -117,7 +117,22 @@ def extract_plan_report(agent_output: object) -> PlanReport:
         return agent_output
     if isinstance(agent_output, dict) and "structured_response" in agent_output:
         return PlanReport.model_validate(agent_output["structured_response"])
+    if isinstance(agent_output, dict):
+        for message in reversed(agent_output.get("messages", [])):
+            content = _message_value(message, "content")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            try:
+                return PlanReport.model_validate_json(_extract_json_content(content))
+            except (json.JSONDecodeError, ValidationError, ValueError):
+                continue
     return PlanReport.model_validate(agent_output)
+
+
+def _extract_json_content(content: str) -> str:
+    stripped = content.strip()
+    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", stripped, flags=re.DOTALL | re.IGNORECASE)
+    return fenced.group(1).strip() if fenced else stripped
 
 
 def _tool_call_names(tool_calls: object) -> set[str]:

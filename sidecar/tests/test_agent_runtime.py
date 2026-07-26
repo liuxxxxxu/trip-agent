@@ -116,6 +116,15 @@ def test_extract_plan_report_accepts_langchain_structured_response():
     assert extract_plan_report({"structured_response": report.model_dump()}) == report
 
 
+def test_extract_plan_report_accepts_fenced_json_ai_message_content():
+    report = sample_report()
+
+    class FakeAIMessage:
+        content = f"```json\n{report.model_dump_json()}\n```"
+
+    assert extract_plan_report({"messages": [FakeAIMessage()]}) == report
+
+
 def test_validate_required_evidence_accepts_required_tool_calls():
     output = {
         "messages": [

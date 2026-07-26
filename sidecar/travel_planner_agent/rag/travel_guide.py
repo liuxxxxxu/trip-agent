@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import time
 from typing import Literal
 
 import requests
@@ -16,7 +17,8 @@ from travel_planner_agent.config import ServiceConfig, load_service_config, spli
 COLLECTION_NAME = "travel_guide"
 INDEX_SCHEMA_VERSION = "1"
 METADATA_MARKER = "__travel_guide_index_metadata__"
-EMBEDDING_BATCH_SIZE = 128
+EMBEDDING_BATCH_SIZE = 16
+EMBEDDING_REQUEST_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -86,12 +88,23 @@ class RequestsEmbedding(Embeddings):
         if api_key:
             headers = {"Authorization": f"Bearer {api_key}"}
         _, embedding_model = split_provider_model(self.config.embedding_model)
-        response = requests.post(
-            _embedding_url(base_url),
-            json={"model": embedding_model, "input": input_value},
-            headers=headers,
-            timeout=20,
-        )
+        for attempt in range(1, EMBEDDING_REQUEST_ATTEMPTS + 1):
+            try:
+                response = requests.post(
+                    _embedding_url(base_url),
+                    json={"model": embedding_model, "input": input_value},
+                    headers=headers,
+                    timeout=20,
+                )
+                break
+            except (
+                requests.exceptions.ChunkedEncodingError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+            ):
+                if attempt == EMBEDDING_REQUEST_ATTEMPTS:
+                    raise
+                time.sleep(attempt)
         response.raise_for_status()
         payload = response.json()
         embeddings = _extract_embeddings(payload)
