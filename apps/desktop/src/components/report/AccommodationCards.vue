@@ -48,7 +48,7 @@ const visibleAccommodations = computed(() =>
         <p class="card-kicker">住宿推荐</p>
         <h3>{{ item.name }}</h3>
         <p v-if="item.location_note">{{ item.location_note }}</p>
-        <p class="card-reason">{{ item.reason }}</p>
+        <p class="card-reason"><strong>推荐理由：</strong>{{ item.reason }}</p>
       </article>
       <p v-if="visibleAccommodations.length === 0" data-testid="hotel-empty-state">
         暂未获得可核验酒店

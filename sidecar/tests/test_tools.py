@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import json
 
 from travel_planner_agent.tools import travel_butler_tools
 from travel_planner_agent.tools.accommodation import (
@@ -476,7 +477,14 @@ def test_maps_tool_wrapper_delegates_and_returns_recommendations(monkeypatch):
     assert called["destination_city"] == "Hangzhou"
     assert called["preference_tags"] == ["views"]
     assert isinstance(called["config"], ServiceConfig)
-    assert recommendations == [Recommendation(name="West Lake", reason="normalized")]
+    assert json.loads(recommendations) == [
+        {
+            "name": "West Lake",
+            "reason": "normalized",
+            "location_note": "",
+            "realtime_verified": False,
+        }
+    ]
 
 
 

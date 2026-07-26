@@ -37,9 +37,16 @@ class ServiceConfig:
     milvus_uri: str = DEFAULT_MILVUS_URI
     mcp_12306_url: str = DEFAULT_MCP_12306_URL
     mcp_hotel_url: str | None = None
+    mcp_hotel_key: str | None = None
 
     def __post_init__(self) -> None:
-        for field_name in ("hefeng_key", "baidu_ak", "llm_api_key", "embedding_api_key"):
+        for field_name in (
+            "hefeng_key",
+            "baidu_ak",
+            "llm_api_key",
+            "embedding_api_key",
+            "mcp_hotel_key",
+        ):
             object.__setattr__(self, field_name, _secret(getattr(self, field_name)))
 
     def as_dict(self) -> dict[str, str | int | None]:
@@ -58,6 +65,7 @@ class ServiceConfig:
             "milvus_uri": self.milvus_uri,
             "mcp_12306_url": self.mcp_12306_url,
             "mcp_hotel_url": self.mcp_hotel_url,
+            "mcp_hotel_key": "***" if self.mcp_hotel_key else None,
         }
 
 
@@ -122,6 +130,7 @@ def load_service_config(path: Path | None = None) -> ServiceConfig:
         milvus_uri=config_value("MILVUS_URI", "milvus_uri") or DEFAULT_MILVUS_URI,
         mcp_12306_url=config_value("MCP_12306_URL", "mcp_12306_url") or DEFAULT_MCP_12306_URL,
         mcp_hotel_url=config_value("MCP_HOTEL_URL", "mcp_hotel_url"),
+        mcp_hotel_key=_secret(config_value("MCP_HOTEL_KEY", "mcp_hotel_key")),
     )
 
 

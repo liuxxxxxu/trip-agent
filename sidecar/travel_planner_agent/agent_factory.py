@@ -4,6 +4,7 @@ import asyncio
 import queue
 import threading
 from collections.abc import Awaitable, Callable
+import re
 
 import httpx
 from langchain.agents import create_agent
@@ -65,6 +66,42 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 
 MCP_LOAD_TIMEOUT_SECONDS = 8
 MCP_TOOL_TIMEOUT_SECONDS = 20
+_VALID_TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_HOTEL_PLACE_TYPE_ALIASES = {
+    "城市": "city",
+    "机场": "airport",
+    "景点": "attraction",
+    "火车站": "train_station",
+    "地铁站": "metro_station",
+    "酒店": "hotel",
+    "区/县": "district",
+    "详细地址": "address",
+}
+_HOTEL_PLACE_ALIASES = {
+    "杭州": "Hangzhou",
+    "杭州市": "Hangzhou",
+    "杭州东站": "Hangzhou East Railway Station",
+    "杭州火车东站": "Hangzhou East Railway Station",
+}
+
+
+def _sanitize_tool_name_for_model(name: str) -> str:
+    if _VALID_TOOL_NAME_RE.match(name):
+        return name
+    return f"tool_{name}"
+
+
+def _normalize_hotel_tool_payload(tool_name: str, payload: object) -> object:
+    if tool_name != "hotel_searchHotels" or not isinstance(payload, dict):
+        return payload
+    normalized = dict(payload)
+    place_type = normalized.get("placeType")
+    if isinstance(place_type, str):
+        normalized["placeType"] = _HOTEL_PLACE_TYPE_ALIASES.get(place_type, place_type)
+    place = normalized.get("place")
+    if isinstance(place, str):
+        normalized["place"] = _HOTEL_PLACE_ALIASES.get(place, place)
+    return normalized
 
 
 class _McpToolTimeoutProxy(BaseTool):
@@ -72,15 +109,24 @@ class _McpToolTimeoutProxy(BaseTool):
 
     _tool: object = PrivateAttr()
     _deadline: GenerationDeadline | None = PrivateAttr(default=None)
+    _original_name: str = PrivateAttr()
 
-    def __init__(self, tool: object, deadline: GenerationDeadline | None = None):
+    def __init__(
+        self,
+        tool: object,
+        deadline: GenerationDeadline | None = None,
+        *,
+        tool_name: str | None = None,
+    ):
+        original_name = getattr(tool, "name")
         super().__init__(
-            name=getattr(tool, "name"),
+            name=tool_name or _sanitize_tool_name_for_model(original_name),
             description=getattr(tool, "description", ""),
             args_schema=getattr(tool, "args_schema", None),
         )
         self._tool = tool
         self._deadline = deadline
+        self._original_name = original_name
 
     def __getattr__(self, name: str) -> object:
         try:
@@ -91,6 +137,7 @@ class _McpToolTimeoutProxy(BaseTool):
     async def ainvoke(
         self, input: object, config: object | None = None, **kwargs: object
     ) -> object:
+        input = _normalize_hotel_tool_payload(self.name, input)
         timeout = (
             self._deadline.capped_timeout(
                 MCP_TOOL_TIMEOUT_SECONDS, "agent MCP tool invocation"
@@ -115,6 +162,7 @@ class _McpToolTimeoutProxy(BaseTool):
     ) -> object:
         """Adapt LangChain's positional/keyword tool call convention to MCP input."""
         payload = args[0] if len(args) == 1 and not kwargs else kwargs
+        payload = _normalize_hotel_tool_payload(self.name, payload)
         invoke = getattr(self._tool, "invoke", None)
         if callable(invoke):
             try:
@@ -170,7 +218,8 @@ class _McpToolTimeoutProxy(BaseTool):
 
 
 def _with_mcp_invocation_timeout(
-    tool: object, deadline: GenerationDeadline | None = None
+    tool: object,
+    deadline: GenerationDeadline | None = None,
 ) -> _McpToolTimeoutProxy:
     return _McpToolTimeoutProxy(tool, deadline=deadline)
 
@@ -179,6 +228,28 @@ def _with_mcp_invocation_timeouts(
     tools: list[object], deadline: GenerationDeadline | None = None
 ) -> list[object]:
     return [_with_mcp_invocation_timeout(tool, deadline=deadline) for tool in tools]
+
+
+def _agent_tool_aliases(tools: list[object]) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for tool in tools:
+        original_name = getattr(tool, "_original_name", None)
+        current_name = getattr(tool, "name", None)
+        if (
+            isinstance(original_name, str)
+            and isinstance(current_name, str)
+            and original_name != current_name
+        ):
+            aliases[current_name] = original_name
+    return aliases
+
+
+def _tool_source_name(tool: object) -> str | None:
+    original_name = getattr(tool, "_original_name", None)
+    if isinstance(original_name, str) and original_name:
+        return original_name
+    name = getattr(tool, "name", None)
+    return name if isinstance(name, str) and name else None
 
 
 def build_chat_model(config: ServiceConfig):
@@ -200,7 +271,7 @@ def build_chat_model(config: ServiceConfig):
 def build_travel_butler_middleware() -> tuple[object, ...]:
     return (
         ToolCallLimitMiddleware(run_limit=22),
-        ModelCallLimitMiddleware(run_limit=4),
+        ModelCallLimitMiddleware(run_limit=8),
         ToolRetryMiddleware(max_retries=1),
     )
 
@@ -258,16 +329,22 @@ def load_12306_mcp_tools(
         return []
 
 
-async def _load_hotel_mcp_tools(mcp_url: str) -> list[object]:
+async def _load_hotel_mcp_tools(mcp_url: str, mcp_key: str | None = None) -> list[object]:
+    connection: dict[str, object] = {"url": mcp_url, "transport": "http"}
+    if mcp_key:
+        connection["headers"] = {"Authorization": f"Bearer {mcp_key}"}
     client = MultiServerMCPClient(
-        {"hotel": {"url": mcp_url, "transport": "http"}},
+        {"hotel": connection},
         tool_name_prefix=True,
     )
     return await client.get_tools(server_name="hotel")
 
 
 def load_hotel_mcp_tools(
-    mcp_url: str, *, deadline: GenerationDeadline | None = None
+    mcp_url: str,
+    *,
+    mcp_key: str | None = None,
+    deadline: GenerationDeadline | None = None,
 ) -> list[object]:
     """Synchronously load optional hotel tools outside a running event loop."""
     try:
@@ -280,9 +357,16 @@ def load_hotel_mcp_tools(
         )
 
     try:
+        load_tools = (
+            (lambda url: _load_hotel_mcp_tools(url, mcp_key=mcp_key))
+            if mcp_key
+            else _load_hotel_mcp_tools
+        )
         return asyncio.run(
             _load_mcp_tools_with_timeout(
-                _load_hotel_mcp_tools, mcp_url, deadline=deadline
+                load_tools,
+                mcp_url,
+                deadline=deadline,
             )
         )
     except (TimeoutError, httpx.HTTPError, McpError, OSError):
@@ -305,10 +389,10 @@ def create_travel_butler_agent(
         else load_12306_mcp_tools(loaded_config.mcp_12306_url)
     )
     loaded_hotel_tools = (
-        (
-            load_hotel_mcp_tools(loaded_config.mcp_hotel_url, deadline=deadline)
-            if deadline is not None
-            else load_hotel_mcp_tools(loaded_config.mcp_hotel_url)
+        load_hotel_mcp_tools(
+            loaded_config.mcp_hotel_url,
+            mcp_key=loaded_config.mcp_hotel_key,
+            deadline=deadline,
         )
         if loaded_config.mcp_hotel_url
         else []
@@ -322,10 +406,10 @@ def create_travel_butler_agent(
         deadline=deadline,
     )
     requires_live_transport_evidence = any(
-        getattr(tool, "name", None) == "12306_query-tickets" for tool in mcp_tools
+        _tool_source_name(tool) == "12306_query-tickets" for tool in mcp_tools
     )
     requires_live_hotel_evidence = any(
-        getattr(tool, "name", None) in {"hotel_searchHotels", "hotel_getHotelDetail"}
+        _tool_source_name(tool) in {"hotel_searchHotels", "hotel_getHotelDetail"}
         for tool in hotel_mcp_tools
     )
     local_tools = travel_butler_tools(
@@ -344,16 +428,24 @@ def create_travel_butler_agent(
         response_format=PlanReport,
         name="travel_butler_agent",
     )
+    try:
+        setattr(
+            agent,
+            "_tool_name_aliases",
+            {**_agent_tool_aliases(hotel_mcp_tools), **_agent_tool_aliases(mcp_tools)},
+        )
+    except Exception:
+        pass
     mark_live_transport_required(
         agent,
         requires_live_transport_evidence
-        and any(getattr(tool, "name", None) == "12306_query-tickets" for tool in tools),
+        and any(_tool_source_name(tool) == "12306_query-tickets" for tool in tools),
     )
     mark_live_hotel_required(
         agent,
         requires_live_hotel_evidence
         and any(
-            getattr(tool, "name", None)
+            _tool_source_name(tool)
             in {"hotel_searchHotels", "hotel_getHotelDetail"}
             for tool in tools
         ),

@@ -19,3 +19,12 @@ export function needsVerification(
 ): boolean {
   return [...transport, ...accommodations, ...attractions].some((item) => !item.realtime_verified);
 }
+
+export function showsVerificationNotice(
+  transport: TransportOption[],
+  accommodations: AccommodationOption[],
+  attractions: Recommendation[],
+  reminders: string[],
+): boolean {
+  return needsVerification(transport, accommodations, attractions) || reminders.some((reminder) => reminder.trim().length > 0);
+}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import requests
 from langchain_core.tools import tool
 
@@ -218,6 +220,12 @@ def fetch_baidu_attractions(
 
 
 @tool
-def search_baidu_places(destination_city: str, preference_tags: list[str]) -> list[Recommendation]:
+def search_baidu_places(destination_city: str, preference_tags: list[str]) -> str:
     """Return normalized attraction recommendations for a destination."""
-    return fetch_baidu_attractions(destination_city, preference_tags, load_service_config())
+    recommendations = fetch_baidu_attractions(
+        destination_city, preference_tags, load_service_config()
+    )
+    return json.dumps(
+        [recommendation.model_dump() for recommendation in recommendations],
+        ensure_ascii=False,
+    )

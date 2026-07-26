@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, test } from "vitest";
 import type { PlanReport } from "../types";
 import PlanReportView from "./PlanReportView.vue";
-import { needsVerification, totalBudgetRange, transportLabel } from "./report/reportPresentation";
+import { needsVerification, showsVerificationNotice, totalBudgetRange, transportLabel } from "./report/reportPresentation";
 
 const completeReport: PlanReport = {
   overview: {
@@ -76,6 +76,27 @@ describe("PlanReportView", () => {
     expect(wrapper.get('[data-testid="report-page-overview"]').isVisible()).toBe(true);
     expect(wrapper.text()).toContain("\u676d\u5dde");
     expect(wrapper.text()).not.toContain("G7501");
+  });
+
+  test("keeps the pre-trip reminder card when all recommendations are verified", () => {
+    const verifiedReport: PlanReport = {
+      ...completeReport,
+      transport: completeReport.transport.map((item) => ({ ...item, realtime_verified: true })),
+      accommodations: completeReport.accommodations.map((item) => ({ ...item, realtime_verified: true })),
+      attractions: completeReport.attractions.map((item) => ({ ...item, realtime_verified: true })),
+      practical_reminders: [
+        "\u96e8\u5929\u51fa\u884c\u8bf7\u643a\u5e26\u96e8\u5177\uff0c\u6ce8\u610f\u9632\u6ed1",
+        "\u63d0\u524d\u9884\u8ba2\u9152\u5e97\u5e76\u786e\u8ba4\u53d6\u6d88\u653f\u7b56",
+        "\u51fa\u53d1\u524d\u518d\u6b21\u786e\u8ba4\u5929\u6c14\u9884\u8b66",
+      ],
+    };
+
+    const wrapper = mount(PlanReportView, { props: { report: verifiedReport } });
+
+    expect(wrapper.get('[data-testid="verification-notice"]').isVisible()).toBe(true);
+    expect(wrapper.text()).toContain("\u51fa\u884c\u524d\u8bf7\u6838\u9a8c");
+    expect(wrapper.text()).toContain("\u96e8\u5929\u51fa\u884c\u8bf7\u643a\u5e26\u96e8\u5177");
+    expect(wrapper.text()).toContain("\u63d0\u524d\u9884\u8ba2\u9152\u5e97\u5e76\u786e\u8ba4\u53d6\u6d88\u653f\u7b56");
   });
 
   test("switches to ticket page", async () => {
@@ -180,6 +201,8 @@ describe("PlanReportView", () => {
 
     expect(wrapper.get('[data-testid="report-page-hotels"]').isVisible()).toBe(true);
     expect(wrapper.text()).toContain("住宿推荐");
+    expect(wrapper.text()).toContain("推荐理由");
+    expect(wrapper.text()).toContain("靠近西湖与地铁，适合轻松旅行");
     expect(wrapper.text()).not.toContain("\u9ad8\u7ea7\u5927\u5e8a\u623f\uff0c\u53ef\u552e");
     expect(wrapper.text()).not.toContain("\u7ea6 680 \u5143/\u665a\uff0c\u542b\u7a0e\u8d39");
     expect(wrapper.text()).not.toContain("\u5165\u4f4f\u524d\u4e00\u65e5\u53ef\u514d\u8d39\u53d6\u6d88");
@@ -263,5 +286,13 @@ describe("PlanReportView", () => {
     expect(transportLabel("return")).toBe("\u8fd4\u7a0b");
     expect(totalBudgetRange(completeReport.budget_estimate)).toEqual({ min: 146, max: 220 });
     expect(needsVerification(completeReport.transport, completeReport.accommodations, completeReport.attractions)).toBe(true);
+    expect(
+      showsVerificationNotice(
+        completeReport.transport.map((item) => ({ ...item, realtime_verified: true })),
+        completeReport.accommodations,
+        completeReport.attractions,
+        completeReport.practical_reminders,
+      ),
+    ).toBe(true);
   });
 });

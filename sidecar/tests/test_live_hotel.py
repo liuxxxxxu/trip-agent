@@ -73,6 +73,79 @@ def test_accommodations_from_rollinggo_hotel_information_list_payload():
     assert options[0].realtime_verified is True
 
 
+def test_accommodations_from_hotel_payload_keeps_six_provider_hotels():
+    hotels = ",".join(
+        "{"
+        f'"hotelId":"hotel-{index}",'
+        f'"name":"\\u676d\\u5dde\\u9152\\u5e97{index}",'
+        f'"address":"\\u4f4d\\u7f6{index}",'
+        f'"price":{{"message":"{300 + index} CNY"}}'
+        "}"
+        for index in range(1, 7)
+    )
+
+    options = _accommodations_from_hotel_payload(
+        [{"type": "text", "text": f'{{"success":true,"hotelInformationList":[{hotels}]}}'}]
+    )
+
+    assert len(options) == 6
+    assert options[-1].name == "\u676d\u5dde\u9152\u5e976"
+
+
+def test_accommodations_from_hotel_payload_includes_search_area_in_reason():
+    options = _accommodations_from_hotel_payload(
+        {
+            "success": True,
+            "hotelInformationList": [
+                {
+                    "hotelId": "west-lake-1",
+                    "name": "\u676d\u5dde\u897f\u6e56\u9152\u5e97",
+                    "address": "\u897f\u6e56\u8def1\u53f7",
+                    "price": {"message": "520 CNY"},
+                }
+            ],
+        },
+        search_place="\u676d\u5dde\u897f\u6e56",
+    )
+
+    assert options[0].reason.startswith("\u9760\u8fd1")
+    assert "杭州西湖" in options[0].reason
+    assert "520 CNY" in options[0].reason
+    assert "\u6027\u4ef7\u6bd4" in options[0].reason
+    assert "\u5339\u914d\u4f4f\u5bbf\u7247\u533a" not in options[0].reason
+    assert "\u9884\u7b97\u53c2\u8003" not in options[0].reason
+    assert not options[0].reason.startswith("\u9152\u5e97 MCP")
+
+
+def test_accommodations_from_hotel_payload_reason_reads_like_advantage_summary():
+    options = _accommodations_from_hotel_payload(
+        {
+            "success": True,
+            "hotelInformationList": [
+                {
+                    "hotelId": "center-1",
+                    "name": "\u676d\u5dde\u4e2d\u5fc3\u9152\u5e97",
+                    "address": "\u676d\u5dde\u5e02\u4e2d\u5fc3\u5730\u94c1\u7ad9\u65c1",
+                    "price": {"message": "360 CNY"},
+                }
+            ],
+        },
+        search_place="\u676d\u5dde\u5e02\u4e2d\u5fc3",
+    )
+
+    reason = options[0].reason
+
+    assert reason.startswith("\u9760\u8fd1\u676d\u5dde\u5e02\u4e2d\u5fc3")
+    assert "\u51fa\u884c" in reason
+    assert "\u9884\u7b97" in reason
+    assert "\u6027\u4ef7\u6bd4" in reason
+    assert "\u9884\u8ba2\u524d\u5efa\u8bae\u518d\u6838\u5bf9" in reason
+    assert "\u5339\u914d\u4f4f\u5bbf\u7247\u533a" not in reason
+    assert "\u9884\u7b97\u53c2\u8003" not in reason
+    assert "\u5b9e\u65f6\u641c\u7d22\u8fd4\u56de" not in reason
+    assert "\u9152\u5e97 MCP" not in reason
+
+
 def test_hotel_search_places_include_city_wide_chinese_anchors():
     places = _hotel_search_places(sample_request())
 
@@ -81,6 +154,7 @@ def test_hotel_search_places_include_city_wide_chinese_anchors():
     assert ("\u676d\u5dde\u6838\u5fc3\u666f\u533a", "\u666f\u533a") in places
     assert ("\u676d\u5dde\u9ad8\u94c1\u7ad9", "\u706b\u8f66\u7ad9") in places
     assert ("\u676d\u5dde\u5546\u5708", "\u5546\u4e1a\u533a") in places
+    assert ("\u676d\u5dde\u5730\u94c1\u6cbf\u7ebf", "\u5546\u4e1a\u533a") in places
 
 
 def test_fetch_live_hotel_options_searches_multiple_anchors_when_first_has_results(
@@ -106,7 +180,7 @@ def test_fetch_live_hotel_options_searches_multiple_anchors_when_first_has_resul
         "\u676d\u5dde\u9ad8\u94c1\u7ad9",
         "\u676d\u5dde\u5546\u5708",
     ]
-    assert len(options) == 3
+    assert len(options) == 6
     assert {option.name for option in options}.issubset(
         {
             "\u676d\u5dde\u9152\u5e971",
@@ -114,6 +188,7 @@ def test_fetch_live_hotel_options_searches_multiple_anchors_when_first_has_resul
             "\u676d\u5dde\u9152\u5e973",
             "\u676d\u5dde\u9152\u5e974",
             "\u676d\u5dde\u9152\u5e975",
+            "\u676d\u5dde\u9152\u5e976",
         }
     )
 

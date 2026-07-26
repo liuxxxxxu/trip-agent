@@ -16,6 +16,7 @@ from travel_planner_agent.schemas import AccommodationOption, PlanRequest
 
 
 HOTEL_FETCH_TIMEOUT_SECONDS = 30
+HOTEL_RECOMMENDATION_LIMIT = 6
 
 
 def fetch_live_hotel_options(
@@ -78,7 +79,7 @@ def _fetch_live_hotel_options(
     common_payload = {
         "originQuery": f"{request.destination_city}\u4f4f\u5bbf {request.freeform_requirements}".strip(),
         "countryCode": "CN",
-        "size": 3,
+        "size": HOTEL_RECOMMENDATION_LIMIT,
         "checkInParam": {
             "checkInDate": request.departure_date.isoformat(),
             "stayNights": stay_nights,
@@ -98,7 +99,9 @@ def _fetch_live_hotel_options(
             )
         except Exception:
             continue
-        collected_options.extend(_accommodations_from_hotel_payload(payload))
+        collected_options.extend(
+            _accommodations_from_hotel_payload(payload, search_place=place)
+        )
     return _rank_live_hotel_options(collected_options, request)
 
 
@@ -111,6 +114,7 @@ def _hotel_search_places(request: PlanRequest) -> list[tuple[str, str]]:
             (f"{destination_city}\u6838\u5fc3\u666f\u533a", "\u666f\u533a"),
             (f"{destination_city}\u9ad8\u94c1\u7ad9", "\u706b\u8f66\u7ad9"),
             (f"{destination_city}\u5546\u5708", "\u5546\u4e1a\u533a"),
+            (f"{destination_city}\u5730\u94c1\u6cbf\u7ebf", "\u5546\u4e1a\u533a"),
         ]
         return _dedupe_search_places(_explicit_hotel_search_places(request) + default_places)
     default_places = [
@@ -118,6 +122,7 @@ def _hotel_search_places(request: PlanRequest) -> list[tuple[str, str]]:
         (f"{destination_city} city center", "commercial_area"),
         (f"{destination_city} main station", "train_station"),
         (f"{destination_city} business district", "commercial_area"),
+        (f"{destination_city} metro area", "commercial_area"),
     ]
     return _dedupe_search_places(_explicit_hotel_search_places(request) + default_places)
 
@@ -176,7 +181,7 @@ def _rank_live_hotel_options(
         key=lambda option: _live_hotel_score(option, preference_text),
         reverse=True,
     )
-    return ranked[:3]
+    return ranked[:HOTEL_RECOMMENDATION_LIMIT]
 
 
 def _dedupe_live_hotel_options(
@@ -246,7 +251,11 @@ def _live_hotel_score(option: AccommodationOption, preference_text: str) -> floa
     return score
 
 
-def _accommodations_from_hotel_payload(payload: object) -> list[AccommodationOption]:
+def _accommodations_from_hotel_payload(
+    payload: object,
+    *,
+    search_place: str = "",
+) -> list[AccommodationOption]:
     parsed = _parse_hotel_payload(payload)
     if not isinstance(parsed, dict) or parsed.get("success") is False:
         return []
@@ -267,22 +276,53 @@ def _accommodations_from_hotel_payload(payload: object) -> list[AccommodationOpt
         if isinstance(price, dict):
             price_summary = str(price.get("message") or "")
         hotel_id = hotel.get("hotelId")
-        reason_parts = ["\u9152\u5e97 MCP \u5b9e\u65f6\u641c\u7d22\u8fd4\u56de\u7684\u5019\u9009\u9152\u5e97"]
-        if address:
-            reason_parts.append(f"\u5730\u5740\uff1a{address}")
-        if price_summary:
-            reason_parts.append(price_summary)
+        reason = _hotel_recommendation_reason(
+            search_place=search_place,
+            address=address,
+            price_summary=price_summary,
+        )
         options.append(
             AccommodationOption(
                 name=name,
-                reason="\uff1b".join(reason_parts),
+                reason=reason,
                 location_note=address,
                 realtime_verified=True,
                 hotel_id=str(hotel_id or ""),
                 price_summary=price_summary,
             )
         )
-    return options[:3]
+    return options[:HOTEL_RECOMMENDATION_LIMIT]
+
+
+def _hotel_recommendation_reason(
+    *,
+    search_place: str = "",
+    address: str = "",
+    price_summary: str = "",
+) -> str:
+    place = search_place.strip()
+    clean_address = address.strip()
+    clean_price = price_summary.strip()
+    reason_parts: list[str] = []
+
+    if place:
+        reason_parts.append(
+            f"靠近{place}，适合作为住宿落点，去主要游玩区、车站或商圈时更容易安排出行节奏"
+        )
+    else:
+        reason_parts.append(
+            "位置线索较完整，适合作为城市住宿候选，方便后续结合行程路线比较通勤成本"
+        )
+    if clean_address:
+        reason_parts.append(
+            f"地址在{clean_address}，便于提前评估打车、地铁或步行距离"
+        )
+    if clean_price:
+        reason_parts.append(
+            f"当前查到{clean_price}，适合用来和同片区酒店比较预算与性价比"
+        )
+    reason_parts.append("预订前建议再核对房型、取消政策和实时库存")
+    return "；".join(reason_parts)
 
 
 def _parse_hotel_payload(payload: object) -> object:

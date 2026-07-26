@@ -4,7 +4,7 @@ import pytest
 
 from travel_planner_agent.agent_orchestrator import fetch_weather_section, generate_plan
 from travel_planner_agent.deadline import GenerationDeadline
-from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.schemas import AccommodationOption, PlanReport, PlanRequest
 
 
 def sample_request() -> PlanRequest:
@@ -202,6 +202,43 @@ def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
     assert generated.weather == live_weather
     assert "weather" in stages
     assert not any("天气为季节性参考" in reminder for reminder in generated.practical_reminders)
+
+
+def test_generate_plan_fills_missing_accommodations_from_live_hotel_fallback(monkeypatch):
+    report = sample_report()
+    live_hotels = [
+        AccommodationOption(
+            name="Eastern Wenlan Hotel",
+            location_note="Shaoxing Road 95",
+            reason="Live hotel search result",
+            realtime_verified=True,
+            hotel_id="2865632",
+            price_summary="CNY 830 for 2 nights",
+        )
+    ]
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="", **_: report,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress, **_: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress, **_: None,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_hotel_options",
+        lambda request, config, progress, **_: live_hotels,
+    )
+
+    generated = generate_plan(sample_request(), lambda stage, message: None)
+
+    assert generated.accommodations == live_hotels
 
 
 def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_unavailable(

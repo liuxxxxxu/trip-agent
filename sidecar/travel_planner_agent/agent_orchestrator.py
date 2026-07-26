@@ -12,6 +12,7 @@ from travel_planner_agent.deadline import (
     GenerationDeadline,
     GenerationDeadlineExceededError,
 )
+from travel_planner_agent.live_hotel import fetch_live_hotel_options
 from travel_planner_agent.live_transport import (
     fetch_live_transport_options,
     format_transport_evidence_context,
@@ -125,4 +126,11 @@ def generate_plan(
             and "实时天气预报" not in reminder
             and "重新查询实时天气" not in reminder
         ]
+    if not report.accommodations:
+        deadline.require_remaining("hotel fetch")
+        hotel_options = fetch_live_hotel_options(
+            request, config, progress, deadline=deadline
+        )
+        if hotel_options:
+            report.accommodations = hotel_options
     return report

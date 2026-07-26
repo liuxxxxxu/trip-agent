@@ -19,6 +19,17 @@ def test_load_service_config_reads_hotel_mcp_url_from_env(monkeypatch):
     assert config.mcp_hotel_url == "http://127.0.0.1:9001/mcp"
 
 
+def test_load_service_config_reads_and_masks_hotel_mcp_key(monkeypatch):
+    monkeypatch.setenv("MCP_HOTEL_KEY", "hotel-secret")
+
+    config = load_service_config()
+
+    assert config.mcp_hotel_key == "hotel-secret"
+    assert config.as_dict()["mcp_hotel_key"] == "***"
+    assert "hotel-secret" not in repr(config)
+    assert "hotel-secret" not in str(config.as_dict())
+
+
 def test_load_service_config_leaves_hotel_mcp_url_empty_when_missing(monkeypatch):
     monkeypatch.delenv("MCP_HOTEL_URL", raising=False)
 

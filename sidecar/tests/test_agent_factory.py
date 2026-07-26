@@ -10,6 +10,7 @@ from mcp.types import ErrorData
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.agent_factory import (
     TRAVEL_BUTLER_SYSTEM_PROMPT,
+    _normalize_hotel_tool_payload,
     _with_mcp_invocation_timeout,
     build_chat_model,
     build_plan_report_checkpointer,
@@ -48,7 +49,8 @@ async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypa
         await tool.ainvoke({"from_station": "Shanghai"})
 
     assert time.perf_counter() - started_at < 0.5
-    assert tool.name == "12306_query-tickets"
+    assert tool.name == "tool_12306_query-tickets"
+    assert tool._original_name == "12306_query-tickets"
     assert tool.description == "Look up train tickets."
     assert tool.args_schema == {
         "type": "object",
@@ -157,7 +159,7 @@ def test_create_agent_validates_and_mounts_wrapped_remote_mcp_tools(monkeypatch)
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.load_hotel_mcp_tools",
-        lambda url: [hotel_tool],
+        lambda url, **kwargs: [hotel_tool],
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.filter_mountable_tools",
@@ -177,9 +179,9 @@ def test_create_agent_validates_and_mounts_wrapped_remote_mcp_tools(monkeypatch)
 
     for tools in (captured["validated"], captured["final_tools"]):
         by_name = {tool.name: tool for tool in tools}
-        assert by_name["12306_query-tickets"] is not transport_tool
+        assert by_name["tool_12306_query-tickets"] is not transport_tool
         assert by_name["hotel_searchHotels"] is not hotel_tool
-        assert by_name["12306_query-tickets"].args_schema is transport_tool.args_schema
+        assert by_name["tool_12306_query-tickets"].args_schema is transport_tool.args_schema
         assert by_name["hotel_searchHotels"].args_schema is hotel_tool.args_schema
 
 
@@ -360,8 +362,10 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
     def fake_load_12306(url):
         return []
 
-    def fake_load_hotel(url):
+    def fake_load_hotel(url, *, mcp_key=None, deadline=None):
         captured["hotel_url"] = url
+        captured["hotel_key"] = mcp_key
+        captured["hotel_deadline"] = deadline
         return [_FakeTool("hotel_searchHotels"), _FakeTool("hotel_getHotelDetail")]
 
     def fake_create_agent(**kwargs):
@@ -384,11 +388,14 @@ def test_create_agent_attaches_hotel_mcp_tools(monkeypatch):
         ServiceConfig(
             llm_model="openai:gpt-4.1-mini",
             mcp_hotel_url="http://127.0.0.1:9001/mcp",
+            mcp_hotel_key="hotel-secret",
         )
     )
 
     tool_names = {tool.name for tool in captured["tools"]}
     assert captured["hotel_url"] == "http://127.0.0.1:9001/mcp"
+    assert captured["hotel_key"] == "hotel-secret"
+    assert captured["hotel_deadline"] is None
     assert {"hotel_searchHotels", "hotel_getHotelDetail"}.issubset(tool_names)
     assert "酒店名称、地点、理由" in captured["system_prompt"]
     assert fake_agent.requires_live_hotel_evidence is True
@@ -400,7 +407,7 @@ def test_create_agent_skips_hotel_loader_when_url_missing(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.agent_factory.load_12306_mcp_tools", lambda url: [])
     monkeypatch.setattr(
         "travel_planner_agent.agent_factory.load_hotel_mcp_tools",
-        lambda url: called.__setitem__("hotel", True) or [],
+        lambda url, **kwargs: called.__setitem__("hotel", True) or [],
     )
     monkeypatch.setattr("travel_planner_agent.agent_factory.build_chat_model", lambda config: object())
     monkeypatch.setattr("travel_planner_agent.agent_factory.create_agent", lambda **kwargs: object())
@@ -504,6 +511,52 @@ def test_load_hotel_mcp_tools_uses_prefixed_http_hotel_client(monkeypatch):
         "connections": {"hotel": {"url": "http://hotel.example/mcp", "transport": "http"}},
         "tool_name_prefix": True,
         "server_name": "hotel",
+    }
+
+
+def test_load_hotel_mcp_tools_passes_bearer_key_header(monkeypatch):
+    captured = {}
+    remote_tool = object()
+
+    class FakeMCPClient:
+        def __init__(self, connections, *, tool_name_prefix):
+            captured["connections"] = connections
+            captured["tool_name_prefix"] = tool_name_prefix
+
+        async def get_tools(self, *, server_name):
+            captured["server_name"] = server_name
+            return [remote_tool]
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.MultiServerMCPClient", FakeMCPClient)
+
+    assert load_hotel_mcp_tools("http://hotel.example/mcp", mcp_key="hotel-secret") == [remote_tool]
+    assert captured == {
+        "connections": {
+            "hotel": {
+                "url": "http://hotel.example/mcp",
+                "transport": "http",
+                "headers": {"Authorization": "Bearer hotel-secret"},
+            }
+        },
+        "tool_name_prefix": True,
+        "server_name": "hotel",
+    }
+
+
+def test_normalize_hotel_search_payload_uses_stable_rollinggo_place_values():
+    payload = _normalize_hotel_tool_payload(
+        "hotel_searchHotels",
+        {
+            "place": "杭州东站",
+            "placeType": "火车站",
+            "countryCode": "CN",
+        },
+    )
+
+    assert payload == {
+        "place": "Hangzhou East Railway Station",
+        "placeType": "train_station",
+        "countryCode": "CN",
     }
 
 

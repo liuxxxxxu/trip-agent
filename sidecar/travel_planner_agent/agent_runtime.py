@@ -24,7 +24,7 @@ REQUIRED_TOOL_NAMES = {
     "rag": {"retrieve_travel_guide_context"},
 }
 
-AGENT_INVOCATION_TIMEOUT_SECONDS = 120
+AGENT_INVOCATION_TIMEOUT_SECONDS = 600
 
 _LIVE_TRANSPORT_AGENT_IDS: set[int] = set()
 _LIVE_HOTEL_AGENT_IDS: set[int] = set()
@@ -135,7 +135,15 @@ def _extract_json_content(content: str) -> str:
     return fenced.group(1).strip() if fenced else stripped
 
 
-def _tool_call_names(tool_calls: object) -> set[str]:
+def _canonical_tool_name(name: str, tool_name_aliases: dict[str, str] | None = None) -> str:
+    if tool_name_aliases:
+        return tool_name_aliases.get(name, name)
+    return name
+
+
+def _tool_call_names(
+    tool_calls: object, tool_name_aliases: dict[str, str] | None = None
+) -> set[str]:
     if not isinstance(tool_calls, list):
         return set()
 
@@ -145,11 +153,11 @@ def _tool_call_names(tool_calls: object) -> set[str]:
             continue
         name = call.get("name")
         if isinstance(name, str):
-            names.add(name)
+            names.add(_canonical_tool_name(name, tool_name_aliases))
             continue
         function = call.get("function")
         if isinstance(function, dict) and isinstance(function.get("name"), str):
-            names.add(function["name"])
+            names.add(_canonical_tool_name(function["name"], tool_name_aliases))
     return names
 
 
@@ -160,7 +168,7 @@ def _message_value(message: object, key: str) -> object:
 
 
 def _tool_call_evidence(
-    tool_calls: object, message_index: int
+    tool_calls: object, message_index: int, tool_name_aliases: dict[str, str] | None = None
 ) -> list[ToolCallEvidence]:
     if not isinstance(tool_calls, list):
         return []
@@ -187,7 +195,7 @@ def _tool_call_evidence(
             continue
         calls.append(
             ToolCallEvidence(
-                name=name,
+                name=_canonical_tool_name(name, tool_name_aliases),
                 call_id=call_id,
                 args=args,
                 message_index=message_index,
@@ -197,13 +205,23 @@ def _tool_call_evidence(
 
 
 def _structured_tool_calls_from_message(
-    message: object, message_index: int
+    message: object,
+    message_index: int,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> list[ToolCallEvidence]:
-    calls = _tool_call_evidence(_message_value(message, "tool_calls"), message_index)
+    calls = _tool_call_evidence(
+        _message_value(message, "tool_calls"),
+        message_index,
+        tool_name_aliases=tool_name_aliases,
+    )
     additional_kwargs = _message_value(message, "additional_kwargs")
     if isinstance(additional_kwargs, dict):
         calls.extend(
-            _tool_call_evidence(additional_kwargs.get("tool_calls"), message_index)
+            _tool_call_evidence(
+                additional_kwargs.get("tool_calls"),
+                message_index,
+                tool_name_aliases=tool_name_aliases,
+            )
         )
     return calls
 
@@ -241,8 +259,25 @@ def _decode_tool_result_payload(payload: object) -> object:
     return payload
 
 
+def _tool_result_status_successful(
+    message: object, *, allow_missing_status: bool = False
+) -> bool:
+    status = _message_value(message, "status")
+    if status is None:
+        return allow_missing_status
+    if isinstance(status, str):
+        normalized = status.strip().casefold()
+        if normalized in {"error", "failed", "fail"}:
+            return False
+        return allow_missing_status or normalized == "success"
+    return False
+
+
 def _tool_result_evidence(
-    message: object, message_index: int
+    message: object,
+    message_index: int,
+    *,
+    allow_missing_status: bool = False,
 ) -> ToolResultEvidence | None:
     call_id = _message_value(message, "tool_call_id")
     if not isinstance(call_id, str):
@@ -254,7 +289,9 @@ def _tool_result_evidence(
         name=name,
         call_id=call_id,
         successful=(
-            _message_value(message, "status") == "success"
+            _tool_result_status_successful(
+                message, allow_missing_status=allow_missing_status
+            )
             and _has_nonempty_tool_result_payload(message)
         ),
         payload=_decode_tool_result_payload(
@@ -267,26 +304,43 @@ def _tool_result_evidence(
 
 
 def _successful_tool_call_results(
-    agent_output: object, tool_name: str, *, require_result_after_call: bool = False
+    agent_output: object,
+    tool_name: str,
+    *,
+    require_result_after_call: bool = False,
+    allow_missing_result_status: bool = False,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> list[tuple[ToolCallEvidence, ToolResultEvidence]]:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
     calls = [
         call
         for message_index, message in enumerate(messages)
-        for call in _structured_tool_calls_from_message(message, message_index)
-        if call.name == tool_name
+        for call in _structured_tool_calls_from_message(
+            message, message_index, tool_name_aliases=tool_name_aliases
+        )
+        if call.name == _canonical_tool_name(tool_name, tool_name_aliases)
     ]
     results = {
         result.call_id: result
         for message_index, message in enumerate(messages)
-        if (result := _tool_result_evidence(message, message_index)) is not None
+        if (
+            result := _tool_result_evidence(
+                message,
+                message_index,
+                allow_missing_status=allow_missing_result_status,
+            )
+        )
+        is not None
     }
     return [
         (call, result)
         for call in calls
         if (result := results.get(call.call_id)) is not None
         and result.successful
-        and (result.name is None or result.name == call.name)
+        and (
+            result.name is None
+            or _canonical_tool_name(result.name, tool_name_aliases) == call.name
+        )
         and (
             not require_result_after_call
             or result.message_index > call.message_index
@@ -347,12 +401,17 @@ def validate_live_transport_evidence(
     report: PlanReport,
     *,
     require_live_transport: bool = False,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_options = [option for option in report.transport if option.realtime_verified]
     if not verified_options and not require_live_transport:
         return
 
-    ticket_results = _successful_tool_call_results(agent_output, "12306_query-tickets")
+    ticket_results = _successful_tool_call_results(
+        agent_output,
+        "12306_query-tickets",
+        tool_name_aliases=tool_name_aliases,
+    )
     has_outbound = any(
         _ticket_call_matches_direction(
             call,
@@ -395,7 +454,11 @@ def validate_live_transport_evidence(
             + ", ".join(missing_tickets)
         )
 
-    price_results = _successful_tool_call_results(agent_output, "12306_query-ticket-price")
+    price_results = _successful_tool_call_results(
+        agent_output,
+        "12306_query-ticket-price",
+        tool_name_aliases=tool_name_aliases,
+    )
     missing_prices = sorted(
         {
             option.train_no
@@ -586,6 +649,8 @@ def validate_live_hotel_evidence(
     agent_output: object,
     request: PlanRequest,
     report: PlanReport,
+    *,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_accommodations = [
         option for option in report.accommodations if option.realtime_verified
@@ -596,12 +661,18 @@ def validate_live_hotel_evidence(
     search_results = [
         (call, result)
         for call, result in _successful_tool_call_results(
-            agent_output, "hotel_searchHotels", require_result_after_call=True
+            agent_output,
+            "hotel_searchHotels",
+            require_result_after_call=True,
+            tool_name_aliases=tool_name_aliases,
         )
         if _hotel_search_call_matches_request(call, request)
     ]
     detail_results = _successful_tool_call_results(
-        agent_output, "hotel_getHotelDetail", require_result_after_call=True
+        agent_output,
+        "hotel_getHotelDetail",
+        require_result_after_call=True,
+        tool_name_aliases=tool_name_aliases,
     )
     missing_search = []
     missing_detail = []
@@ -692,7 +763,7 @@ def _integer_argument_value(
 
 
 _HOTEL_IDENTITY_ID_KEYS = ("hotelId", "hotel_id", "id")
-_HOTEL_IDENTITY_NAME_KEYS = ("name", "hotelName", "hotel_name")
+_HOTEL_IDENTITY_NAME_KEYS = ("name", "nameEn", "hotelName", "hotel_name")
 
 
 def _hotel_identity_values(
@@ -776,7 +847,7 @@ def _hotel_search_candidate_records(payload: object) -> list[dict[str, object]]:
             records.extend(_hotel_search_candidate_records(item))
         return records
     if isinstance(payload, dict):
-        for key in ("hotels", "results", "data"):
+        for key in ("hotels", "hotelInformationList", "results", "data"):
             records = payload.get(key)
             if isinstance(records, list):
                 return _hotel_search_candidate_records(records)
@@ -977,36 +1048,46 @@ def _hotel_detail_scalar_payload_values(payload: object) -> list[str]:
     return [normalized] if normalized is not None else []
 
 
-def _message_tool_names(message: object) -> set[str]:
+def _message_tool_names(
+    message: object, tool_name_aliases: dict[str, str] | None = None
+) -> set[str]:
     names = set()
     if isinstance(message, dict):
         name = message.get("name")
         if isinstance(name, str):
-            names.add(name)
-        names.update(_tool_call_names(message.get("tool_calls")))
+            names.add(_canonical_tool_name(name, tool_name_aliases))
+        names.update(_tool_call_names(message.get("tool_calls"), tool_name_aliases))
         additional_kwargs = message.get("additional_kwargs")
         if isinstance(additional_kwargs, dict):
-            names.update(_tool_call_names(additional_kwargs.get("tool_calls")))
+            names.update(
+                _tool_call_names(additional_kwargs.get("tool_calls"), tool_name_aliases)
+            )
     name = getattr(message, "name", None)
     if isinstance(name, str):
-        names.add(name)
-    names.update(_tool_call_names(getattr(message, "tool_calls", None)))
+        names.add(_canonical_tool_name(name, tool_name_aliases))
+    names.update(_tool_call_names(getattr(message, "tool_calls", None), tool_name_aliases))
     additional_kwargs = getattr(message, "additional_kwargs", None)
     if isinstance(additional_kwargs, dict):
-        names.update(_tool_call_names(additional_kwargs.get("tool_calls")))
+        names.update(
+            _tool_call_names(additional_kwargs.get("tool_calls"), tool_name_aliases)
+        )
     return names
 
 
-def tool_attempts_from_output(agent_output: object) -> set[str]:
+def tool_attempts_from_output(
+    agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> set[str]:
     messages = agent_output.get("messages", []) if isinstance(agent_output, dict) else []
     attempts: set[str] = set()
     for message in messages:
-        attempts.update(_message_tool_names(message))
+        attempts.update(_message_tool_names(message, tool_name_aliases))
     return attempts
 
 
-def validate_required_evidence(agent_output: object) -> None:
-    attempted = tool_attempts_from_output(agent_output)
+def validate_required_evidence(
+    agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> None:
+    attempted = tool_attempts_from_output(agent_output, tool_name_aliases)
     missing_groups = [
         group for group, names in REQUIRED_TOOL_NAMES.items() if attempted.isdisjoint(names)
     ]
@@ -1040,19 +1121,17 @@ def _invoke_agent(
             result_queue.put((False, error))
 
     threading.Thread(target=invoke, daemon=True).start()
+    timeout = (
+        deadline.capped_timeout(AGENT_INVOCATION_TIMEOUT_SECONDS, f"agent {phase}")
+        if deadline is not None
+        else AGENT_INVOCATION_TIMEOUT_SECONDS
+    )
     try:
-        timeout = (
-            deadline.capped_timeout(AGENT_INVOCATION_TIMEOUT_SECONDS, f"agent {phase}")
-            if deadline is not None
-            else AGENT_INVOCATION_TIMEOUT_SECONDS
-        )
         succeeded, result = result_queue.get(timeout=timeout)
     except queue.Empty as error:
-        if deadline is not None:
-            deadline.require_remaining(f"agent {phase}")
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after "
-            f"{AGENT_INVOCATION_TIMEOUT_SECONDS} seconds"
+            f"{timeout:g} seconds"
         ) from error
 
     if succeeded:
@@ -1062,7 +1141,10 @@ def _invoke_agent(
 
 
 def _downgrade_accommodations_to_non_realtime_guidance(
-    agent_output: object, report: PlanReport, request: PlanRequest
+    agent_output: object,
+    report: PlanReport,
+    request: PlanRequest,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     for accommodation in report.accommodations:
         if is_generic_accommodation_name(accommodation.name):
@@ -1075,7 +1157,12 @@ def _downgrade_accommodations_to_non_realtime_guidance(
             update={"accommodations": [accommodation]}
         )
         try:
-            validate_live_hotel_evidence(agent_output, request, accommodation_report)
+            validate_live_hotel_evidence(
+                agent_output,
+                request,
+                accommodation_report,
+                tool_name_aliases=tool_name_aliases,
+            )
         except RuntimeError:
             _downgrade_accommodation_to_non_realtime_guidance(accommodation, request)
     report.accommodations[:] = [
@@ -1104,10 +1191,18 @@ _CONCRETE_TRAIN_NUMBER_RE = re.compile(
 
 
 def _remove_unsupported_transport(
-    agent_output: object, report: PlanReport, request: PlanRequest
+    agent_output: object,
+    report: PlanReport,
+    request: PlanRequest,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     try:
-        validate_live_transport_evidence(agent_output, request, report)
+        validate_live_transport_evidence(
+            agent_output,
+            request,
+            report,
+            tool_name_aliases=tool_name_aliases,
+        )
     except RuntimeError:
         report.transport[:] = [
             option for option in report.transport if not option.realtime_verified
@@ -1124,8 +1219,12 @@ def _looks_like_concrete_train_number(train_no: str) -> bool:
     return bool(_CONCRETE_TRAIN_NUMBER_RE.match(train_no.strip()))
 
 
-def _remove_unsupported_verified_attractions(agent_output: object, report: PlanReport) -> None:
-    verified_names = _verified_baidu_attraction_names(agent_output)
+def _remove_unsupported_verified_attractions(
+    agent_output: object,
+    report: PlanReport,
+    tool_name_aliases: dict[str, str] | None = None,
+) -> None:
+    verified_names = _verified_baidu_attraction_names(agent_output, tool_name_aliases)
     report.attractions[:] = [
         attraction
         for attraction in report.attractions
@@ -1133,15 +1232,26 @@ def _remove_unsupported_verified_attractions(agent_output: object, report: PlanR
     ]
 
 
-def _verified_baidu_attraction_names(agent_output: object) -> set[str]:
+def _verified_baidu_attraction_names(
+    agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> set[str]:
     names: set[str] = set()
-    for _, result in _successful_tool_call_results(agent_output, "search_baidu_places"):
+    for _, result in _successful_tool_call_results(
+        agent_output,
+        "search_baidu_places",
+        allow_missing_result_status=True,
+        tool_name_aliases=tool_name_aliases,
+    ):
         if _provider_payload_successful(result.payload):
             names.update(_recommendation_names_from_payload(result.payload))
     return names
 
 
 def _recommendation_names_from_payload(payload: object) -> set[str]:
+    if hasattr(payload, "model_dump"):
+        payload = payload.model_dump()
+    elif hasattr(payload, "dict"):
+        payload = payload.dict()
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
@@ -1173,6 +1283,9 @@ def run_agent_with_repair(
 ) -> PlanReport:
     if deadline is not None:
         deadline.require_remaining("agent runtime")
+    tool_name_aliases = getattr(agent, "_tool_name_aliases", {})
+    if not isinstance(tool_name_aliases, dict):
+        tool_name_aliases = {}
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
@@ -1184,12 +1297,29 @@ def run_agent_with_repair(
     try:
         progress("validation", "Validating structured PlanReport output.")
         report = extract_plan_report(first_output)
-        validate_live_transport_evidence(first_output, request, report)
-        validate_live_hotel_evidence(first_output, request, report)
-        _remove_unsupported_transport(first_output, report, request)
-        _remove_unsupported_verified_attractions(first_output, report)
+        validate_live_transport_evidence(
+            first_output,
+            request,
+            report,
+            tool_name_aliases=tool_name_aliases,
+        )
+        validate_live_hotel_evidence(
+            first_output,
+            request,
+            report,
+            tool_name_aliases=tool_name_aliases,
+        )
+        _remove_unsupported_transport(
+            first_output, report, request, tool_name_aliases=tool_name_aliases
+        )
+        _remove_unsupported_verified_attractions(
+            first_output, report, tool_name_aliases=tool_name_aliases
+        )
         _downgrade_accommodations_to_non_realtime_guidance(
-            first_output, report, request
+            first_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
         )
         return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
@@ -1208,12 +1338,29 @@ def run_agent_with_repair(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
-            validate_live_transport_evidence(repaired_output, request, report)
-            validate_live_hotel_evidence(repaired_output, request, report)
-            _remove_unsupported_transport(repaired_output, report, request)
-            _remove_unsupported_verified_attractions(repaired_output, report)
+            validate_live_transport_evidence(
+                repaired_output,
+                request,
+                report,
+                tool_name_aliases=tool_name_aliases,
+            )
+            validate_live_hotel_evidence(
+                repaired_output,
+                request,
+                report,
+                tool_name_aliases=tool_name_aliases,
+            )
+            _remove_unsupported_transport(
+                repaired_output, report, request, tool_name_aliases=tool_name_aliases
+            )
+            _remove_unsupported_verified_attractions(
+                repaired_output, report, tool_name_aliases=tool_name_aliases
+            )
             _downgrade_accommodations_to_non_realtime_guidance(
-                repaired_output, report, request
+                repaired_output,
+                report,
+                request,
+                tool_name_aliases=tool_name_aliases,
             )
             return report
         except (ValidationError, ValueError) as repair_error:
@@ -1222,9 +1369,16 @@ def run_agent_with_repair(
                 f"{repair_error}"
             ) from repair_error
         except RuntimeError:
-            _remove_unsupported_transport(repaired_output, report, request)
-            _remove_unsupported_verified_attractions(repaired_output, report)
+            _remove_unsupported_transport(
+                repaired_output, report, request, tool_name_aliases=tool_name_aliases
+            )
+            _remove_unsupported_verified_attractions(
+                repaired_output, report, tool_name_aliases=tool_name_aliases
+            )
             _downgrade_accommodations_to_non_realtime_guidance(
-                repaired_output, report, request
+                repaired_output,
+                report,
+                request,
+                tool_name_aliases=tool_name_aliases,
             )
             return report

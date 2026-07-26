@@ -16,6 +16,7 @@ from travel_planner_agent.agent_runtime import (
     validate_live_transport_evidence,
     validate_required_evidence,
 )
+from travel_planner_agent.deadline import GenerationDeadline
 from travel_planner_agent.schemas import (
     AccommodationOption,
     PlanReport,
@@ -1941,6 +1942,55 @@ def test_run_agent_with_repair_preserves_verified_partial_hotel_detail():
     assert returned.accommodations[0].cancellation_note == ""
 
 
+def test_live_hotel_evidence_accepts_rollinggo_hotel_information_list():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Eastern Wenlan Hotel",
+            hotel_id="2865632",
+            location_note="Shaoxing Road 95",
+            reason="Live hotel option near the station.",
+            realtime_verified=True,
+            price_summary="415CNY",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+        )
+    ]
+    output = {
+        "messages": successful_hotel_messages(
+            "hotel_searchHotels",
+            args=matching_hotel_search_args(place="Hangzhou"),
+            payload={
+                "success": True,
+                "hotelInformationList": [
+                    {
+                        "hotelId": 2865632,
+                        "nameEn": "Eastern Wenlan Hotel",
+                        "address": "Shaoxing Road 95",
+                        "price": {"message": "1 night total: 415CNY"},
+                    }
+                ],
+            },
+            call_id="hotel-search",
+        )
+        + successful_hotel_messages(
+            "hotel_getHotelDetail",
+            args={"hotelId": 2865632},
+            payload={
+                "hotelId": 2865632,
+                "nameEn": "Eastern Wenlan Hotel",
+                "address": "Shaoxing Road 95",
+                "price": "415CNY",
+                "rooms": ["Deluxe room available"],
+                "cancellationPolicy": "Free cancellation before 18:00",
+            },
+            call_id="hotel-detail",
+        )
+    }
+
+    validate_live_hotel_evidence(output, sample_request(), report)
+
+
 def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_directions():
     report = sample_report()
     report.transport = [
@@ -2386,6 +2436,95 @@ def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result(
     assert returned.attractions == []
 
 
+def test_run_agent_with_repair_keeps_verified_attraction_from_tool_message_without_status():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="九溪十八涧",
+            location_note="浙江省杭州市西湖区西湖风景名胜区内",
+            reason="百度地图实时POI显示这是杭州的可核验景点。",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeToolMessage:
+        name = "search_baidu_places"
+        tool_call_id = "baidu-places"
+        content = '[{"name": "九溪十八涧", "location_note": "浙江省杭州市西湖区西湖风景名胜区内"}]'
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    FakeToolMessage(),
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert len(returned.attractions) == 1
+    assert returned.attractions[0].name == "九溪十八涧"
+
+
+def test_run_agent_with_repair_keeps_verified_attraction_from_tool_message_artifact_models():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="九溪十八涧",
+            location_note="浙江省杭州市西湖区西湖风景名胜区内",
+            reason="百度地图实时POI显示这是杭州的可核验景点。",
+            realtime_verified=True,
+        )
+    ]
+
+    class FakeToolMessage:
+        name = "search_baidu_places"
+        tool_call_id = "baidu-places"
+        status = "success"
+        artifact = [
+            Recommendation(
+                name="九溪十八涧",
+                location_note="浙江省杭州市西湖区西湖风景名胜区内",
+                reason="百度地图实时POI显示这是杭州的可核验景点。",
+                realtime_verified=True,
+            )
+        ]
+        content = "tool output"
+
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    FakeToolMessage(),
+                ],
+            }
+
+    returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
+
+    assert len(returned.attractions) == 1
+    assert returned.attractions[0].name == "九溪十八涧"
+
+
 def test_run_agent_with_repair_removes_verified_attraction_from_failed_baidu_payload():
     report = sample_report()
     report.attractions = [
@@ -2605,6 +2744,26 @@ def test_run_agent_with_repair_times_out_hanging_initial_generation_promptly(mon
     ):
         run_agent_with_repair(
             HangingAgent(), sample_request(), lambda stage, message: None
+        )
+
+    assert time.monotonic() - start < 0.5
+
+
+def test_run_agent_with_repair_reports_agent_timeout_when_deadline_expires_during_initial_generation():
+    class HangingAgent:
+        def invoke(self, payload, config=None):
+            threading.Event().wait()
+
+    start = time.monotonic()
+    with pytest.raises(
+        RuntimeError,
+        match=r"Agent invocation timed out during first_generation after .* seconds",
+    ):
+        run_agent_with_repair(
+            HangingAgent(),
+            sample_request(),
+            lambda stage, message: None,
+            deadline=GenerationDeadline(0.01),
         )
 
     assert time.monotonic() - start < 0.5

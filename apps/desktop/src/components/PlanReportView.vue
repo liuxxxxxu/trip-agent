@@ -6,7 +6,7 @@ import BudgetSummary from "./report/BudgetSummary.vue";
 import DailyTimeline from "./report/DailyTimeline.vue";
 import RecommendationList from "./report/RecommendationList.vue";
 import TicketCards from "./report/TicketCards.vue";
-import { needsVerification } from "./report/reportPresentation";
+import { showsVerificationNotice } from "./report/reportPresentation";
 import TripHero from "./report/TripHero.vue";
 import VerificationNotice from "./report/VerificationNotice.vue";
 
@@ -50,7 +50,7 @@ watch(
     <section v-if="activePage === 'overview'" data-testid="report-page-overview" class="report-page">
       <TripHero :overview="report.overview" :weather="report.weather" />
       <VerificationNotice
-        v-if="needsVerification(report.transport, report.accommodations, report.attractions)"
+        v-if="showsVerificationNotice(report.transport, report.accommodations, report.attractions, report.practical_reminders)"
         :reminders="report.practical_reminders"
       />
     </section>
@@ -74,7 +74,7 @@ watch(
     <section v-else data-testid="report-page-budget" class="report-page">
       <BudgetSummary :items="report.budget_estimate" />
       <VerificationNotice
-        v-if="needsVerification(report.transport, report.accommodations, report.attractions)"
+        v-if="showsVerificationNotice(report.transport, report.accommodations, report.attractions, report.practical_reminders)"
         :reminders="report.practical_reminders"
       />
     </section>
