@@ -373,7 +373,7 @@ def _accommodations_from_hotel_payload(
                 price_summary=price_summary,
             )
         )
-    return options[:HOTEL_RECOMMENDATION_LIMIT]
+    return options[:HOTEL_SEARCH_POOL_LIMIT]
 
 
 def _hotel_recommendation_reason(

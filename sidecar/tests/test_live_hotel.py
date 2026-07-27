@@ -127,6 +127,26 @@ def test_accommodations_from_hotel_payload_keeps_six_provider_hotels():
     assert options[-1].name == "\u676d\u5dde\u9152\u5e976"
 
 
+def test_accommodations_from_hotel_payload_keeps_thirty_provider_candidates():
+    options = _accommodations_from_hotel_payload(
+        {
+            "success": True,
+            "hotelInformationList": [
+                {
+                    "hotelId": f"hotel-{index}",
+                    "name": f"\u676d\u5dde\u9152\u5e97{index}",
+                    "address": f"\u4f4d\u7f6e{index}",
+                    "price": {"message": f"{300 + index} CNY"},
+                }
+                for index in range(30)
+            ],
+        }
+    )
+
+    assert len(options) == 30
+    assert options[-1].hotel_id == "hotel-29"
+
+
 def test_accommodations_from_hotel_payload_includes_search_area_in_reason():
     options = _accommodations_from_hotel_payload(
         {

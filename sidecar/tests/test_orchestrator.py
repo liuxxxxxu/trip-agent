@@ -344,6 +344,52 @@ def test_generate_plan_fills_missing_accommodations_from_live_hotel_fallback(mon
 
     generated = generate_plan(sample_request(), lambda stage, message: None)
 
+def test_generate_plan_caps_live_hotel_fallback_at_recommendation_limit(monkeypatch):
+    report = sample_report()
+    live_hotels = [
+        AccommodationOption(
+            name=f"Eastern Wenlan Hotel {index}",
+            location_note="Shaoxing Road 95",
+            reason="Live hotel search result",
+            realtime_verified=True,
+            hotel_id=f"hotel-{index}",
+            price_summary="CNY 830 for 2 nights",
+        )
+        for index in range(30)
+    ]
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="", **_: report,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress, **_: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress, **_: None,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_hotel_options",
+        lambda request, config, progress, **_: live_hotels,
+    )
+    async def skip_hotel_reason_rewrite(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
+        skip_hotel_reason_rewrite,
+    )
+
+    generated = generate_plan(sample_request(), lambda stage, message: None)
+
+    assert len(generated.accommodations) == 6
+    assert generated.accommodations == live_hotels[:6]
+
+
     assert generated.accommodations == live_hotels
 
 

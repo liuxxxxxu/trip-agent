@@ -23,6 +23,7 @@ from travel_planner_agent.deadline import (
     GenerationDeadlineExceededError,
 )
 from travel_planner_agent.live_hotel import (
+    HOTEL_RECOMMENDATION_LIMIT,
     fetch_live_hotel_options,
     fetch_live_hotel_options_async,
     format_hotel_evidence_context,
@@ -707,7 +708,7 @@ async def generate_plan_async(
 
         used_live_hotel_fallback = False
         if not report.accommodations and live_hotels:
-            report.accommodations = live_hotels
+            report.accommodations = live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
             used_live_hotel_fallback = True
         if used_live_hotel_fallback or any(
             _hotel_reason_reads_like_stock_template(option.reason)
