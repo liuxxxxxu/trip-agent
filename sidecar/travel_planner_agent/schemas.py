@@ -88,6 +88,11 @@ class Recommendation(BaseModel):
     reason: str
     location_note: str = ""
     realtime_verified: bool = False
+    image_url: str = ""
+    image_source: str = ""
+    image_credit: str = ""
+    image_license: str = ""
+    image_page_url: str = ""
 
 
 class AccommodationOption(BaseModel):

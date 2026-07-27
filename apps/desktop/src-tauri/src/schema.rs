@@ -131,6 +131,16 @@ pub struct Recommendation {
     pub reason: String,
     pub location_note: String,
     pub realtime_verified: bool,
+    #[serde(default)]
+    pub image_url: String,
+    #[serde(default)]
+    pub image_source: String,
+    #[serde(default)]
+    pub image_credit: String,
+    #[serde(default)]
+    pub image_license: String,
+    #[serde(default)]
+    pub image_page_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
