@@ -60,6 +60,9 @@ def _assemble_selected_hotels(
     *,
     limit: int = 6,
 ) -> list[AccommodationOption]:
+    if limit <= 0:
+        return []
+
     by_key: dict[tuple[str, str], AccommodationOption] = {}
     for candidate in _verified_candidates(candidates):
         for key in _candidate_keys(candidate):
@@ -92,7 +95,12 @@ def _assemble_or_fallback(
     *,
     limit: int = 6,
 ) -> list[AccommodationOption]:
-    assembled = _assemble_selected_hotels(candidates, selections, limit=limit)
-    if assembled:
+    effective_limit = max(limit, 0)
+    if effective_limit == 0:
+        return []
+
+    selection_prefix = selections[:effective_limit]
+    assembled = _assemble_selected_hotels(candidates, selection_prefix, limit=effective_limit)
+    if len(assembled) == len(selection_prefix):
         return assembled
-    return _verified_candidates(candidates)[: max(limit, 0)]
+    return _verified_candidates(candidates)[:effective_limit]

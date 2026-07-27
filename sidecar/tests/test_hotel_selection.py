@@ -96,6 +96,16 @@ def test_assemble_selected_hotels_limits_to_six_and_dedupes():
     ]
 
 
+def test_assemble_selected_hotels_returns_empty_for_non_positive_limit():
+    selected = _assemble_selected_hotels(
+        [hotel(1)],
+        [SelectedHotelRecommendation(hotel_id="hotel-1", reason="Useful hotel details.")],
+        limit=-1,
+    )
+
+    assert selected == []
+
+
 def test_select_hotel_recommendations_falls_back_to_first_limit_candidates():
     candidates = [
         hotel(1),
@@ -134,6 +144,38 @@ def test_assemble_or_fallback_uses_verified_candidates_for_invalid_selections():
     )
 
     assert [option.hotel_id for option in selected] == ["hotel-2", "hotel-3"]
+
+
+def test_assemble_or_fallback_falls_back_for_mixed_valid_and_unknown_selections():
+    candidates = [hotel(1), hotel(2), hotel(3)]
+
+    selected = _assemble_or_fallback(
+        candidates,
+        [
+            SelectedHotelRecommendation(hotel_id="hotel-1", reason="Good location."),
+            SelectedHotelRecommendation(hotel_id="missing", reason="Unknown hotel."),
+        ],
+        limit=2,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-2"]
+    assert [option.reason for option in selected] == ["provider reason", "provider reason"]
+
+
+def test_assemble_or_fallback_falls_back_for_mixed_valid_and_blocked_selections():
+    candidates = [hotel(1), hotel(2), hotel(3)]
+
+    selected = _assemble_or_fallback(
+        candidates,
+        [
+            SelectedHotelRecommendation(hotel_id="hotel-1", reason="Good location."),
+            SelectedHotelRecommendation(hotel_id="hotel-2", reason="Use MCP payload."),
+        ],
+        limit=2,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-2"]
+    assert [option.reason for option in selected] == ["provider reason", "provider reason"]
 
 
 def test_assemble_or_fallback_uses_verified_candidates_for_blocked_selections():

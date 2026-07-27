@@ -52,3 +52,7 @@ The working tree contains unrelated pre-existing changes and untracked files; th
 - Re-review fix: deterministic fallback now returns only candidates with `realtime_verified is True`, and selection assembly matches only verified candidates.
 - Added `_assemble_or_fallback` for usable model selections with deterministic verified-candidate fallback when selections are invalid or blocked.
 - Added mixed verified/unverified coverage for public fallback, unverified selection rejection, and invalid/blocked selection fallback.
+
+- Final edge-case fix: `_assemble_or_fallback` now accepts assembled selections only when the effective selection prefix is fully valid and usable; mixed valid/unknown and mixed valid/blocked selections fall back to the deterministic verified prefix.
+- Final edge-case fix: `_assemble_selected_hotels` returns `[]` for non-positive limits.
+- Verification: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_hotel_selection.py -v` passed with 11 tests; `git diff --check` passed.
