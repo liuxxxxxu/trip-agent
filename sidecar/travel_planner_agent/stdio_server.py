@@ -96,11 +96,12 @@ def handle_line(line: str, generate: GenerateFn) -> list[str]:
 
 
 def default_generate(request: PlanRequest, progress: Callable[[str, str], None]) -> PlanReport:
-    from travel_planner_agent.agent_orchestrator import generate_plan
     from travel_planner_agent.config import has_real_api_configuration
 
     if has_real_api_configuration():
         progress("config", "Loaded local service configuration for the travel butler agent.")
+
+    from travel_planner_agent.agent_orchestrator import generate_plan
 
     return generate_plan(request, progress)
 
@@ -144,11 +145,6 @@ def main() -> int:
 
     configure_standard_streams()
     load_app_config()
-    try:
-        prepare_travel_guide_index()
-    except Exception as exc:
-        print(f"travel guide index preparation failed: {exc}", file=sys.stderr)
-        return 1
     for line in sys.stdin:
         stripped = line.strip()
         if not stripped:

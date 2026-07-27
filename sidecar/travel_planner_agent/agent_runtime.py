@@ -1268,6 +1268,60 @@ def _downgrade_accommodations_to_non_realtime_guidance(
     ]
 
 
+_STOCK_HOTEL_REASON_PHRASES = (
+    "适合作为住宿落点",
+    "便于提前评估打车、地铁或步行距离",
+    "适合用来和同片区酒店比较预算与性价比",
+)
+
+_HOTEL_REASON_INTERNAL_TERMS = (
+    "MCP",
+    "RAG",
+    "JSON",
+    "hotel MCP",
+    "酒店 MCP",
+    "查价成功",
+)
+
+
+def validate_hotel_reasons(
+    agent_output: object,
+    request: PlanRequest,
+    report: PlanReport,
+    *,
+    tool_name_aliases: dict[str, str] | None = None,
+) -> None:
+    del agent_output, request, tool_name_aliases
+    errors: list[str] = []
+    for accommodation in report.accommodations:
+        name = accommodation.name or "unnamed accommodation"
+        reason = accommodation.reason.strip()
+        if not reason:
+            errors.append(f"{name}: empty hotel reason")
+            continue
+        if any(phrase in reason for phrase in _STOCK_HOTEL_REASON_PHRASES):
+            errors.append(f"{name}: stock hotel reason")
+        if any(term in reason for term in _HOTEL_REASON_INTERNAL_TERMS):
+            errors.append(f"{name}: internal tooling language")
+        if accommodation.realtime_verified and not _hotel_reason_mentions_any_fact(
+            accommodation
+        ):
+            errors.append(f"{name}: reason does not mention hotel evidence")
+    if errors:
+        raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _hotel_reason_mentions_any_fact(accommodation) -> bool:
+    reason = accommodation.reason
+    facts = (
+        accommodation.location_note,
+        accommodation.price_summary,
+        accommodation.room_summary,
+        accommodation.cancellation_note,
+    )
+    return any(fact and str(fact).strip() in reason for fact in facts)
+
+
 def _downgrade_accommodation_to_non_realtime_guidance(
     accommodation, request: PlanRequest
 ) -> None:
@@ -1403,6 +1457,12 @@ async def run_agent_with_repair_async(
             report,
             tool_name_aliases=tool_name_aliases,
         )
+        validate_hotel_reasons(
+            first_output,
+            request,
+            report,
+            tool_name_aliases=tool_name_aliases,
+        )
         _remove_unsupported_transport(
             first_output, report, request, tool_name_aliases=tool_name_aliases
         )
@@ -1442,6 +1502,12 @@ async def run_agent_with_repair_async(
                 tool_name_aliases=tool_name_aliases,
             )
             validate_live_hotel_evidence(
+                repaired_output,
+                request,
+                report,
+                tool_name_aliases=tool_name_aliases,
+            )
+            validate_hotel_reasons(
                 repaired_output,
                 request,
                 report,

@@ -5,9 +5,10 @@ import threading
 
 from travel_planner_agent import agent_runtime
 from travel_planner_agent.agent_runtime import run_agent_with_repair
-from travel_planner_agent.schemas import PlanReport
+from travel_planner_agent.schemas import PlanReport, PlanRequest
 from travel_planner_agent.stdio_server import (
     configure_standard_streams,
+    default_generate,
     handle_line,
     main,
     prepare_travel_guide_index,
@@ -329,16 +330,63 @@ def test_process_line_emits_error_for_agent_runtime_invocation_timeout(monkeypat
     assert "timed out during first_generation" in event["details"]["error"]
 
 
-def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):
+def test_default_generate_emits_progress_before_orchestrator_import(monkeypatch):
+    class StopImport(RuntimeError):
+        pass
+
+    emitted = []
+    real_import = builtins.__import__
+
+    monkeypatch.setattr(
+        "travel_planner_agent.config.has_real_api_configuration",
+        lambda: True,
+    )
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "travel_planner_agent.agent_orchestrator":
+            if not emitted:
+                raise AssertionError("progress should be emitted before heavy orchestrator import")
+            raise StopImport()
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+
+    request = PlanRequest.model_validate(
+        {
+            "departure_city": "Shanghai",
+            "destination_city": "Hangzhou",
+            "departure_date": "2026-08-10",
+            "return_date": "2026-08-12",
+            "outbound_departure_time_start": "08:00",
+            "outbound_departure_time_end": "12:00",
+            "return_departure_time_start": "14:00",
+            "return_departure_time_end": "19:00",
+            "budget_min": 1500,
+            "budget_max": 3000,
+        }
+    )
+
+    try:
+        default_generate(request, lambda stage, message: emitted.append((stage, message)))
+    except StopImport:
+        pass
+
+    assert emitted[0][0] == "config"
+
+
+def test_main_processes_input_without_startup_travel_guide_index(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
         "travel_planner_agent.stdio_server.configure_standard_streams",
         lambda: calls.append("streams"),
     )
+    def fail_if_indexed_before_input():
+        raise AssertionError("startup indexing should not block request processing")
+
     monkeypatch.setattr(
         "travel_planner_agent.stdio_server.prepare_travel_guide_index",
-        lambda: calls.append("index"),
+        fail_if_indexed_before_input,
     )
     monkeypatch.setattr(
         "travel_planner_agent.stdio_server.process_line",
@@ -347,8 +395,8 @@ def test_main_prepares_travel_guide_index_before_processing_input(monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO('{"id":"req_001","type":"generate_plan","payload":{"departure_city":"上海","destination_city":"杭州","departure_date":"2026-08-10","return_date":"2026-08-12","outbound_departure_time_start":"08:00","outbound_departure_time_end":"12:00","return_departure_time_start":"14:00","return_departure_time_end":"19:00","budget_min":1500,"budget_max":3000}}\\n'))
 
     assert main() == 0
-    assert calls[:2] == ["streams", "index"]
-    assert calls[2][0] == "process"
+    assert calls[0] == "streams"
+    assert calls[1][0] == "process"
 
 
 def test_prepare_travel_guide_index_skips_heavy_import_when_guide_is_missing(tmp_path, monkeypatch):

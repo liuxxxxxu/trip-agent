@@ -88,8 +88,20 @@ describe("App", () => {
 
     expect(wrapper.text()).toContain(report.overview.destination);
     expect(wrapper.findComponent(PlannerForm).props("disabled")).toBe(false);
-    expect(api.saveHistory).toHaveBeenCalledWith(report);
+    expect(api.saveHistory).toHaveBeenCalledWith(report, request);
     expect(api.listHistory).not.toHaveBeenCalled();
+  });
+
+  test("shows an immediate startup progress message while generation begins", async () => {
+    api.generatePlan.mockReturnValueOnce(new Promise<PlanReport>(() => {}));
+    const wrapper = mount(App);
+    await flushPromises();
+
+    wrapper.findComponent(PlannerForm).vm.$emit("submit-plan", request);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("正在启动旅行规划服务");
+    expect(wrapper.text()).not.toContain("正在整理路线、预算和出行提醒");
   });
 
   test("deletes a history entry without reloading the full list", async () => {

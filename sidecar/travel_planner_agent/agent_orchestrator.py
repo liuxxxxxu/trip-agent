@@ -214,11 +214,11 @@ async def _create_agent_for_generation(
     )
 
 
-def _apply_live_transport(report: PlanReport, live_transport: list[Any]) -> None:
+def _fallback_apply_live_transport(report: PlanReport, live_transport: list[Any]) -> None:
     verified_live_transport = [
         option for option in live_transport if option.realtime_verified
     ]
-    if not verified_live_transport:
+    if not verified_live_transport or report.transport:
         return
 
     report.transport = verified_live_transport
@@ -231,8 +231,10 @@ def _apply_live_transport(report: PlanReport, live_transport: list[Any]) -> None
     ]
 
 
-def _apply_weather(report: PlanReport, weather: WeatherSection | None) -> None:
+def _fallback_apply_weather(report: PlanReport, weather: WeatherSection | None) -> None:
     if weather is None:
+        return
+    if report.weather.summary.strip() and report.weather.summary != "unavailable":
         return
 
     report.weather = weather
@@ -254,6 +256,20 @@ def _format_lodging_guide_context(result: GuideRetrievalResult) -> str:
         if content:
             lines.append(f"{index}. {content}")
     return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def _format_weather_evidence_context(weather: WeatherSection | None) -> str:
+    if weather is None:
+        return ""
+    notes = "; ".join(note.strip() for note in weather.packing_notes if note.strip())
+    lines = [
+        "Verified deterministic weather:",
+        f"- mode: {weather.mode}",
+        f"- summary: {weather.summary}",
+    ]
+    if notes:
+        lines.append(f"- packing_notes: {notes}")
+    return "\n".join(lines)
 
 
 def _combine_evidence_context(*sections: str) -> str:
@@ -324,7 +340,7 @@ def _evidence_backed_hotel_reason(
     if nearby_context:
         sentences.append(f"百度周边 POI 可参考：{nearby_context}。")
     if guide_tip:
-        sentences.append(f"RAG 住宿经验提示：{guide_tip}")
+        sentences.append(f"目的地住宿经验可参考：{guide_tip}")
     if room:
         sentences.append(f"房型信息显示{room}。")
     if cancellation:
@@ -371,10 +387,33 @@ def _first_lodging_guide_tip(destination_city: str, lodging_guide_context: str) 
             continue
         if ". " in line[:4]:
             line = line.split(". ", 1)[1].strip()
-        if city and city not in line:
+        if not _lodging_guide_tip_matches_destination(city, line):
             continue
-        return line
+        return _condense_lodging_guide_tip(line)
     return ""
+
+
+def _lodging_guide_tip_matches_destination(destination_city: str, line: str) -> bool:
+    if not destination_city:
+        return bool(line)
+    if destination_city not in line:
+        return False
+    destination_marker = "目的地:"
+    if destination_marker not in line:
+        return True
+    destination_text = line.split(destination_marker, 1)[1]
+    for separator in (" 交通安排:", " 住宿推荐:", " 必打卡景点:", " 美食推荐:", " 实用小贴士:", " 旅行感悟:"):
+        destination_text = destination_text.split(separator, 1)[0]
+    return destination_city in destination_text
+
+
+def _condense_lodging_guide_tip(line: str) -> str:
+    for marker in ("住宿推荐:", "住宿建议：", "住宿建议:"):
+        if marker in line:
+            line = line.split(marker, 1)[1].strip()
+            break
+    first_sentence = line.split("。", 1)[0].strip()
+    return f"{first_sentence}。" if first_sentence else line
 
 
 async def _rewrite_hotel_reasons_with_agent_async(
@@ -535,7 +574,10 @@ async def generate_plan_async(
     try:
         live_transport = await transport_task
         live_hotels = await hotel_task
+        deadline.require_remaining("agent factory")
+        live_weather = await weather_task
         transport_evidence_context = format_transport_evidence_context(live_transport)
+        weather_evidence_context = _format_weather_evidence_context(live_weather)
         hotel_evidence_context = format_hotel_evidence_context(live_hotels)
         baidu_hotel_context = fetch_baidu_hotel_area_context(
             request.destination_city,
@@ -551,6 +593,7 @@ async def generate_plan_async(
         )
         evidence_context = _combine_evidence_context(
             transport_evidence_context,
+            weather_evidence_context,
             hotel_evidence_context,
             baidu_hotel_context,
             lodging_guide_context,
@@ -571,10 +614,10 @@ async def generate_plan_async(
             deadline=deadline,
         )
 
-        _apply_live_transport(report, live_transport)
+        _fallback_apply_live_transport(report, live_transport)
 
         deadline.require_remaining("weather fetch")
-        _apply_weather(report, await weather_task)
+        _fallback_apply_weather(report, live_weather)
 
         used_live_hotel_fallback = False
         if not report.accommodations and live_hotels:
@@ -584,15 +627,7 @@ async def generate_plan_async(
             _hotel_reason_reads_like_stock_template(option.reason)
             for option in report.accommodations
         ):
-            rewritten_by_agent = await _rewrite_hotel_reasons_with_agent_async(
-                report.accommodations,
-                request,
-                config,
-                baidu_hotel_context=baidu_hotel_context,
-                lodging_guide_context=lodging_guide_context,
-                deadline=deadline,
-            )
-            if not rewritten_by_agent:
+            if used_live_hotel_fallback:
                 _rewrite_stock_hotel_reasons(
                     report.accommodations,
                     destination_city=request.destination_city,

@@ -54,22 +54,25 @@ const status = computed(() =>
 
 async function createPlan(request: PlanRequest) {
   generating.value = true;
-  progress.value = null;
+  progress.value = {
+    stage: "startup",
+    message: "正在启动旅行规划服务...",
+  };
   error.value = "";
   try {
     const generated = await generatePlan(request);
     report.value = generated;
     generating.value = false;
-    void persistGeneratedReport(generated);
+    void persistGeneratedReport(generated, request);
   } catch (reason) {
     error.value = `generate plan failed: ${String(reason)}`;
     generating.value = false;
   }
 }
 
-async function persistGeneratedReport(generated: PlanReport) {
+async function persistGeneratedReport(generated: PlanReport, request: PlanRequest) {
   try {
-    const saved = await saveHistory(generated);
+    const saved = await saveHistory(generated, request);
     historyEntries.value = [saved, ...historyEntries.value.filter((entry) => entry.id !== saved.id)];
   } catch (reason) {
     error.value = `save history failed: ${String(reason)}`;

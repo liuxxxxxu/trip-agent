@@ -40,6 +40,8 @@ flowchart TD
     P --> Q["成功后可保存历史并导出 Markdown"]
 ```
 
+**Q0:请求链路：**前端填写数据，构建Plan Request请求，通过invoke JSON RPC的方式调用后端Rust接口，后端Rust主进程会采用sidecar模式，通过stdin/out IPC方式调用Python Agent生成报告，然后转换成Plan Response，序列化返回给前端页面，前端页面进行渲染展示。
+
 ## 面试问答
 
 ### Q1. 你如何用一句话介绍这个项目？

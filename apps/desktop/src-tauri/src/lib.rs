@@ -17,7 +17,7 @@ use history_store::{
     open_history_report as open_history_report_file, save_report,
 };
 use markdown_exporter::export_markdown as export_markdown_file;
-use schema::{AppConfig, HistoryEntry, PlanReport};
+use schema::{AppConfig, HistoryEntry, PlanReport, PlanRequest};
 use tauri::Manager;
 
 pub(crate) fn app_paths(app: &tauri::AppHandle) -> Result<AppPaths, String> {
@@ -65,8 +65,12 @@ fn delete_history(app: tauri::AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn save_history(app: tauri::AppHandle, report: PlanReport) -> Result<HistoryEntry, String> {
-    let title = history_title(&report);
+fn save_history(
+    app: tauri::AppHandle,
+    report: PlanReport,
+    request: PlanRequest,
+) -> Result<HistoryEntry, String> {
+    let title = history_title(&request, &report);
     save_report(&app_paths(&app)?.history_directory, &title, &report)
         .map_err(|error| error.to_string())
 }

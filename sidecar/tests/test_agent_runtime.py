@@ -11,7 +11,9 @@ from travel_planner_agent.agent_runtime import (
     extract_plan_report,
     mark_live_hotel_required,
     run_agent_with_repair,
+    run_agent_with_repair_async,
     tool_attempts_from_output,
+    validate_hotel_reasons,
     validate_live_hotel_evidence,
     validate_live_transport_evidence,
     validate_required_evidence,
@@ -64,6 +66,63 @@ def test_verified_hotel_reason_keeps_evidence_and_avoids_stock_template():
     assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in accommodation.reason
     assert "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb" not in accommodation.reason
     assert "\u9002\u5408\u7528\u6765\u548c\u540c\u7247\u533a\u9152\u5e97\u6bd4\u8f83\u9884\u7b97\u4e0e\u6027\u4ef7\u6bd4" not in accommodation.reason
+
+
+def test_validate_hotel_reasons_rejects_stock_template():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="No. 1 Lake Road",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            reason="\u9760\u8fd1\u676d\u5dde\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9\uff0c\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="stock hotel reason"):
+        validate_hotel_reasons({}, sample_request(), report)
+
+
+def test_validate_hotel_reasons_rejects_internal_tooling_language():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="No. 1 Lake Road",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            reason="\u9152\u5e97 MCP \u67e5\u4ef7\u6210\u529f\uff0cRAG \u663e\u793a\u8fd9\u91cc\u9002\u5408\u4f4f\u5bbf\u3002",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="internal tooling language"):
+        validate_hotel_reasons({}, sample_request(), report)
+
+
+def test_validate_hotel_reasons_accepts_specific_evidence_backed_reason():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="No. 1 Lake Road",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            reason=(
+                "\u8fd9\u5bb6\u4f4d\u4e8e No. 1 Lake Road\uff0c"
+                "\u5f53\u524d\u53ef\u53c2\u8003\u4ef7\u683c\u4e3a CNY 350 including tax\uff0c"
+                "\u623f\u578b\u663e\u793a Deluxe room available\uff0c"
+                "\u9002\u5408\u63a7\u5236\u4f4f\u5bbf\u9884\u7b97\u5e76\u8854\u63a5\u897f\u6e56\u884c\u7a0b\u3002"
+            ),
+            realtime_verified=True,
+        )
+    ]
+
+    validate_hotel_reasons({}, sample_request(), report)
 
 
 def sample_report() -> PlanReport:
@@ -1781,6 +1840,64 @@ def test_live_hotel_evidence_accepts_non_verified_accommodation_without_hotel_ev
     ]
 
     validate_live_hotel_evidence({"messages": []}, sample_request(), report)
+
+
+@pytest.mark.asyncio
+async def test_run_agent_with_repair_repairs_stock_hotel_reason():
+    first_report = sample_report()
+    first_report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="West Lake District",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+            reason=(
+                "\u9760\u8fd1\u676d\u5dde\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9\uff0c"
+                "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb"
+            ),
+            realtime_verified=True,
+        )
+    ]
+    repaired_report = sample_report()
+    repaired_report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="West Lake District",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            cancellation_note="Free cancellation before 18:00",
+            reason=(
+                "\u8fd9\u5bb6\u4f4d\u4e8e West Lake District\uff0c"
+                "\u5f53\u524d\u53ef\u53c2\u8003\u4ef7\u683c\u4e3a CNY 350 including tax\uff0c"
+                "\u623f\u578b\u663e\u793a Deluxe room available\uff0c"
+                "\u9002\u5408\u63a7\u5236\u4f4f\u5bbf\u9884\u7b97\u5e76\u8854\u63a5\u897f\u6e56\u884c\u7a0b\u3002"
+            ),
+            realtime_verified=True,
+        )
+    ]
+    calls = []
+
+    class FakeAgent:
+        async def ainvoke(self, payload, config=None):
+            calls.append(payload["messages"][0]["content"])
+            return {
+                "structured_response": (
+                    first_report if len(calls) == 1 else repaired_report
+                ),
+                "messages": matching_hotel_evidence_messages(),
+            }
+
+    returned = await run_agent_with_repair_async(
+        FakeAgent(),
+        sample_request(),
+        lambda *_: None,
+        evidence_context="Verified live hotel candidates from hotel MCP",
+    )
+
+    assert len(calls) == 2
+    assert "invalid hotel reasons" in calls[1]
+    assert returned.accommodations[0].reason.startswith("\u8fd9\u5bb6\u4f4d\u4e8e")
 
 
 def test_mark_live_hotel_required_tracks_agents_without_assignable_attributes():

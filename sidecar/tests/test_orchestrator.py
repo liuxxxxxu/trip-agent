@@ -157,7 +157,71 @@ def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
     assert not any("实时交通证据不足" in reminder for reminder in generated.practical_reminders)
 
 
-def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
+def test_generate_plan_keeps_agent_transport_when_present(monkeypatch):
+    report = sample_report()
+    agent_transport = PlanReport.model_validate(
+        {
+            **report.model_dump(),
+            "transport": [
+                {
+                    "direction": "outbound",
+                    "train_no": "G1",
+                    "departure_station": "Shanghai Hongqiao",
+                    "arrival_station": "Hangzhou East",
+                    "departure_time": "08:30",
+                    "arrival_time": "09:30",
+                    "duration": "01:00",
+                    "seat_summary": "Agent selected seat",
+                    "price_summary": "CNY 73",
+                    "reason": "Agent phrased reason from verified evidence",
+                    "realtime_verified": True,
+                }
+            ],
+        }
+    ).transport
+    live_transport = PlanReport.model_validate(
+        {
+            **report.model_dump(),
+            "transport": [
+                {
+                    "direction": "outbound",
+                    "train_no": "G2",
+                    "departure_station": "Shanghai Hongqiao",
+                    "arrival_station": "Hangzhou East",
+                    "departure_time": "09:00",
+                    "arrival_time": "10:00",
+                    "duration": "01:00",
+                    "seat_summary": "Live fallback seat",
+                    "price_summary": "CNY 88",
+                    "reason": "Fallback transport option",
+                    "realtime_verified": True,
+                }
+            ],
+        }
+    ).transport
+    report.transport = agent_transport
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="", **_: report,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress, **_: live_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress, **_: None,
+    )
+
+    generated = generate_plan(sample_request(), lambda *_: None)
+
+    assert generated.transport == agent_transport
+
+
+def test_generate_plan_fetches_weather_but_keeps_agent_weather(monkeypatch):
     report = sample_report()
     report.weather = PlanReport.model_validate(
         {
@@ -204,9 +268,46 @@ def test_generate_plan_overrides_report_with_deterministic_weather(monkeypatch):
     generated = generate_plan(sample_request(), lambda stage, message: stages.append(stage))
 
     assert captured["request"] == sample_request()
-    assert generated.weather == live_weather
+    assert generated.weather == report.weather
     assert "weather" in stages
-    assert not any("天气为季节性参考" in reminder for reminder in generated.practical_reminders)
+
+
+def test_generate_plan_keeps_agent_weather_when_present(monkeypatch):
+    report = sample_report()
+    agent_weather = report.weather.model_copy(
+        update={
+            "mode": "seasonal_guidance",
+            "summary": "Agent used deterministic weather evidence in its own wording",
+            "packing_notes": ["Agent packing note"],
+        }
+    )
+    live_weather = report.weather.model_copy(
+        update={
+            "mode": "real_forecast",
+            "summary": "Raw deterministic weather fallback",
+            "packing_notes": ["Fallback packing note"],
+        }
+    )
+    report.weather = agent_weather
+
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
+    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
+        lambda agent, request, progress, evidence_context="", **_: report,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
+        lambda request, config, progress, **_: [],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
+        lambda request, progress, **_: live_weather,
+    )
+
+    generated = generate_plan(sample_request(), lambda *_: None)
+
+    assert generated.weather == agent_weather
 
 
 def test_generate_plan_fills_missing_accommodations_from_live_hotel_fallback(monkeypatch):
@@ -331,6 +432,74 @@ def test_generate_plan_passes_hotel_baidu_and_rag_evidence_to_agent(monkeypatch)
     assert "\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58" in context
 
 
+def test_generate_plan_passes_weather_evidence_to_agent(monkeypatch):
+    request = sample_request()
+    captured = {}
+    live_weather = sample_report().weather.model_copy(
+        update={
+            "mode": "real_forecast",
+            "summary": "Hangzhou verified forecast: 2026-08-10 sunny",
+            "packing_notes": ["Bring sun protection"],
+        }
+    )
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return live_weather
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        captured["evidence_context"] = evidence_context
+        report = sample_report()
+        report.weather = live_weather
+        return report
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="no_context", snippets=[], message="none"
+        ),
+    )
+
+    generate_plan(request, lambda *_: None)
+
+    assert "Verified deterministic weather" in captured["evidence_context"]
+    assert "real_forecast" in captured["evidence_context"]
+    assert "Hangzhou verified forecast" in captured["evidence_context"]
+    assert "Bring sun protection" in captured["evidence_context"]
+
+
 def test_generate_plan_uses_live_hotel_fallback_only_when_agent_has_no_accommodations(
     monkeypatch,
 ):
@@ -396,7 +565,7 @@ def test_generate_plan_uses_live_hotel_fallback_only_when_agent_has_no_accommoda
     assert generated.accommodations == live_hotels
 
 
-def test_generate_plan_rewrites_live_hotel_fallback_with_reason_agent(monkeypatch):
+def test_generate_plan_rewrites_live_hotel_fallback_from_evidence_without_reason_agent(monkeypatch):
     request = sample_request().model_copy(update={"destination_city": "\u6e58\u6f6d"})
     live_hotels = [
         AccommodationOption(
@@ -408,7 +577,6 @@ def test_generate_plan_rewrites_live_hotel_fallback_with_reason_agent(monkeypatc
             price_summary="3\u665a\u603b\u4ef7\uff1a598CNY",
         )
     ]
-    captured = {}
 
     async def fake_transport(request, config, progress, *, deadline=None):
         return []
@@ -425,20 +593,9 @@ def test_generate_plan_rewrites_live_hotel_fallback_with_reason_agent(monkeypatc
     async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
         return sample_report()
 
-    async def fake_rewrite_with_agent(
-        accommodations,
-        request,
-        config,
-        *,
-        baidu_hotel_context,
-        lodging_guide_context,
-        deadline=None,
-    ):
-        captured["hotel_names"] = [hotel.name for hotel in accommodations]
-        captured["baidu"] = baidu_hotel_context
-        captured["rag"] = lodging_guide_context
-        accommodations[0].reason = "\u6a21\u578b\u8865\u5199\uff1a\u9002\u5408\u4f4f\u5728\u6e58\u6f6d\u4e2d\u5fc3\u9644\u8fd1\uff0c\u4ef7\u683c\u548c\u5730\u5740\u90fd\u5339\u914d\u8fd9\u6b21\u884c\u7a0b\u3002"
-        return True
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("hotel reason agent should not run after generation")
+
 
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
@@ -479,20 +636,88 @@ def test_generate_plan_rewrites_live_hotel_fallback_with_reason_agent(monkeypatc
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
-        lambda *args, **kwargs: False,
+        fail_if_called,
+    )
+
+    generated = generate_plan(request, lambda *_: None)
+    reason = generated.accommodations[0].reason
+
+    assert "\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7" in reason
+    assert "598CNY" in reason
+    assert "\u6e58\u6f6d\u4e2d\u5fc3" in reason
+    assert "\u5e02\u4e2d\u5fc3\u9002\u5408\u8854\u63a5\u9910\u996e" in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
+
+
+def test_generate_plan_does_not_regenerate_agent_hotel_reasons(monkeypatch):
+    request = sample_request()
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="\u5a04\u5e95\u57ce\u533a\u9152\u5e97",
+            reason="\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u6c10\u661f\u8def1393\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a555CNY",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+        return report
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("hotel reason agent should not run after generation")
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="no_context", snippets=[], message="none"
+        ),
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
-        fake_rewrite_with_agent,
+        fail_if_called,
     )
 
     generated = generate_plan(request, lambda *_: None)
 
-    assert captured["hotel_names"] == ["\u7ef4\u4e5f\u7eb3\u56fd\u9645\u9152\u5e97(\u6e58\u6f6d\u4e2d\u5fc3\u5e97)"]
-    assert "\u6e58\u6f6d\u4e2d\u5fc3" in captured["baidu"]
-    assert "\u5e02\u4e2d\u5fc3\u9002\u5408\u8854\u63a5\u9910\u996e" in captured["rag"]
-    assert generated.accommodations[0].reason.startswith("\u6a21\u578b\u8865\u5199")
-    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in generated.accommodations[0].reason
+    assert generated.accommodations == report.accommodations
 
 
 def test_generate_plan_rewrites_live_hotel_fallback_reason_from_evidence(
@@ -730,7 +955,40 @@ def test_rewrite_stock_hotel_reason_hides_tooling_language():
     assert "\u9884\u7b97\u578b\u5019\u9009" not in reason
 
 
-def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_unavailable(
+def test_rewrite_stock_hotel_reason_ignores_rag_for_other_destination_that_mentions_origin():
+    hotels = [
+        AccommodationOption(
+            name="\u851a\u5f95\u9152\u5e97(\u957f\u6c99\u8d3a\u9f99\u4f53\u80b2\u9986\u9ec4\u571f\u5cad\u5730\u94c1\u7ad9\u5e97)",
+            reason="\u9760\u8fd1\u957f\u6c99\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u9ec4\u571f\u5cad\u8def296\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a733CNY\uff08\u7ea6244.33CNY/\u665a\uff09",
+        )
+    ]
+
+    _rewrite_stock_hotel_reasons(
+        hotels,
+        destination_city="\u957f\u6c99",
+        baidu_hotel_context="",
+        lodging_guide_context=(
+            "RAG lodging context from prepared travel guide:\n"
+            "1. \u76ee\u7684\u5730: \u6e56\u5357\u6e58\u897f\u51e4\u51f0\u53e4\u57ce "
+            "\u4ea4\u901a\u5b89\u6392: \u4ece\u957f\u6c99\u51fa\u53d1\uff0c"
+            "\u53ef\u4ee5\u9009\u62e9\u9ad8\u94c1\u5230\u6000\u5316\u5357\u7ad9\u3002 "
+            "\u4f4f\u5bbf\u63a8\u8350: \u63a8\u8350\u4f4f\u5728\u53e4\u57ce\u5185\u7684\u540a\u811a\u697c\u5ba2\u6808\u3002"
+        ),
+    )
+
+    reason = hotels[0].reason
+    assert "\u9ec4\u571f\u5cad\u8def296\u53f7" in reason
+    assert "733CNY" in reason
+    assert "RAG" not in reason
+    assert "\u51e4\u51f0\u53e4\u57ce" not in reason
+    assert "\u6e58\u897f" not in reason
+    assert "\u540a\u811a\u697c" not in reason
+
+
+def test_generate_plan_keeps_agent_weather_when_deterministic_weather_is_unavailable(
     monkeypatch,
 ):
     report = sample_report()
@@ -763,7 +1021,7 @@ def test_generate_plan_overrides_agent_weather_when_deterministic_weather_is_una
 
     generated = generate_plan(sample_request(), lambda stage, message: None)
 
-    assert generated.weather == deterministic_weather
+    assert generated.weather.summary == "Agent-generated weather"
 
 
 def test_fetch_weather_section_returns_unavailable_when_provider_raises(monkeypatch):
