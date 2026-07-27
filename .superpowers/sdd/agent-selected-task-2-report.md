@@ -48,3 +48,7 @@ The working tree contains unrelated pre-existing changes and untracked files; th
 - Added the public `select_hotel_recommendations` interface with deterministic first-`limit` fallback behavior and no model invocation or prompt parsing.
 - Made blocked internal-tooling term checks case-insensitive for MCP, RAG, JSON, payload, and tool; added lowercase regression coverage.
 - Verification: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_hotel_selection.py -v` passed with 5 tests; `git diff --check` passed.
+
+- Re-review fix: deterministic fallback now returns only candidates with `realtime_verified is True`, and selection assembly matches only verified candidates.
+- Added `_assemble_or_fallback` for usable model selections with deterministic verified-candidate fallback when selections are invalid or blocked.
+- Added mixed verified/unverified coverage for public fallback, unverified selection rejection, and invalid/blocked selection fallback.

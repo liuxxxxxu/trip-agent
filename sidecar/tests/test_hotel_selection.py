@@ -1,5 +1,6 @@
 from travel_planner_agent.hotel_selection import (
     SelectedHotelRecommendation,
+    _assemble_or_fallback,
     _assemble_selected_hotels,
     select_hotel_recommendations,
 )
@@ -96,11 +97,56 @@ def test_assemble_selected_hotels_limits_to_six_and_dedupes():
 
 
 def test_select_hotel_recommendations_falls_back_to_first_limit_candidates():
-    candidates = [hotel(index) for index in range(1, 5)]
+    candidates = [
+        hotel(1),
+        hotel(2).model_copy(update={"realtime_verified": False}),
+        hotel(3),
+        hotel(4).model_copy(update={"realtime_verified": False}),
+    ]
 
     selected = select_hotel_recommendations(candidates, request(), None, limit=2)
 
-    assert selected == candidates[:2]
+    assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-3"]
+
+
+def test_assemble_selected_hotels_rejects_unverified_selected_candidate():
+    unverified = hotel(1).model_copy(update={"realtime_verified": False})
+
+    selected = _assemble_selected_hotels(
+        [unverified],
+        [SelectedHotelRecommendation(hotel_id="hotel-1", reason="Useful hotel details.")],
+    )
+
+    assert selected == []
+
+
+def test_assemble_or_fallback_uses_verified_candidates_for_invalid_selections():
+    candidates = [
+        hotel(1).model_copy(update={"realtime_verified": False}),
+        hotel(2),
+        hotel(3),
+    ]
+
+    selected = _assemble_or_fallback(
+        candidates,
+        [SelectedHotelRecommendation(hotel_id="missing", reason="Unknown hotel.")],
+        limit=2,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-2", "hotel-3"]
+
+
+def test_assemble_or_fallback_uses_verified_candidates_for_blocked_selections():
+    candidates = [hotel(1), hotel(2).model_copy(update={"realtime_verified": False})]
+
+    selected = _assemble_or_fallback(
+        candidates,
+        [SelectedHotelRecommendation(hotel_id="hotel-1", reason="Use MCP payload.")],
+        limit=1,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-1"]
+    assert selected[0].reason == "provider reason"
 
 
 def test_assemble_selected_hotels_rejects_lowercase_internal_terms():

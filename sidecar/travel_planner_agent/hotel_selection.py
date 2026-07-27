@@ -31,6 +31,10 @@ def _candidate_keys(candidate: AccommodationOption) -> list[tuple[str, str]]:
     return keys
 
 
+def _verified_candidates(candidates: list[AccommodationOption]) -> list[AccommodationOption]:
+    return [candidate for candidate in candidates if candidate.realtime_verified is True]
+
+
 def _reason_is_usable(reason: str) -> bool:
     stripped = reason.strip()
     folded = stripped.casefold()
@@ -47,7 +51,7 @@ def select_hotel_recommendations(
     limit: int = 6,
 ) -> list[AccommodationOption]:
     """Return a deterministic candidate prefix until model selection is added."""
-    return candidates[: max(limit, 0)]
+    return _verified_candidates(candidates)[: max(limit, 0)]
 
 
 def _assemble_selected_hotels(
@@ -57,7 +61,7 @@ def _assemble_selected_hotels(
     limit: int = 6,
 ) -> list[AccommodationOption]:
     by_key: dict[tuple[str, str], AccommodationOption] = {}
-    for candidate in candidates:
+    for candidate in _verified_candidates(candidates):
         for key in _candidate_keys(candidate):
             by_key[key] = candidate
 
@@ -80,3 +84,15 @@ def _assemble_selected_hotels(
         if len(picked) == limit:
             break
     return picked
+
+
+def _assemble_or_fallback(
+    candidates: list[AccommodationOption],
+    selections: list[SelectedHotelRecommendation],
+    *,
+    limit: int = 6,
+) -> list[AccommodationOption]:
+    assembled = _assemble_selected_hotels(candidates, selections, limit=limit)
+    if assembled:
+        return assembled
+    return _verified_candidates(candidates)[: max(limit, 0)]
