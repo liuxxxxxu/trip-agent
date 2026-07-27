@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -333,18 +334,20 @@ def _evidence_backed_hotel_reason(
 
     sentences: list[str] = []
     if address and price:
-        sentences.append(f"{angle}地址在{address}，目前可参考的价格是{price}。")
+        sentences.append(f"{angle}地址在{address}，当前价格线索是{price}。")
     elif address:
         sentences.append(f"{angle}地址在{address}，适合先按实际行程核对转场成本。")
     elif price:
-        sentences.append(f"{angle}目前可参考的价格是{price}，可先按总预算筛选。")
+        sentences.append(f"{angle}当前价格线索是{price}，适合先按总预算筛选。")
     else:
         sentences.append(f"{angle}建议结合行程动线再决定是否预订。")
 
     if nearby_context:
-        sentences.append(f"百度周边 POI 可参考：{nearby_context}。")
+        if nearby_hint := _human_nearby_hint(nearby_context):
+            sentences.append(f"周边线索提到{nearby_hint}，临时吃饭、补给或换乘会更从容。")
     if guide_tip:
-        sentences.append(f"目的地住宿经验可参考：{guide_tip}")
+        if guide_hint := _human_lodging_hint(guide_tip):
+            sentences.append(f"住宿经验也指向{guide_hint}，更适合把行程节奏放松一些。")
     if room:
         sentences.append(f"房型信息显示{room}。")
     if cancellation:
@@ -383,6 +386,20 @@ def _matching_baidu_hotel_line(hotel_name: str, baidu_hotel_context: str) -> str
     return candidates[0].split(":", 1)[1].strip() if candidates else ""
 
 
+def _human_nearby_hint(nearby_context: str) -> str:
+    compact = " ".join(nearby_context.split())
+    if not compact:
+        return ""
+    distance_match = re.search(r"距([^）)]+?)(?:[A-Z]口|步行|\d|米|）|\))", compact)
+    if distance_match:
+        return distance_match.group(1).strip()
+    station_match = re.search(r"([\u4e00-\u9fffA-Za-z0-9]+(?:地铁站|火车站|高铁站|车站|广场|商圈))", compact)
+    if station_match:
+        return station_match.group(1).strip()
+    first_item = re.split(r"[，,、;；]", compact, maxsplit=1)[0].strip()
+    return re.sub(r"[\(（].*?[\)）]", "", first_item).strip()
+
+
 def _first_lodging_guide_tip(destination_city: str, lodging_guide_context: str) -> str:
     city = destination_city.strip()
     for line in lodging_guide_context.splitlines():
@@ -418,6 +435,16 @@ def _condense_lodging_guide_tip(line: str) -> str:
             break
     first_sentence = line.split("。", 1)[0].strip()
     return f"{first_sentence}。" if first_sentence else line
+
+
+def _human_lodging_hint(guide_tip: str) -> str:
+    compact = guide_tip.strip().rstrip("。")
+    if not compact:
+        return ""
+    stay_match = re.search(r"(?:推荐)?住在([^，,。]+?)(?:的(?:酒店|民宿|客栈)?|，|,|。|$)", compact)
+    if stay_match:
+        return stay_match.group(1).strip()
+    return compact
 
 
 async def _rewrite_hotel_reasons_with_agent_async(

@@ -1152,6 +1152,48 @@ def test_rewrite_stock_hotel_reason_hides_tooling_language():
     assert "\u9884\u7b97\u578b\u5019\u9009" not in reason
 
 
+def test_rewrite_stock_hotel_reason_turns_evidence_labels_into_user_copy():
+    hotels = [
+        AccommodationOption(
+            name="\u676d\u5dde\u4e2d\u7ef4\u9999\u6ea2\u5927\u9152\u5e97",
+            reason="\u9760\u8fd1\u676d\u5dde\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u897f\u6e56\u5927\u9053333\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a2,208CNY\uff08\u7ea6736CNY/\u665a\uff09",
+        )
+    ]
+
+    _rewrite_stock_hotel_reasons(
+        hotels,
+        destination_city="\u676d\u5dde",
+        baidu_hotel_context=(
+            "Baidu nearby POI context for hotel candidates:\n"
+            "- \u676d\u5dde\u4e2d\u7ef4\u9999\u6ea2\u5927\u9152\u5e97: "
+            "\u798f\u661f\u7389\u697c(\u5c0f\u4e95\u5df718\u53f7\uff08\u8ddd\u5434\u5c71\u5e7f\u573a\u5730\u94c1\u7ad9D\u53e3370\u7c73\uff09), "
+            "\u6d77\u9e25\u8868(\u534e\u5149\u8def\u4e13\u5356\u5e97)(\u534e\u5149\u8def38-3\u53f7), "
+            "\u68c9\u9ebb\u6298\u6263\u5e97(\u6d8c\u91d1\u95e8\u793e\u533a\u5e97)(\u5b9a\u5b89\u8def\u5730\u94c1\u7ad9B\u53e3\u6b65\u884c310\u7c73)"
+        ),
+        lodging_guide_context=(
+            "RAG lodging context from prepared travel guide:\n"
+            "1. \u76ee\u7684\u5730: \u676d\u5dde \u4f4f\u5bbf\u63a8\u8350: "
+            "\u63a8\u8350\u4f4f\u5728\u897f\u6e56\u9644\u8fd1\u7684\u6c11\u5bbf\uff0c"
+            "\u73af\u5883\u4f18\u96c5\uff0c\u4ea4\u901a\u4fbf\u5229\u3002"
+        ),
+    )
+
+    reason = hotels[0].reason
+    assert "\u897f\u6e56\u5927\u9053333\u53f7" in reason
+    assert "2,208CNY" in reason
+    assert "\u5434\u5c71\u5e7f\u573a" in reason
+    assert "\u897f\u6e56\u9644\u8fd1" in reason
+    assert "\u767e\u5ea6\u5468\u8fb9 POI" not in reason
+    assert "\u76ee\u7684\u5730\u4f4f\u5bbf\u7ecf\u9a8c" not in reason
+    assert "\u53ef\u53c2\u8003" not in reason
+    assert "\u6d77\u9e25\u8868" not in reason
+    assert "\u68c9\u9ebb\u6298\u6263\u5e97" not in reason
+    assert reason.count("\uff08") <= 2
+
+
 def test_rewrite_stock_hotel_reason_ignores_rag_for_other_destination_that_mentions_origin():
     hotels = [
         AccommodationOption(
