@@ -28,6 +28,7 @@ from travel_planner_agent.live_hotel import (
     fetch_live_hotel_options_async,
     format_hotel_evidence_context,
 )
+from travel_planner_agent.hotel_selection import select_hotel_recommendations
 from travel_planner_agent.live_transport import (
     fetch_live_transport_options,
     fetch_live_transport_options_async,
@@ -637,7 +638,6 @@ async def generate_plan_async(
         live_weather = await weather_task
         transport_evidence_context = format_transport_evidence_context(live_transport)
         weather_evidence_context = _format_weather_evidence_context(live_weather)
-        hotel_evidence_context = format_hotel_evidence_context(live_hotels)
         baidu_hotel_context = fetch_baidu_hotel_area_context(
             request.destination_city,
             live_hotels,
@@ -650,6 +650,14 @@ async def generate_plan_async(
                 config=config,
             )
         )
+        selected_live_hotels = select_hotel_recommendations(
+            live_hotels,
+            request,
+            config,
+            baidu_hotel_context=baidu_hotel_context,
+            lodging_guide_context=lodging_guide_context,
+        )
+        hotel_evidence_context = format_hotel_evidence_context(selected_live_hotels)
         evidence_context = _combine_evidence_context(
             transport_evidence_context,
             weather_evidence_context,
@@ -659,7 +667,7 @@ async def generate_plan_async(
         )
         prefetched_evidence = PrefetchedEvidence(
             live_transport=live_transport,
-            live_hotels=live_hotels,
+            live_hotels=selected_live_hotels,
         )
 
         deadline.require_remaining("agent factory")
@@ -705,8 +713,8 @@ async def generate_plan_async(
                 )
 
         used_live_hotel_fallback = False
-        if not report.accommodations and live_hotels:
-            report.accommodations = live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
+        if not report.accommodations and selected_live_hotels:
+            report.accommodations = selected_live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
             used_live_hotel_fallback = True
         if used_live_hotel_fallback or any(
             _hotel_reason_reads_like_stock_template(option.reason)

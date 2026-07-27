@@ -49,6 +49,16 @@ def sample_report() -> PlanReport:
     )
 
 
+@pytest.fixture(autouse=True)
+def select_verified_hotels_without_model(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.select_hotel_recommendations",
+        lambda candidates, *args, **kwargs: [
+            candidate for candidate in candidates if candidate.realtime_verified
+        ][:6],
+    )
+
+
 def test_generate_plan_creates_agent_and_runs_runtime_adapter(monkeypatch):
     created = {}
     fake_agent = object()
@@ -907,6 +917,82 @@ def test_generate_plan_does_not_regenerate_specific_agent_hotel_reasons(monkeypa
     generated = generate_plan(request, lambda *_: None)
 
     assert generated.accommodations == report.accommodations
+
+
+def test_generate_plan_passes_selected_hotel_candidates_to_agent(monkeypatch):
+    hotel_pool = [
+        AccommodationOption(
+            name=f"Hotel {index}",
+            reason="provider reason",
+            location_note=f"Address {index}",
+            realtime_verified=True,
+            hotel_id=f"hotel-{index}",
+            price_summary=f"CNY {300 + index}",
+        )
+        for index in range(1, 9)
+    ]
+    selected = [hotel_pool[2], hotel_pool[0]]
+    evidence_contexts = []
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return []
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return hotel_pool
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
+        evidence_contexts.append(evidence_context)
+        return sample_report()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="unavailable", snippets=[], message="unavailable"
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.select_hotel_recommendations",
+        lambda *args, **kwargs: selected,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+
+    report = generate_plan(sample_request(), lambda *_: None)
+
+    assert "hotel-3" in evidence_contexts[0]
+    assert "hotel-1" in evidence_contexts[0]
+    assert "hotel-8" not in evidence_contexts[0]
+    assert [option.hotel_id for option in report.accommodations] == ["hotel-3", "hotel-1"]
 
 
 def test_generate_plan_rewrites_stock_verified_hotel_reasons_with_agent(monkeypatch):
