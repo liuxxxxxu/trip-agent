@@ -1,8 +1,24 @@
 from travel_planner_agent.hotel_selection import (
     SelectedHotelRecommendation,
     _assemble_selected_hotels,
+    select_hotel_recommendations,
 )
-from travel_planner_agent.schemas import AccommodationOption
+from travel_planner_agent.schemas import AccommodationOption, PlanRequest
+
+
+def request() -> PlanRequest:
+    return PlanRequest(
+        departure_city="Shanghai",
+        destination_city="Hangzhou",
+        departure_date="2026-08-01",
+        return_date="2026-08-03",
+        outbound_departure_time_start="08:00",
+        outbound_departure_time_end="12:00",
+        return_departure_time_start="14:00",
+        return_departure_time_end="20:00",
+        budget_min=100,
+        budget_max=1000,
+    )
 
 
 def hotel(index: int) -> AccommodationOption:
@@ -77,3 +93,21 @@ def test_assemble_selected_hotels_limits_to_six_and_dedupes():
         "hotel-5",
         "hotel-6",
     ]
+
+
+def test_select_hotel_recommendations_falls_back_to_first_limit_candidates():
+    candidates = [hotel(index) for index in range(1, 5)]
+
+    selected = select_hotel_recommendations(candidates, request(), None, limit=2)
+
+    assert selected == candidates[:2]
+
+
+def test_assemble_selected_hotels_rejects_lowercase_internal_terms():
+    for term in ("mcp", "rag", "json", "payload", "tool"):
+        selected = _assemble_selected_hotels(
+            [hotel(1)],
+            [SelectedHotelRecommendation(hotel_id="hotel-1", reason=f"Contains {term}.")],
+        )
+
+        assert selected == []

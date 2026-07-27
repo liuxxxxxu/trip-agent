@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from pydantic import BaseModel, Field, ValidationError
 
 from travel_planner_agent.schemas import AccommodationOption, PlanRequest
@@ -18,7 +15,7 @@ class SelectedHotelRecommendations(BaseModel):
     selections: list[SelectedHotelRecommendation] = Field(default_factory=list, max_length=6)
 
 
-_BLOCKED_REASON_TERMS = ("MCP", "RAG", "JSON", "payload", "tool", "宸ュ叿", "鏌ヤ环鎴愬姛")
+_BLOCKED_REASON_TERMS = ("mcp", "rag", "json", "payload", "tool", "宸ュ叿", "鏌ヤ环鎴愬姛")
 
 
 def _normalized(value: str) -> str:
@@ -36,7 +33,21 @@ def _candidate_keys(candidate: AccommodationOption) -> list[tuple[str, str]]:
 
 def _reason_is_usable(reason: str) -> bool:
     stripped = reason.strip()
-    return bool(stripped) and not any(term in stripped for term in _BLOCKED_REASON_TERMS)
+    folded = stripped.casefold()
+    return bool(stripped) and not any(term in folded for term in _BLOCKED_REASON_TERMS)
+
+
+def select_hotel_recommendations(
+    candidates: list[AccommodationOption],
+    request: PlanRequest,
+    config: object,
+    *,
+    baidu_hotel_context: str = "",
+    lodging_guide_context: str = "",
+    limit: int = 6,
+) -> list[AccommodationOption]:
+    """Return a deterministic candidate prefix until model selection is added."""
+    return candidates[: max(limit, 0)]
 
 
 def _assemble_selected_hotels(
