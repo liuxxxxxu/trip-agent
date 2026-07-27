@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from pydantic import BaseModel, Field, ValidationError
 
 from travel_planner_agent.schemas import AccommodationOption, PlanRequest
@@ -41,17 +43,68 @@ def _reason_is_usable(reason: str) -> bool:
     return bool(stripped) and not any(term in folded for term in _BLOCKED_REASON_TERMS)
 
 
-def select_hotel_recommendations(
+def _message_content_text(message: object) -> str:
+    content = getattr(message, "content", message)
+    if isinstance(content, str):
+        return content
+    return str(content)
+
+
+def _candidate_payload(candidate: AccommodationOption, index: int) -> dict[str, str]:
+    return {
+        "index": str(index),
+        "hotel_id": candidate.hotel_id,
+        "name": candidate.name,
+        "location_note": candidate.location_note,
+        "price_summary": candidate.price_summary,
+        "room_summary": candidate.room_summary,
+        "cancellation_note": candidate.cancellation_note,
+    }
+
+
+def _selection_prompt(
     candidates: list[AccommodationOption],
     request: PlanRequest,
-    config: object,
     *,
-    baidu_hotel_context: str = "",
-    lodging_guide_context: str = "",
-    limit: int = 6,
-) -> list[AccommodationOption]:
-    """Return a deterministic candidate prefix until model selection is added."""
-    return _verified_candidates(candidates)[: max(limit, 0)]
+    baidu_hotel_context: str,
+    lodging_guide_context: str,
+    limit: int,
+) -> list[dict[str, str]]:
+    payload = {
+        "request": request.model_dump(mode="json") if hasattr(request, "model_dump") else {},
+        "limit": limit,
+        "candidates": [
+            _candidate_payload(candidate, index)
+            for index, candidate in enumerate(candidates, start=1)
+        ],
+        "baidu_nearby_poi_context": baidu_hotel_context,
+        "lodging_guide_context": lodging_guide_context,
+    }
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You select hotel recommendations. Select only from the supplied candidates; "
+                "do not invent hotel names, prices, rooms, cancellation policies, or locations. "
+                "Return JSON only: {\"selections\":[{\"hotel_id\":\"...\",\"name\":\"...\",\"reason\":\"...\"}]}. "
+                "Select at most the requested limit. Each reason must explain the fit for this trip "
+                "and must not mention MCP, RAG, JSON, payload, tools, or other internal terms."
+            ),
+        },
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+
+def _parse_selection_response(response: object) -> list[SelectedHotelRecommendation]:
+    text = _message_content_text(response).strip()
+    if text.startswith("```"):
+        text = text[3:]
+        if text.lstrip().startswith("json"):
+            text = text.lstrip()[4:]
+        text = text.strip()
+        if text.endswith("```"):
+            text = text[:-3].strip()
+    return SelectedHotelRecommendations.model_validate_json(text).selections
 
 
 def _assemble_selected_hotels(
@@ -106,3 +159,43 @@ def _assemble_or_fallback(
     if len(assembled) == len(selection_prefix):
         return assembled
     return _verified_candidates(candidates)[:effective_limit]
+
+
+def select_hotel_recommendations(
+    candidates: list[AccommodationOption],
+    request: PlanRequest,
+    config: object,
+    *,
+    baidu_hotel_context: str = "",
+    lodging_guide_context: str = "",
+    limit: int = 6,
+    model: object | None = None,
+) -> list[AccommodationOption]:
+    verified_candidates = _verified_candidates(candidates)
+    if not verified_candidates:
+        return []
+
+    effective_limit = max(limit, 0)
+    if effective_limit == 0:
+        return []
+
+    try:
+        if model is None:
+            from travel_planner_agent.agent_factory import build_chat_model
+
+            model = build_chat_model(config)
+        prompt = _selection_prompt(
+            verified_candidates,
+            request,
+            baidu_hotel_context=baidu_hotel_context,
+            lodging_guide_context=lodging_guide_context,
+            limit=effective_limit,
+        )
+        response = model.invoke(prompt)
+        return _assemble_or_fallback(
+            candidates,
+            _parse_selection_response(response),
+            limit=effective_limit,
+        )
+    except (ValidationError, ValueError, json.JSONDecodeError, AttributeError, TypeError):
+        return verified_candidates[:effective_limit]

@@ -1,3 +1,5 @@
+import json
+
 from travel_planner_agent.hotel_selection import (
     SelectedHotelRecommendation,
     _assemble_or_fallback,
@@ -208,3 +210,100 @@ def test_assemble_selected_hotels_rejects_lowercase_internal_terms():
         )
 
         assert selected == []
+
+
+class FakeHotelSelectionModel:
+    def invoke(self, prompt):
+        return type(
+            "Message",
+            (),
+            {
+                "content": json.dumps(
+                    {
+                        "selections": [
+                            {
+                                "hotel_id": "hotel-3",
+                                "reason": "Closer to the requested sights with clear pricing for an easy stay.",
+                            },
+                            {
+                                "hotel_id": "hotel-1",
+                                "reason": "Complete address and room details make this a practical budget choice.",
+                            },
+                        ]
+                    }
+                )
+            },
+        )()
+
+
+def test_select_hotel_recommendations_uses_model_ids_and_preserves_facts():
+    candidates = [hotel(index) for index in range(1, 5)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=FakeHotelSelectionModel(),
+        limit=6,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-3", "hotel-1"]
+    assert selected[0].name == "Hangzhou candidate hotel 3"
+    assert selected[0].price_summary == "CNY 303"
+
+
+class InvalidHotelSelectionModel:
+    def invoke(self, prompt):
+        return type("Message", (), {"content": "not json"})()
+
+
+def test_select_hotel_recommendations_falls_back_on_invalid_model_output():
+    candidates = [hotel(index) for index in range(1, 9)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=InvalidHotelSelectionModel(),
+        limit=6,
+    )
+
+    assert [option.hotel_id for option in selected] == [
+        "hotel-1",
+        "hotel-2",
+        "hotel-3",
+        "hotel-4",
+        "hotel-5",
+        "hotel-6",
+    ]
+
+
+def test_select_hotel_recommendations_falls_back_on_partial_invalid_model_output():
+    class PartiallyInvalidModel:
+        def invoke(self, prompt):
+            return type(
+                "Message",
+                (),
+                {
+                    "content": json.dumps(
+                        {
+                            "selections": [
+                                {"hotel_id": "hotel-3", "reason": "Great location."},
+                                {"hotel_id": "missing", "reason": "Unknown hotel."},
+                            ]
+                        }
+                    )
+                },
+            )()
+
+    candidates = [hotel(index) for index in range(1, 5)]
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=PartiallyInvalidModel(),
+        limit=2,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-2"]
+    assert [option.reason for option in selected] == ["provider reason", "provider reason"]
