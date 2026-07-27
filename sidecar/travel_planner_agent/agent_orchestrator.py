@@ -13,6 +13,7 @@ from travel_planner_agent.agent_factory import (
     create_travel_butler_agent_async,
 )
 from travel_planner_agent.agent_runtime import (
+    EvidenceBundle,
     PrefetchedEvidence,
     run_agent_with_repair,
     run_agent_with_repair_async,
@@ -43,6 +44,7 @@ from travel_planner_agent.tools.weather import get_weather_context
 
 
 WEATHER_FETCH_TIMEOUT_SECONDS = 20
+TRANSPORT_CANDIDATES_PER_DIRECTION = 3
 
 _DEFAULT_FETCH_LIVE_TRANSPORT_OPTIONS = fetch_live_transport_options
 _DEFAULT_FETCH_LIVE_HOTEL_OPTIONS = fetch_live_hotel_options
@@ -221,13 +223,23 @@ async def _create_agent_for_generation(
 
 
 def _fallback_apply_live_transport(report: PlanReport, live_transport: list[Any]) -> None:
-    verified_live_transport = [
-        option for option in live_transport if option.realtime_verified
-    ]
-    if not verified_live_transport or report.transport:
+    live_transport_candidates = _live_transport_candidates(live_transport)
+    if not live_transport_candidates:
         return
 
-    report.transport = verified_live_transport
+    live_directions = {
+        str(getattr(option, "direction", "") or "").strip()
+        for option in live_transport_candidates
+    }
+    report.transport = [
+        *live_transport_candidates,
+        *[
+            option
+            for option in report.transport
+            if str(getattr(option, "direction", "") or "").strip()
+            not in live_directions
+        ],
+    ]
     report.practical_reminders = [
         reminder
         for reminder in report.practical_reminders
@@ -235,6 +247,21 @@ def _fallback_apply_live_transport(report: PlanReport, live_transport: list[Any]
         and "12306实时查询" not in reminder
         and "12306实时余票" not in reminder
     ]
+
+
+def _live_transport_candidates(live_transport: list[Any]) -> list[Any]:
+    counts_by_direction: dict[str, int] = {}
+    candidates: list[Any] = []
+    for option in live_transport:
+        direction = str(getattr(option, "direction", "") or "").strip()
+        if not direction:
+            continue
+        count = counts_by_direction.get(direction, 0)
+        if count >= TRANSPORT_CANDIDATES_PER_DIRECTION:
+            continue
+        counts_by_direction[direction] = count + 1
+        candidates.append(option)
+    return candidates
 
 
 def _fallback_apply_weather(report: PlanReport, weather: WeatherSection | None) -> None:
@@ -659,9 +686,12 @@ async def generate_plan_async(
             baidu_hotel_context,
             lodging_guide_context,
         )
-        prefetched_evidence = PrefetchedEvidence(
+        prefetched_evidence = EvidenceBundle(
             live_transport=live_transport,
+            weather=live_weather,
             live_hotels=live_hotels,
+            baidu_hotel_context=baidu_hotel_context,
+            lodging_guide_context=lodging_guide_context,
         )
 
         deadline.require_remaining("agent factory")
@@ -685,12 +715,12 @@ async def generate_plan_async(
         deadline.require_remaining("weather fetch")
         _fallback_apply_weather(report, live_weather)
 
-        if any(
-            option.realtime_verified
-            and _hotel_reason_reads_like_stock_template(option.reason)
-            for option in report.accommodations
-        ):
-            rewritten = await _rewrite_hotel_reasons_with_agent_async(
+        if not report.accommodations and live_hotels:
+            report.accommodations = live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
+        report.accommodations = report.accommodations[:HOTEL_RECOMMENDATION_LIMIT]
+
+        if any(option.realtime_verified for option in report.accommodations):
+            await _rewrite_hotel_reasons_with_agent_async(
                 report.accommodations,
                 request,
                 config,
@@ -698,29 +728,6 @@ async def generate_plan_async(
                 lodging_guide_context=lodging_guide_context,
                 deadline=deadline,
             )
-            if not rewritten:
-                _rewrite_stock_hotel_reasons(
-                    report.accommodations,
-                    destination_city=request.destination_city,
-                    baidu_hotel_context=baidu_hotel_context,
-                    lodging_guide_context=lodging_guide_context,
-                )
-
-        used_live_hotel_fallback = False
-        if not report.accommodations and live_hotels:
-            report.accommodations = live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
-            used_live_hotel_fallback = True
-        if used_live_hotel_fallback or any(
-            _hotel_reason_reads_like_stock_template(option.reason)
-            for option in report.accommodations
-        ):
-            if used_live_hotel_fallback:
-                _rewrite_stock_hotel_reasons(
-                    report.accommodations,
-                    destination_city=request.destination_city,
-                    baidu_hotel_context=baidu_hotel_context,
-                    lodging_guide_context=lodging_guide_context,
-                )
         return report
     finally:
         pending_tasks = [task for task in background_tasks if not task.done()]
