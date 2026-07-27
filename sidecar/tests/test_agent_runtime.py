@@ -126,6 +126,25 @@ def test_validate_hotel_reasons_accepts_specific_evidence_backed_reason():
     validate_hotel_reasons({}, sample_request(), report)
 
 
+def test_validate_hotel_reasons_rejects_generic_fact_free_reason():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            location_note="No. 1 Lake Road",
+            price_summary="CNY 350 including tax",
+            room_summary="Deluxe room available",
+            reason=(
+                "This hotel works well as a city base, and the route can stay flexible."
+            ),
+            realtime_verified=True,
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="reason does not mention hotel evidence"):
+        validate_hotel_reasons({}, sample_request(), report)
+
+
 def sample_report() -> PlanReport:
     return PlanReport.model_validate(
         {
