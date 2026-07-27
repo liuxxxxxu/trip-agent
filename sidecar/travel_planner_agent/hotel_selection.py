@@ -100,6 +100,8 @@ def _assemble_or_fallback(
         return []
 
     selection_prefix = selections[:effective_limit]
+    if not selection_prefix:
+        return _verified_candidates(candidates)[:effective_limit]
     assembled = _assemble_selected_hotels(candidates, selection_prefix, limit=effective_limit)
     if len(assembled) == len(selection_prefix):
         return assembled

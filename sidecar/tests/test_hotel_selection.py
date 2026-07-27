@@ -146,6 +146,15 @@ def test_assemble_or_fallback_uses_verified_candidates_for_invalid_selections():
     assert [option.hotel_id for option in selected] == ["hotel-2", "hotel-3"]
 
 
+def test_assemble_or_fallback_uses_verified_candidates_for_empty_selections():
+    candidates = [hotel(1), hotel(2), hotel(3)]
+
+    selected = _assemble_or_fallback(candidates, [], limit=2)
+
+    assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-2"]
+    assert [option.reason for option in selected] == ["provider reason", "provider reason"]
+
+
 def test_assemble_or_fallback_falls_back_for_mixed_valid_and_unknown_selections():
     candidates = [hotel(1), hotel(2), hotel(3)]
 

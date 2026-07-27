@@ -56,3 +56,6 @@ The working tree contains unrelated pre-existing changes and untracked files; th
 - Final edge-case fix: `_assemble_or_fallback` now accepts assembled selections only when the effective selection prefix is fully valid and usable; mixed valid/unknown and mixed valid/blocked selections fall back to the deterministic verified prefix.
 - Final edge-case fix: `_assemble_selected_hotels` returns `[]` for non-positive limits.
 - Verification: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_hotel_selection.py -v` passed with 11 tests; `git diff --check` passed.
+
+- Empty-selection fix: _assemble_or_fallback now treats an empty selection response as unusable and falls back to the deterministic verified prefix; added regression coverage.
+- Verification: D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_hotel_selection.py -v passed with 12 tests; git diff --check -- sidecar/travel_planner_agent/hotel_selection.py sidecar/tests/test_hotel_selection.py reported only Git line-ending conversion warnings.
