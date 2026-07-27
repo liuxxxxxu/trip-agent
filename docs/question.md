@@ -21,7 +21,11 @@ flowchart TD
     F --> G3["并发预取 live hotels<br/>fetch_live_hotel_options_async"]
 
     G1 --> H1["format_transport_evidence_context"]
-    G3 --> H2["format_hotel_evidence_context"]
+    G3 --> G3A["Hotel MCP verified candidate pool<br/>up to 30 deduped hotels"]
+    G3A --> G3B["deterministic dedupe / rank"]
+    G3B --> G3C["model selects up to 6 by hotel_id/name<br/>and writes reasons only"]
+    G3C --> G3D["deterministic assembly<br/>authoritative AccommodationOption facts"]
+    G3D --> H2["format_hotel_evidence_context"]
     G3 --> H3["fetch_baidu_hotel_area_context"]
     F --> H4["retrieve_lodging_guide_context<br/>只查询已准备好的 Milvus RAG"]
     G2 --> W["WeatherSection<br/>real_forecast / unavailable"]
@@ -142,42 +146,6 @@ PlanRequest
 - 12306 和酒店 MCP 工具如何被加载？
 - 为什么 MCP 工具调用外面要包一层超时代理？
 - 工具名为什么需要 sanitize 和 alias 映射？
-
-### Q6. 为什么工具模块要拆成“确定性能力函数”和 LangChain `@tool` 包装？
-
-面试官想考：你是否理解工具不是给模型玩的函数，而是系统能力边界。
-
-追问点：
-- 哪些逻辑适合放在工具内部，而不是 prompt 内？
-- 如何让工具不依赖真实 LLM 也能单测？
-- 同一能力为什么既可以被 Agent 调用，也可以被 orchestrator 后处理调用？
-
-### Q7. MCP 可用时，为什么要移除本地交通 fallback 工具？
-
-面试官想考：你是否理解“工具菜单裁剪”比“提示词提醒”更可靠。
-
-追问点：
-- 如果同时暴露 12306 MCP 和 `get_transport_context`，Agent 可能犯什么错？
-- 为什么不能只在 system prompt 里写“优先用 12306”？
-- `requires_live_transport_evidence` 标记如何影响后续校验？
-
-### Q8. `filter_mountable_tools` 为什么要用探针 Agent 验证工具是否可挂载？
-
-面试官想考：你是否关注工具 schema 和模型兼容性问题。
-
-追问点：
-- 什么情况下一个工具“存在”但不能被 Agent 挂载？
-- 挂载失败时为什么要过滤，而不是让整个 Agent 创建失败？
-- 过滤结果如何通过 progress 暴露给桌面端？
-
-### Q9. 酒店 MCP 工具为什么需要 payload 归一化？
-
-面试官想考：你是否理解外部工具协议和模型输出之间经常存在格式缝隙。
-
-追问点：
-- `placeType` 中文别名为什么要映射成英文枚举？
-- “杭州东站”等地点别名为什么要规范化？
-- 这种归一化应该放在 prompt、前端，还是工具代理层？
 
 ## 三、中间件机制
 
@@ -543,7 +511,9 @@ stdio 不需要开放 HTTP 端口，适合桌面 sidecar，分发和安全边界
 
 ### A20. 酒店候选和理由重写
 
-酒店 MCP 负责给出真实候选、价格、房型、取消政策等事实，但 Agent 生成的推荐理由可能模板化或不够贴合行程。项目会识别 stock template reason，优先用小模型补写理由，失败时用确定性模板基于地址、价格、周边 POI 和 RAG 住宿经验重写。没有实时证据的伪具体酒店会被降级或移除，避免误导用户。
+Hotel MCP now collects a wider verified candidate pool, up to 30 deduped hotels. The model does not author hotel facts directly. It selects up to 6 candidates by hotel_id/name and writes only reason text. Code assembles final AccommodationOption values from the verified candidate pool, preserving authoritative name, id, location, price, room, cancellation, and realtime_verified fields.
+
+流程是：Hotel MCP 先收集最多 30 个已验证候选，确定性代码去重并排序；模型只按 `hotel_id`/名称选择最多 6 个候选并生成理由；确定性代码再从已验证候选池组装最终 `AccommodationOption`，最后随证据传入并汇总为 `PlanReport`。如果模型选择无效，代码使用候选池中的有效项降级；旧的 stock template reason 重写逻辑仍作为安全网。
 
 ### A21. 外部工具全不可用是否直接失败
 
@@ -575,7 +545,7 @@ schema 能保证字段存在、类型正确、枚举合法、金额非负、日�
 
 ### A28. 实时酒店证据校验
 
-具体酒店推荐风险很高，必须由 hotel search/detail 证据支撑。校验会检查酒店名、hotel_id、地址、价格、房型、取消政策等字段是否能和工具返回记录互相印证。泛化酒店名会被降级；没有实时证据的价格、房型、取消政策会被清空，避免把模型生成内容包装成真实库存。
+具体酒店推荐风险很高，必须由已验证候选池支撑。Hotel MCP 先提供最多 30 个去重候选，确定性代码排序后交给模型选择最多 6 个 `hotel_id`/名称和理由。校验会检查选择的 id/name 是否存在于候选池；最终酒店名、id、地址、价格、房型、取消政策和 `realtime_verified` 都由确定性代码从候选池复制，避免把模型生成内容包装成真实库存。
 
 ### A29. 景点证据过滤
 
