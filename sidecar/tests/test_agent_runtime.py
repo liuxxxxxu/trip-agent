@@ -6,6 +6,7 @@ import pytest
 
 import travel_planner_agent.agent_runtime as agent_runtime
 from travel_planner_agent.agent_runtime import (
+    PrefetchedEvidence,
     agent_requires_live_hotel,
     build_agent_user_message,
     extract_plan_report,
@@ -552,6 +553,18 @@ def test_live_hotel_evidence_accepts_verified_accommodation_with_matching_search
         {"messages": matching_hotel_evidence_messages()},
         sample_request(),
         report,
+    )
+
+
+def test_live_hotel_accepts_prefetched_verified_options_without_agent_tool_messages():
+    report = sample_report()
+    report.accommodations = [verified_accommodation()]
+
+    validate_live_hotel_evidence(
+        {"messages": []},
+        sample_request(),
+        report,
+        prefetched_evidence=PrefetchedEvidence(live_hotels=report.accommodations),
     )
 
 
@@ -2172,6 +2185,21 @@ def test_live_transport_evidence_accepts_successful_ticket_calls_for_both_direct
     }
 
     validate_live_transport_evidence(output, sample_request(), report)
+
+
+def test_live_transport_accepts_prefetched_verified_options_without_agent_tool_messages():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+
+    validate_live_transport_evidence(
+        {"messages": []},
+        sample_request(),
+        report,
+        prefetched_evidence=PrefetchedEvidence(live_transport=report.transport),
+    )
 
 
 def test_live_transport_evidence_accepts_mcp_train_date_argument():

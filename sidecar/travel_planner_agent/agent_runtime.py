@@ -95,6 +95,12 @@ class ToolResultEvidence:
     message_index: int
 
 
+@dataclass(frozen=True)
+class PrefetchedEvidence:
+    live_transport: list[object] | None = None
+    live_hotels: list[object] | None = None
+
+
 def build_agent_user_message(
     request: PlanRequest, evidence_context: str = ""
 ) -> str:
@@ -452,6 +458,7 @@ def validate_live_transport_evidence(
     report: PlanReport,
     *,
     require_live_transport: bool = False,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_options = [option for option in report.transport if option.realtime_verified]
@@ -482,6 +489,13 @@ def validate_live_transport_evidence(
         for call, _ in ticket_results
     )
     if not (has_outbound and has_return):
+        if _prefetched_transport_supports_report(
+            prefetched_evidence,
+            request,
+            verified_options,
+            require_live_transport=require_live_transport,
+        ):
+            return
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 ticket evidence "
             "for both outbound and return directions "
@@ -518,10 +532,87 @@ def validate_live_transport_evidence(
         }
     )
     if missing_prices:
+        if _prefetched_transport_supports_report(
+            prefetched_evidence,
+            request,
+            verified_options,
+            require_live_transport=require_live_transport,
+        ):
+            return
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 fare evidence for: "
             + ", ".join(missing_prices)
         )
+
+
+def _prefetched_transport_supports_report(
+    prefetched_evidence: PrefetchedEvidence | None,
+    request: PlanRequest,
+    verified_options: list[object],
+    *,
+    require_live_transport: bool = False,
+) -> bool:
+    prefetched_options = (
+        prefetched_evidence.live_transport if prefetched_evidence is not None else None
+    )
+    if not prefetched_options:
+        return False
+    verified_prefetched = [
+        option
+        for option in prefetched_options
+        if getattr(option, "realtime_verified", False) is True
+    ]
+    if not verified_prefetched:
+        return False
+
+    if require_live_transport or verified_options:
+        if not _prefetched_transport_has_direction(
+            verified_prefetched, "outbound", request
+        ) or not _prefetched_transport_has_direction(
+            verified_prefetched, "return", request
+        ):
+            return False
+
+    return all(
+        _prefetched_transport_has_matching_option(option, verified_prefetched)
+        for option in verified_options
+    )
+
+
+def _prefetched_transport_has_direction(
+    prefetched_options: list[object],
+    direction: str,
+    request: PlanRequest,
+) -> bool:
+    expected_departure = (
+        request.departure_city if direction == "outbound" else request.destination_city
+    )
+    expected_arrival = (
+        request.destination_city if direction == "outbound" else request.departure_city
+    )
+    return any(
+        getattr(option, "direction", "") == direction
+        and _station_matches_requested_place(
+            getattr(option, "departure_station", None), expected_departure
+        )
+        and _station_matches_requested_place(
+            getattr(option, "arrival_station", None), expected_arrival
+        )
+        for option in prefetched_options
+    )
+
+
+def _prefetched_transport_has_matching_option(
+    report_option: object,
+    prefetched_options: list[object],
+) -> bool:
+    train_no = getattr(report_option, "train_no", "")
+    direction = getattr(report_option, "direction", "")
+    return any(
+        getattr(candidate, "direction", "") == direction
+        and getattr(candidate, "train_no", "") == train_no
+        for candidate in prefetched_options
+    )
 
 
 def _transport_option_has_ticket_result(
@@ -701,6 +792,7 @@ def validate_live_hotel_evidence(
     request: PlanRequest,
     report: PlanReport,
     *,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_accommodations = [
@@ -725,6 +817,14 @@ def validate_live_hotel_evidence(
         require_result_after_call=True,
         tool_name_aliases=tool_name_aliases,
     )
+    if (
+        not search_results
+        and not detail_results
+        and _prefetched_hotels_support_report(
+            prefetched_evidence, verified_accommodations
+        )
+    ):
+        return
     missing_search = []
     missing_detail = []
     for accommodation in verified_accommodations:
@@ -749,6 +849,10 @@ def validate_live_hotel_evidence(
         if not has_ordered_detail:
             missing_detail.append(accommodation.name)
     if missing_search or missing_detail:
+        if _prefetched_hotels_support_report(
+            prefetched_evidence, verified_accommodations
+        ):
+            return
         missing_phases = []
         if missing_search:
             missing_phases.append(
@@ -762,6 +866,68 @@ def validate_live_hotel_evidence(
             "realtime_verified accommodations require matching successful hotel MCP "
             "evidence from both phases: " + "; ".join(missing_phases)
         )
+
+
+def _prefetched_hotels_support_report(
+    prefetched_evidence: PrefetchedEvidence | None,
+    verified_accommodations: list[object],
+) -> bool:
+    prefetched_hotels = (
+        prefetched_evidence.live_hotels if prefetched_evidence is not None else None
+    )
+    if not prefetched_hotels:
+        return False
+    verified_prefetched = [
+        option
+        for option in prefetched_hotels
+        if getattr(option, "realtime_verified", False) is True
+    ]
+    if not verified_prefetched:
+        return False
+    return all(
+        _prefetched_hotels_have_matching_option(accommodation, verified_prefetched)
+        for accommodation in verified_accommodations
+    )
+
+
+def _prefetched_hotels_have_matching_option(
+    accommodation: object,
+    prefetched_hotels: list[object],
+) -> bool:
+    return any(
+        _prefetched_hotel_matches_report(accommodation, candidate)
+        for candidate in prefetched_hotels
+    )
+
+
+def _prefetched_hotel_matches_report(
+    accommodation: object, candidate: object
+) -> bool:
+    candidate_record = _hotel_option_record(candidate)
+    if not candidate_record:
+        return False
+    if not _hotel_search_candidate_matches(accommodation, candidate_record):
+        return False
+    return _hotel_detail_payloads_support_report(accommodation, candidate_record)
+
+
+def _hotel_option_record(option: object) -> dict[str, object]:
+    if hasattr(option, "model_dump"):
+        payload = option.model_dump()
+    elif hasattr(option, "dict"):
+        payload = option.dict()
+    elif isinstance(option, dict):
+        payload = option
+    else:
+        payload = {
+            "name": getattr(option, "name", ""),
+            "hotel_id": getattr(option, "hotel_id", ""),
+            "location_note": getattr(option, "location_note", ""),
+            "price_summary": getattr(option, "price_summary", ""),
+            "room_summary": getattr(option, "room_summary", ""),
+            "cancellation_note": getattr(option, "cancellation_note", ""),
+        }
+    return payload if isinstance(payload, dict) else {}
 
 
 def _normalized_hotel_value(value: object) -> str | None:
