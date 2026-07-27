@@ -568,6 +568,21 @@ def test_live_hotel_accepts_prefetched_verified_options_without_agent_tool_messa
     )
 
 
+def test_local_accommodation_fallback_does_not_satisfy_realtime_evidence():
+    report = sample_report()
+    verified = verified_accommodation()
+    fallback = verified.model_copy(update={"realtime_verified": False})
+    report.accommodations = [verified]
+
+    with pytest.raises(RuntimeError, match="realtime_verified accommodations"):
+        validate_live_hotel_evidence(
+            {"messages": []},
+            sample_request(),
+            report,
+            prefetched_evidence=PrefetchedEvidence(live_hotels=[fallback]),
+        )
+
+
 def test_live_hotel_evidence_rejects_fabricated_location_note():
     report = sample_report()
     accommodation = verified_accommodation()
@@ -2200,6 +2215,26 @@ def test_live_transport_accepts_prefetched_verified_options_without_agent_tool_m
         report,
         prefetched_evidence=PrefetchedEvidence(live_transport=report.transport),
     )
+
+
+def test_local_transport_fallback_does_not_satisfy_realtime_evidence():
+    report = sample_report()
+    report.transport = [
+        verified_transport_option("outbound", "G123"),
+        verified_transport_option("return", "G456"),
+    ]
+    fallback_transport = [
+        option.model_copy(update={"realtime_verified": False})
+        for option in report.transport
+    ]
+
+    with pytest.raises(RuntimeError, match="realtime_verified transport"):
+        validate_live_transport_evidence(
+            {"messages": []},
+            sample_request(),
+            report,
+            prefetched_evidence=PrefetchedEvidence(live_transport=fallback_transport),
+        )
 
 
 def test_live_transport_evidence_accepts_mcp_train_date_argument():
