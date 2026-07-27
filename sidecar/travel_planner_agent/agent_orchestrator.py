@@ -12,6 +12,7 @@ from travel_planner_agent.agent_factory import (
     create_travel_butler_agent_async,
 )
 from travel_planner_agent.agent_runtime import (
+    PrefetchedEvidence,
     run_agent_with_repair,
     run_agent_with_repair_async,
 )
@@ -176,6 +177,7 @@ async def _run_agent_for_generation(
     progress: Callable[[str, str], None],
     *,
     evidence_context: str,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     deadline: GenerationDeadline | None,
 ) -> PlanReport:
     if run_agent_with_repair is _DEFAULT_RUN_AGENT_WITH_REPAIR:
@@ -184,6 +186,7 @@ async def _run_agent_for_generation(
             request,
             progress,
             evidence_context=evidence_context,
+            prefetched_evidence=prefetched_evidence,
             deadline=deadline,
         )
     return await _maybe_await(
@@ -192,6 +195,7 @@ async def _run_agent_for_generation(
             request,
             progress,
             evidence_context=evidence_context,
+            prefetched_evidence=prefetched_evidence,
             deadline=deadline,
         )
     )
@@ -598,6 +602,10 @@ async def generate_plan_async(
             baidu_hotel_context,
             lodging_guide_context,
         )
+        prefetched_evidence = PrefetchedEvidence(
+            live_transport=live_transport,
+            live_hotels=live_hotels,
+        )
 
         deadline.require_remaining("agent factory")
         agent = await _create_agent_for_generation(
@@ -611,6 +619,7 @@ async def generate_plan_async(
             request,
             progress,
             evidence_context=evidence_context,
+            prefetched_evidence=prefetched_evidence,
             deadline=deadline,
         )
 

@@ -373,7 +373,9 @@ def test_generate_plan_passes_hotel_baidu_and_rag_evidence_to_agent(monkeypatch)
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         captured["evidence_context"] = evidence_context
         report = sample_report()
         report.accommodations = live_hotels
@@ -432,6 +434,95 @@ def test_generate_plan_passes_hotel_baidu_and_rag_evidence_to_agent(monkeypatch)
     assert "\u9ec4\u571f\u5cad\u9002\u5408\u9884\u7b97\u578b\u6362\u4e58" in context
 
 
+def test_generate_plan_passes_prefetched_evidence_to_agent_runtime(monkeypatch):
+    request = sample_request()
+    captured = {}
+    live_transport = PlanReport.model_validate(
+        {
+            **sample_report().model_dump(),
+            "transport": [
+                {
+                    "direction": "outbound",
+                    "train_no": "G123",
+                    "departure_station": "Shanghai Hongqiao",
+                    "arrival_station": "Hangzhou East",
+                    "departure_time": "09:00",
+                    "arrival_time": "10:00",
+                    "duration": "01:00",
+                    "seat_summary": "Second class available",
+                    "price_summary": "CNY 73",
+                    "reason": "Live option",
+                    "realtime_verified": True,
+                }
+            ],
+        }
+    ).transport
+    live_hotels = [
+        AccommodationOption(
+            name="West Lake Hotel",
+            reason="Live option",
+            location_note="West Lake District",
+            realtime_verified=True,
+            hotel_id="hotel-1",
+            price_summary="CNY 350 including tax",
+        )
+    ]
+
+    async def fake_transport(request, config, progress, *, deadline=None):
+        return live_transport
+
+    async def fake_weather(request, progress, *, deadline=None):
+        return None
+
+    async def fake_hotels(request, config, progress, *, deadline=None):
+        return live_hotels
+
+    async def fake_create_agent(config, progress, *, deadline=None):
+        return object()
+
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
+        captured["prefetched_evidence"] = prefetched_evidence
+        return sample_report()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
+        fake_transport,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_weather_for_generation",
+        fake_weather,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._fetch_live_hotels_for_generation",
+        fake_hotels,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._create_agent_for_generation",
+        fake_create_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator._run_agent_for_generation",
+        fake_run_agent,
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
+        lambda *args, **kwargs: GuideRetrievalResult(
+            status="no_context", snippets=[], message="none"
+        ),
+    )
+
+    generate_plan(request, lambda *_: None)
+
+    assert captured["prefetched_evidence"].live_transport == live_transport
+    assert captured["prefetched_evidence"].live_hotels == live_hotels
+
+
 def test_generate_plan_passes_weather_evidence_to_agent(monkeypatch):
     request = sample_request()
     captured = {}
@@ -455,7 +546,9 @@ def test_generate_plan_passes_weather_evidence_to_agent(monkeypatch):
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         captured["evidence_context"] = evidence_context
         report = sample_report()
         report.weather = live_weather
@@ -526,7 +619,9 @@ def test_generate_plan_uses_live_hotel_fallback_only_when_agent_has_no_accommoda
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         return sample_report()
 
     monkeypatch.setattr(
@@ -590,7 +685,9 @@ def test_generate_plan_rewrites_live_hotel_fallback_from_evidence_without_reason
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         return sample_report()
 
     async def fail_if_called(*args, **kwargs):
@@ -674,7 +771,9 @@ def test_generate_plan_does_not_regenerate_agent_hotel_reasons(monkeypatch):
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         return report
 
     async def fail_if_called(*args, **kwargs):
@@ -751,7 +850,9 @@ def test_generate_plan_rewrites_live_hotel_fallback_reason_from_evidence(
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         return sample_report()
 
     async def unavailable_reason_agent(*args, **kwargs):
@@ -839,7 +940,9 @@ def test_generate_plan_does_not_use_unrelated_rag_lodging_context(monkeypatch):
     async def fake_create_agent(config, progress, *, deadline=None):
         return object()
 
-    async def fake_run_agent(agent, request, progress, *, evidence_context, deadline=None):
+    async def fake_run_agent(
+        agent, request, progress, *, evidence_context, prefetched_evidence=None, deadline=None
+    ):
         return sample_report()
 
     async def unavailable_reason_agent(*args, **kwargs):

@@ -1407,6 +1407,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
     report: PlanReport,
     request: PlanRequest,
     tool_name_aliases: dict[str, str] | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> None:
     for accommodation in report.accommodations:
         if is_generic_accommodation_name(accommodation.name):
@@ -1423,6 +1424,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
                 agent_output,
                 request,
                 accommodation_report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
         except RuntimeError:
@@ -1511,12 +1513,14 @@ def _remove_unsupported_transport(
     report: PlanReport,
     request: PlanRequest,
     tool_name_aliases: dict[str, str] | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> None:
     try:
         validate_live_transport_evidence(
             agent_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
     except RuntimeError:
@@ -1596,6 +1600,7 @@ async def run_agent_with_repair_async(
     progress: Callable[[str, str], None],
     evidence_context: str = "",
     deadline: GenerationDeadline | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> PlanReport:
     tool_name_aliases = getattr(agent, "_tool_name_aliases", {})
     if not isinstance(tool_name_aliases, dict):
@@ -1615,12 +1620,14 @@ async def run_agent_with_repair_async(
             first_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
         validate_live_hotel_evidence(
             first_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
         validate_hotel_reasons(
@@ -1630,7 +1637,11 @@ async def run_agent_with_repair_async(
             tool_name_aliases=tool_name_aliases,
         )
         _remove_unsupported_transport(
-            first_output, report, request, tool_name_aliases=tool_name_aliases
+            first_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
         )
         _remove_unsupported_verified_attractions(
             first_output, report, tool_name_aliases=tool_name_aliases
@@ -1640,6 +1651,7 @@ async def run_agent_with_repair_async(
             report,
             request,
             tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
         )
         return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
@@ -1665,12 +1677,14 @@ async def run_agent_with_repair_async(
                 repaired_output,
                 request,
                 report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
             validate_live_hotel_evidence(
                 repaired_output,
                 request,
                 report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
             validate_hotel_reasons(
@@ -1680,7 +1694,11 @@ async def run_agent_with_repair_async(
                 tool_name_aliases=tool_name_aliases,
             )
             _remove_unsupported_transport(
-                repaired_output, report, request, tool_name_aliases=tool_name_aliases
+                repaired_output,
+                report,
+                request,
+                tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
             )
             _remove_unsupported_verified_attractions(
                 repaired_output, report, tool_name_aliases=tool_name_aliases
@@ -1690,6 +1708,7 @@ async def run_agent_with_repair_async(
                 report,
                 request,
                 tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
             )
             return report
         except (ValidationError, ValueError) as repair_error:
@@ -1699,7 +1718,11 @@ async def run_agent_with_repair_async(
             ) from repair_error
         except RuntimeError:
             _remove_unsupported_transport(
-                repaired_output, report, request, tool_name_aliases=tool_name_aliases
+                repaired_output,
+                report,
+                request,
+                tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
             )
             _remove_unsupported_verified_attractions(
                 repaired_output, report, tool_name_aliases=tool_name_aliases
@@ -1709,6 +1732,7 @@ async def run_agent_with_repair_async(
                 report,
                 request,
                 tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
             )
             return report
 
@@ -1719,6 +1743,7 @@ def run_agent_with_repair(
     progress: Callable[[str, str], None],
     evidence_context: str = "",
     deadline: GenerationDeadline | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> PlanReport:
     return asyncio.run(
         run_agent_with_repair_async(
@@ -1727,5 +1752,6 @@ def run_agent_with_repair(
             progress,
             evidence_context=evidence_context,
             deadline=deadline,
+            prefetched_evidence=prefetched_evidence,
         )
     )
