@@ -203,7 +203,17 @@ def test_assemble_or_fallback_uses_verified_candidates_for_blocked_selections():
 
 
 def test_assemble_selected_hotels_rejects_lowercase_internal_terms():
-    for term in ("mcp", "rag", "json", "payload", "tool"):
+    for term in ("mcp", "rag", "json", "payload", "tool", "工具", "查价成功"):
+        selected = _assemble_selected_hotels(
+            [hotel(1)],
+            [SelectedHotelRecommendation(hotel_id="hotel-1", reason=f"Contains {term}.")],
+        )
+
+        assert selected == []
+
+
+def test_assemble_selected_hotels_rejects_chinese_internal_terms():
+    for term in ("\u5de5\u5177", "\u67e5\u4ef7\u6210\u529f"):
         selected = _assemble_selected_hotels(
             [hotel(1)],
             [SelectedHotelRecommendation(hotel_id="hotel-1", reason=f"Contains {term}.")],
@@ -265,6 +275,31 @@ def test_select_hotel_recommendations_falls_back_on_invalid_model_output():
         request(),
         config=object(),
         model=InvalidHotelSelectionModel(),
+        limit=6,
+    )
+
+    assert [option.hotel_id for option in selected] == [
+        "hotel-1",
+        "hotel-2",
+        "hotel-3",
+        "hotel-4",
+        "hotel-5",
+        "hotel-6",
+    ]
+
+
+def test_select_hotel_recommendations_falls_back_when_model_invocation_raises():
+    class FailingHotelSelectionModel:
+        def invoke(self, prompt):
+            raise RuntimeError("provider unavailable")
+
+    candidates = [hotel(index) for index in range(1, 9)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=FailingHotelSelectionModel(),
         limit=6,
     )
 

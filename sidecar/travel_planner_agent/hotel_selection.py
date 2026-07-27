@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from travel_planner_agent.schemas import AccommodationOption, PlanRequest
 
@@ -17,7 +17,7 @@ class SelectedHotelRecommendations(BaseModel):
     selections: list[SelectedHotelRecommendation] = Field(default_factory=list, max_length=6)
 
 
-_BLOCKED_REASON_TERMS = ("mcp", "rag", "json", "payload", "tool", "宸ュ叿", "鏌ヤ环鎴愬姛")
+_BLOCKED_REASON_TERMS = ("mcp", "rag", "json", "payload", "tool", "\u5de5\u5177", "\u67e5\u4ef7\u6210\u529f")
 
 
 def _normalized(value: str) -> str:
@@ -197,5 +197,5 @@ def select_hotel_recommendations(
             _parse_selection_response(response),
             limit=effective_limit,
         )
-    except (ValidationError, ValueError, json.JSONDecodeError, AttributeError, TypeError):
+    except Exception:
         return verified_candidates[:effective_limit]

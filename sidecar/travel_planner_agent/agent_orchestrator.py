@@ -691,36 +691,51 @@ async def generate_plan_async(
         deadline.require_remaining("weather fetch")
         _fallback_apply_weather(report, live_weather)
 
-        if any(
-            option.realtime_verified
-            and _hotel_reason_reads_like_stock_template(option.reason)
-            for option in report.accommodations
-        ):
-            rewritten = await _rewrite_hotel_reasons_with_agent_async(
-                report.accommodations,
-                request,
-                config,
-                baidu_hotel_context=baidu_hotel_context,
-                lodging_guide_context=lodging_guide_context,
-                deadline=deadline,
-            )
-            if not rewritten:
+        if selected_live_hotels:
+            report.accommodations = selected_live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
+            provider_reasons = {
+                (option.hotel_id, option.name): option.reason
+                for option in live_hotels
+                if option.realtime_verified
+            }
+            provider_fallback_reasons = [
+                option
+                for option in report.accommodations
+                if provider_reasons.get((option.hotel_id, option.name)) == option.reason
+                and _hotel_reason_reads_like_stock_template(option.reason)
+            ]
+            if provider_fallback_reasons:
                 _rewrite_stock_hotel_reasons(
-                    report.accommodations,
+                    provider_fallback_reasons,
                     destination_city=request.destination_city,
                     baidu_hotel_context=baidu_hotel_context,
                     lodging_guide_context=lodging_guide_context,
                 )
-
-        used_live_hotel_fallback = False
-        if not report.accommodations and selected_live_hotels:
-            report.accommodations = selected_live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
-            used_live_hotel_fallback = True
-        if used_live_hotel_fallback or any(
-            _hotel_reason_reads_like_stock_template(option.reason)
-            for option in report.accommodations
-        ):
-            if used_live_hotel_fallback:
+        else:
+            if any(
+                option.realtime_verified
+                and _hotel_reason_reads_like_stock_template(option.reason)
+                for option in report.accommodations
+            ):
+                rewritten = await _rewrite_hotel_reasons_with_agent_async(
+                    report.accommodations,
+                    request,
+                    config,
+                    baidu_hotel_context=baidu_hotel_context,
+                    lodging_guide_context=lodging_guide_context,
+                    deadline=deadline,
+                )
+                if not rewritten:
+                    _rewrite_stock_hotel_reasons(
+                        report.accommodations,
+                        destination_city=request.destination_city,
+                        baidu_hotel_context=baidu_hotel_context,
+                        lodging_guide_context=lodging_guide_context,
+                    )
+            if any(
+                _hotel_reason_reads_like_stock_template(option.reason)
+                for option in report.accommodations
+            ):
                 _rewrite_stock_hotel_reasons(
                     report.accommodations,
                     destination_city=request.destination_city,
