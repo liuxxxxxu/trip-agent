@@ -15,6 +15,7 @@ from travel_planner_agent.schemas import AccommodationOption, PlanRequest
 
 
 HOTEL_FETCH_TIMEOUT_SECONDS = 30
+HOTEL_SEARCH_POOL_LIMIT = 30
 HOTEL_RECOMMENDATION_LIMIT = 6
 
 
@@ -107,7 +108,11 @@ async def fetch_live_hotel_options_async(
         collected_options.extend(
             _accommodations_from_hotel_payload(payload, search_place=place)
         )
-    return _rank_live_hotel_options(collected_options, request)
+    return _rank_live_hotel_options(
+        collected_options,
+        request,
+        limit=HOTEL_SEARCH_POOL_LIMIT,
+    )
 
 
 def _fetch_live_hotel_options(
@@ -148,7 +153,11 @@ def _fetch_live_hotel_options(
         collected_options.extend(
             _accommodations_from_hotel_payload(payload, search_place=place)
         )
-    return _rank_live_hotel_options(collected_options, request)
+    return _rank_live_hotel_options(
+        collected_options,
+        request,
+        limit=HOTEL_SEARCH_POOL_LIMIT,
+    )
 
 
 async def _invoke_hotel_search_tool_async(
@@ -167,7 +176,7 @@ def _hotel_common_payload(
     return {
         "originQuery": f"{request.destination_city}\u4f4f\u5bbf {request.freeform_requirements}".strip(),
         "countryCode": "CN",
-        "size": HOTEL_RECOMMENDATION_LIMIT,
+        "size": HOTEL_SEARCH_POOL_LIMIT,
         "checkInParam": {
             "checkInDate": request.departure_date.isoformat(),
             "stayNights": stay_nights,
@@ -244,6 +253,8 @@ def _dedupe_search_places(places: list[tuple[str, str]]) -> list[tuple[str, str]
 def _rank_live_hotel_options(
     options: list[AccommodationOption],
     request: PlanRequest,
+    *,
+    limit: int = HOTEL_RECOMMENDATION_LIMIT,
 ) -> list[AccommodationOption]:
     deduped = _dedupe_live_hotel_options(options)
     preference_text = f"{request.destination_city} {request.freeform_requirements}".casefold()
@@ -252,7 +263,7 @@ def _rank_live_hotel_options(
         key=lambda option: _live_hotel_score(option, preference_text),
         reverse=True,
     )
-    return ranked[:HOTEL_RECOMMENDATION_LIMIT]
+    return ranked[:limit]
 
 
 def _dedupe_live_hotel_options(

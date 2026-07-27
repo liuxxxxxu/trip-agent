@@ -331,3 +331,42 @@ def test_fetch_live_hotel_options_continues_after_anchor_failure(monkeypatch):
 
     assert len(fake_search.calls) >= 2
     assert options[0].hotel_id == "after-failure"
+
+
+def test_fetch_live_hotel_options_returns_up_to_thirty_deduped_candidates(monkeypatch):
+    class ManyHotelSearchTool:
+        name = "hotel_searchHotels"
+
+        def __init__(self):
+            self.calls = []
+
+        def invoke(self, args, config=None):
+            self.calls.append(args)
+            call_index = len(self.calls)
+            return {
+                "success": True,
+                "hotelInformationList": [
+                    {
+                        "hotelId": f"hotel-{call_index}-{index}",
+                        "name": f"鏉窞鍊欓€夐厭搴梴{call_index}-{index}",
+                        "address": f"鍊欓€夊湴鍧€{call_index}-{index}",
+                        "price": {"message": f"{300 + index} CNY"},
+                    }
+                    for index in range(8)
+                ],
+            }
+
+    fake_search = ManyHotelSearchTool()
+    monkeypatch.setattr(
+        "travel_planner_agent.live_hotel.load_hotel_mcp_tools",
+        lambda *args, **kwargs: [fake_search],
+    )
+
+    options = _fetch_live_hotel_options(
+        sample_request(),
+        ServiceConfig(mcp_hotel_url="http://hotel.test/mcp"),
+        deadline=None,
+    )
+
+    assert len(options) == 30
+    assert len({option.hotel_id for option in options}) == 30
