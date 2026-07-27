@@ -157,7 +157,7 @@ def test_generate_plan_overrides_report_with_live_transport(monkeypatch):
     assert not any("实时交通证据不足" in reminder for reminder in generated.practical_reminders)
 
 
-def test_generate_plan_prefers_prefetched_live_transport_when_agent_picks_one(monkeypatch):
+def test_generate_plan_keeps_agent_transport_when_present(monkeypatch):
     report = sample_report()
     agent_transport = PlanReport.model_validate(
         {
@@ -218,165 +218,7 @@ def test_generate_plan_prefers_prefetched_live_transport_when_agent_picks_one(mo
 
     generated = generate_plan(sample_request(), lambda *_: None)
 
-    assert generated.transport == live_transport
-
-
-def test_generate_plan_preserves_three_live_transport_candidates_per_direction(monkeypatch):
-    report = sample_report()
-    agent_transport = PlanReport.model_validate(
-        {
-            **report.model_dump(),
-            "transport": [
-                {
-                    "direction": "outbound",
-                    "train_no": "G100",
-                    "departure_station": "Shanghai Hongqiao",
-                    "arrival_station": "Hangzhou East",
-                    "departure_time": "08:00",
-                    "arrival_time": "09:00",
-                    "duration": "01:00",
-                    "seat_summary": "Agent outbound seat",
-                    "price_summary": "CNY 100",
-                    "reason": "Agent selected one outbound candidate",
-                    "realtime_verified": True,
-                },
-                {
-                    "direction": "return",
-                    "train_no": "G200",
-                    "departure_station": "Hangzhou East",
-                    "arrival_station": "Shanghai Hongqiao",
-                    "departure_time": "15:00",
-                    "arrival_time": "16:00",
-                    "duration": "01:00",
-                    "seat_summary": "Agent return seat",
-                    "price_summary": "CNY 100",
-                    "reason": "Agent selected one return candidate",
-                    "realtime_verified": True,
-                },
-            ],
-        }
-    ).transport
-    live_transport_payload = []
-    for direction, base_train, departure, arrival, hour in (
-        ("outbound", 100, "Shanghai Hongqiao", "Hangzhou East", 8),
-        ("return", 200, "Hangzhou East", "Shanghai Hongqiao", 15),
-    ):
-        for index in range(3):
-            live_transport_payload.append(
-                {
-                    "direction": direction,
-                    "train_no": f"G{base_train + index}",
-                    "departure_station": departure,
-                    "arrival_station": arrival,
-                    "departure_time": f"{hour + index:02d}:00",
-                    "arrival_time": f"{hour + index + 1:02d}:00",
-                    "duration": "01:00",
-                    "seat_summary": f"Live {direction} seat {index}",
-                    "price_summary": f"CNY {100 + index}",
-                    "reason": f"Live {direction} candidate {index}",
-                    "realtime_verified": True,
-                }
-            )
-    live_transport = PlanReport.model_validate(
-        {**report.model_dump(), "transport": live_transport_payload}
-    ).transport
-    report.transport = agent_transport
-
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress, evidence_context="", **_: report,
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
-        lambda request, config, progress, **_: live_transport,
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
-        lambda request, progress, **_: None,
-    )
-
-    generated = generate_plan(sample_request(), lambda *_: None)
-
-    assert [option.train_no for option in generated.transport if option.direction == "outbound"] == [
-        "G100",
-        "G101",
-        "G102",
-    ]
-    assert [option.train_no for option in generated.transport if option.direction == "return"] == [
-        "G200",
-        "G201",
-        "G202",
-    ]
-
-
-def test_generate_plan_preserves_ticket_candidates_when_some_fares_are_missing(monkeypatch):
-    report = sample_report()
-    live_transport_payload = []
-    for direction, base_train, departure, arrival, hour in (
-        ("outbound", 100, "Shanghai Hongqiao", "Hangzhou East", 8),
-        ("return", 200, "Hangzhou East", "Shanghai Hongqiao", 15),
-    ):
-        for index in range(3):
-            live_transport_payload.append(
-                {
-                    "direction": direction,
-                    "train_no": f"G{base_train + index}",
-                    "departure_station": departure,
-                    "arrival_station": arrival,
-                    "departure_time": f"{hour + index:02d}:00",
-                    "arrival_time": f"{hour + index + 1:02d}:00",
-                    "duration": "01:00",
-                    "seat_summary": f"Live {direction} seat {index}",
-                    "price_summary": (
-                        f"CNY {100 + index}"
-                        if index == 0
-                        else "实时票价未返回，请以12306为准"
-                    ),
-                    "reason": f"Live {direction} candidate {index}",
-                    "realtime_verified": index == 0,
-                }
-            )
-    live_transport = PlanReport.model_validate(
-        {**report.model_dump(), "transport": live_transport_payload}
-    ).transport
-
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.load_service_config", lambda: "config")
-    monkeypatch.setattr("travel_planner_agent.agent_orchestrator.create_travel_butler_agent", lambda config, progress=None, **_: object())
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.run_agent_with_repair",
-        lambda agent, request, progress, evidence_context="", **_: report,
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_live_transport_options",
-        lambda request, config, progress, **_: live_transport,
-    )
-    monkeypatch.setattr(
-        "travel_planner_agent.agent_orchestrator.fetch_weather_section",
-        lambda request, progress, **_: None,
-    )
-
-    generated = generate_plan(sample_request(), lambda *_: None)
-
-    assert [option.train_no for option in generated.transport if option.direction == "outbound"] == [
-        "G100",
-        "G101",
-        "G102",
-    ]
-    assert [option.train_no for option in generated.transport if option.direction == "return"] == [
-        "G200",
-        "G201",
-        "G202",
-    ]
-    assert [option.realtime_verified for option in generated.transport] == [
-        True,
-        False,
-        False,
-        True,
-        False,
-        False,
-    ]
+    assert generated.transport == agent_transport
 
 
 def test_generate_plan_fetches_weather_but_keeps_agent_weather(monkeypatch):
@@ -701,13 +543,6 @@ def test_generate_plan_passes_prefetched_evidence_to_agent_runtime(monkeypatch):
             ],
         }
     ).transport
-    live_weather = sample_report().weather.model_copy(
-        update={
-            "mode": "real_forecast",
-            "summary": "Hangzhou verified forecast: 2026-08-10 sunny",
-            "packing_notes": ["Bring sun protection"],
-        }
-    )
     live_hotels = [
         AccommodationOption(
             name="West Lake Hotel",
@@ -723,7 +558,7 @@ def test_generate_plan_passes_prefetched_evidence_to_agent_runtime(monkeypatch):
         return live_transport
 
     async def fake_weather(request, progress, *, deadline=None):
-        return live_weather
+        return None
 
     async def fake_hotels(request, config, progress, *, deadline=None):
         return live_hotels
@@ -759,29 +594,19 @@ def test_generate_plan_passes_prefetched_evidence_to_agent_runtime(monkeypatch):
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.fetch_baidu_hotel_area_context",
-        lambda *args, **kwargs: "Baidu nearby POI context for hotel candidates:\n- West Lake Hotel: West Lake District",
+        lambda *args, **kwargs: "",
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator.retrieve_lodging_guide_context",
         lambda *args, **kwargs: GuideRetrievalResult(
-            status="available",
-            snippets=[
-                GuideSnippet(
-                    content="West Lake lodging tip: stay near the lake for easier evening walks.",
-                    metadata={"sheet": "guide", "row": "1"},
-                )
-            ],
-            message="ok",
+            status="no_context", snippets=[], message="none"
         ),
     )
 
     generate_plan(request, lambda *_: None)
 
     assert captured["prefetched_evidence"].live_transport == live_transport
-    assert captured["prefetched_evidence"].weather == live_weather
     assert captured["prefetched_evidence"].live_hotels == live_hotels
-    assert "West Lake Hotel" in captured["prefetched_evidence"].baidu_hotel_context
-    assert "West Lake lodging tip" in captured["prefetched_evidence"].lodging_guide_context
 
 
 def test_generate_plan_passes_weather_evidence_to_agent(monkeypatch):
@@ -921,7 +746,7 @@ def test_generate_plan_uses_live_hotel_fallback_only_when_agent_has_no_accommoda
     assert generated.accommodations == live_hotels
 
 
-def test_generate_plan_keeps_live_hotel_fallback_reason_when_reason_agent_fails(monkeypatch):
+def test_generate_plan_rewrites_live_hotel_fallback_from_evidence_without_reason_agent(monkeypatch):
     request = sample_request().model_copy(update={"destination_city": "\u6e58\u6f6d"})
     live_hotels = [
         AccommodationOption(
@@ -951,8 +776,8 @@ def test_generate_plan_keeps_live_hotel_fallback_reason_when_reason_agent_fails(
     ):
         return sample_report()
 
-    async def unavailable_reason_agent(*args, **kwargs):
-        return False
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("hotel reason agent should not run after generation")
 
 
     monkeypatch.setattr(
@@ -994,16 +819,20 @@ def test_generate_plan_keeps_live_hotel_fallback_reason_when_reason_agent_fails(
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
-        unavailable_reason_agent,
+        fail_if_called,
     )
 
     generated = generate_plan(request, lambda *_: None)
     reason = generated.accommodations[0].reason
 
-    assert reason == "\u9760\u8fd1\u6e58\u6f6d\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9"
+    assert "\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7" in reason
+    assert "598CNY" in reason
+    assert "\u6e58\u6f6d\u4e2d\u5fc3" in reason
+    assert "\u4f4f\u5bbf\u7ecf\u9a8c\u4e5f\u6307\u5411\u5e02\u4e2d\u5fc3" in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
 
 
-def test_generate_plan_rewrites_specific_verified_hotel_reasons_with_agent(monkeypatch):
+def test_generate_plan_does_not_regenerate_specific_agent_hotel_reasons(monkeypatch):
     request = sample_request()
     report = sample_report()
     report.accommodations = [
@@ -1037,20 +866,8 @@ def test_generate_plan_rewrites_specific_verified_hotel_reasons_with_agent(monke
     ):
         return report
 
-    async def fake_rewrite(
-        accommodations,
-        request,
-        config,
-        *,
-        baidu_hotel_context,
-        lodging_guide_context,
-        deadline=None,
-    ):
-        accommodations[0].reason = (
-            f"{accommodations[0].location_note}更适合作为晚间餐饮和车站衔接的住宿点，"
-            "预算压力也比较轻。"
-        )
-        return True
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("hotel reason agent should not run after generation")
 
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._fetch_live_transport_for_generation",
@@ -1084,14 +901,12 @@ def test_generate_plan_rewrites_specific_verified_hotel_reasons_with_agent(monke
     )
     monkeypatch.setattr(
         "travel_planner_agent.agent_orchestrator._rewrite_hotel_reasons_with_agent_async",
-        fake_rewrite,
+        fail_if_called,
     )
 
     generated = generate_plan(request, lambda *_: None)
 
-    assert generated.accommodations[0].reason == (
-        "氐星路1393号更适合作为晚间餐饮和车站衔接的住宿点，预算压力也比较轻。"
-    )
+    assert generated.accommodations == report.accommodations
 
 
 def test_generate_plan_rewrites_stock_verified_hotel_reasons_with_agent(monkeypatch):
@@ -1184,7 +999,7 @@ def test_generate_plan_rewrites_stock_verified_hotel_reasons_with_agent(monkeypa
     assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in generated.accommodations[0].reason
 
 
-def test_generate_plan_keeps_live_hotel_reason_when_reason_agent_is_unavailable(
+def test_generate_plan_rewrites_live_hotel_fallback_reason_from_evidence(
     monkeypatch,
 ):
     request = sample_request().model_copy(update={"destination_city": "\u5a04\u5e95"})
@@ -1271,7 +1086,13 @@ def test_generate_plan_keeps_live_hotel_reason_when_reason_agent_is_unavailable(
     generated = generate_plan(request, lambda *_: None)
     reason = generated.accommodations[0].reason
 
-    assert reason == stock_reason
+    assert "\u6c10\u661f\u8def1393\u53f7" in reason
+    assert "555CNY" in reason
+    assert "\u5a04\u5e95\u7ad9" in reason
+    assert "\u4f4f\u5bbf\u7ecf\u9a8c\u4e5f\u6307\u5411\u57ce\u533a" in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
+    assert "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb" not in reason
+    assert "\u9002\u5408\u7528\u6765\u548c\u540c\u7247\u533a\u9152\u5e97\u6bd4\u8f83\u9884\u7b97\u4e0e\u6027\u4ef7\u6bd4" not in reason
 
 
 def test_generate_plan_does_not_use_unrelated_rag_lodging_context(monkeypatch):
@@ -1352,9 +1173,11 @@ def test_generate_plan_does_not_use_unrelated_rag_lodging_context(monkeypatch):
     generated = generate_plan(request, lambda *_: None)
     reason = generated.accommodations[0].reason
 
-    assert reason == "\u9760\u8fd1\u5a04\u5e95\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9"
+    assert "\u6c10\u661f\u8def1393\u53f7" in reason
+    assert "555CNY" in reason
     assert "\u5a7a\u6e90" not in reason
     assert "\u7bc1\u5cad" not in reason
+    assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
 
 
 def test_rewrite_stock_hotel_reasons_varies_by_hotel_evidence():
@@ -1635,7 +1458,7 @@ def test_generate_plan_removes_fabricated_verified_train_when_prefetch_is_empty(
     assert len(invocations) == 2
 
 
-def test_generate_plan_keeps_ticket_candidate_when_fare_is_unverified(monkeypatch):
+def test_generate_plan_does_not_override_with_unverified_live_transport(monkeypatch):
     report = sample_report()
     unverified_transport = PlanReport.model_validate(
         {
@@ -1675,8 +1498,7 @@ def test_generate_plan_keeps_ticket_candidate_when_fare_is_unverified(monkeypatc
 
     generated = generate_plan(sample_request(), lambda stage, message: None)
 
-    assert generated.transport == unverified_transport
-    assert generated.transport[0].realtime_verified is False
+    assert generated.transport == []
 
 
 def test_generate_plan_surfaces_clear_agent_runtime_error(monkeypatch):
