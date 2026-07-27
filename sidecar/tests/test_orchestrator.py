@@ -742,7 +742,7 @@ def test_generate_plan_rewrites_live_hotel_fallback_from_evidence_without_reason
     assert "\u5efa\u8bbe\u8def\u53e3\u5c9a\u56ed\u8def4\u53f7\u6e58\u6f6d\u4e2d\u5fc3B\u5ea7" in reason
     assert "598CNY" in reason
     assert "\u6e58\u6f6d\u4e2d\u5fc3" in reason
-    assert "\u5e02\u4e2d\u5fc3\u9002\u5408\u8854\u63a5\u9910\u996e" in reason
+    assert "\u4f4f\u5bbf\u7ecf\u9a8c\u4e5f\u6307\u5411\u5e02\u4e2d\u5fc3" in reason
     assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
 
 
@@ -1003,7 +1003,7 @@ def test_generate_plan_rewrites_live_hotel_fallback_reason_from_evidence(
     assert "\u6c10\u661f\u8def1393\u53f7" in reason
     assert "555CNY" in reason
     assert "\u5a04\u5e95\u7ad9" in reason
-    assert "\u57ce\u533a\u4f4f\u5bbf\u66f4\u9002\u5408\u8854\u63a5\u8f66\u7ad9" in reason
+    assert "\u4f4f\u5bbf\u7ecf\u9a8c\u4e5f\u6307\u5411\u57ce\u533a" in reason
     assert "\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9" not in reason
     assert "\u4fbf\u4e8e\u63d0\u524d\u8bc4\u4f30\u6253\u8f66\u3001\u5730\u94c1\u6216\u6b65\u884c\u8ddd\u79bb" not in reason
     assert "\u9002\u5408\u7528\u6765\u548c\u540c\u7247\u533a\u9152\u5e97\u6bd4\u8f83\u9884\u7b97\u4e0e\u6027\u4ef7\u6bd4" not in reason
@@ -1192,6 +1192,43 @@ def test_rewrite_stock_hotel_reason_turns_evidence_labels_into_user_copy():
     assert "\u6d77\u9e25\u8868" not in reason
     assert "\u68c9\u9ebb\u6298\u6263\u5e97" not in reason
     assert reason.count("\uff08") <= 2
+
+
+def test_rewrite_stock_hotel_reason_skips_area_guide_when_hotel_address_does_not_match():
+    hotels = [
+        AccommodationOption(
+            name="\u4e0a\u6d77\u822a\u5934\u9152\u5e97",
+            reason="\u9760\u8fd1\u4e0a\u6d77\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u822a\u5934\u9547\u822a\u5934\u8def129\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a582CNY\uff08\u7ea6194CNY/\u665a\uff09",
+        ),
+        AccommodationOption(
+            name="\u4e0a\u6d77\u957f\u4e50\u8def\u9152\u5e97",
+            reason="\u9760\u8fd1\u4e0a\u6d77\uff0c\u9002\u5408\u4f5c\u4e3a\u4f4f\u5bbf\u843d\u70b9",
+            location_note="\u957f\u4e50\u8def161\u53f7",
+            realtime_verified=True,
+            price_summary="3\u665a\u603b\u4ef7\uff1a1,975CNY\uff08\u7ea6658.33CNY/\u665a\uff09",
+        ),
+    ]
+
+    _rewrite_stock_hotel_reasons(
+        hotels,
+        destination_city="\u4e0a\u6d77",
+        baidu_hotel_context="",
+        lodging_guide_context=(
+            "RAG lodging context from prepared travel guide:\n"
+            "1. \u76ee\u7684\u5730: \u4e0a\u6d77 \u4f4f\u5bbf\u63a8\u8350: "
+            "\u63a8\u8350\u4f4f\u5728\u5916\u6ee9\u9644\u8fd1\uff0c"
+            "\u9002\u5408\u665a\u4e0a\u6b65\u884c\u548c\u770b\u591c\u666f\u3002"
+        ),
+    )
+
+    for hotel in hotels:
+        reason = hotel.reason
+        assert hotel.location_note in reason
+        assert "\u5916\u6ee9\u9644\u8fd1" not in reason
+        assert "\u4f4f\u5bbf\u7ecf\u9a8c" not in reason
 
 
 def test_rewrite_stock_hotel_reason_ignores_rag_for_other_destination_that_mentions_origin():

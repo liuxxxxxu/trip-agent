@@ -346,7 +346,10 @@ def _evidence_backed_hotel_reason(
         if nearby_hint := _human_nearby_hint(nearby_context):
             sentences.append(f"周边线索提到{nearby_hint}，临时吃饭、补给或换乘会更从容。")
     if guide_tip:
-        if guide_hint := _human_lodging_hint(guide_tip):
+        guide_hint = _human_lodging_hint(guide_tip)
+        if guide_hint and _lodging_hint_matches_hotel_evidence(
+            guide_hint, evidence_text, nearby_context
+        ):
             sentences.append(f"住宿经验也指向{guide_hint}，更适合把行程节奏放松一些。")
     if room:
         sentences.append(f"房型信息显示{room}。")
@@ -444,7 +447,33 @@ def _human_lodging_hint(guide_tip: str) -> str:
     stay_match = re.search(r"(?:推荐)?住在([^，,。]+?)(?:的(?:酒店|民宿|客栈)?|，|,|。|$)", compact)
     if stay_match:
         return stay_match.group(1).strip()
+    area_match = re.match(r"([^，,。]+?)(?:住宿)?(?:更)?适合", compact)
+    if area_match:
+        return area_match.group(1).strip()
     return compact
+
+
+def _lodging_hint_matches_hotel_evidence(
+    guide_hint: str, evidence_text: str, nearby_context: str
+) -> bool:
+    normalized_hint = _normalize_area_hint(guide_hint)
+    if not normalized_hint:
+        return False
+    normalized_evidence = _normalize_area_hint(f"{evidence_text} {nearby_context}")
+    return normalized_hint in normalized_evidence
+
+
+def _normalize_area_hint(value: str) -> str:
+    return (
+        value.replace("附近", "")
+        .replace("周边", "")
+        .replace("一带", "")
+        .replace("片区", "")
+        .replace("区域", "")
+        .replace("商圈", "")
+        .removeprefix("市")
+        .strip()
+    )
 
 
 async def _rewrite_hotel_reasons_with_agent_async(
