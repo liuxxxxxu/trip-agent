@@ -63,6 +63,14 @@ def test_system_prompt_requires_evidence_driven_hotel_reasons():
     assert "适合作为住宿落点" in prompt
 
 
+def test_travel_butler_prompt_mentions_hotel_evidence_refs():
+    assert "evidence_refs" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.location" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.price" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.room" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.cancellation" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 @pytest.mark.asyncio
 async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypatch):
     class HangingMcpTool:
