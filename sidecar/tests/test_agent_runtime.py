@@ -141,7 +141,42 @@ def test_validate_hotel_reasons_rejects_generic_fact_free_reason():
         )
     ]
 
-    with pytest.raises(RuntimeError, match="reason does not mention hotel evidence"):
+    with pytest.raises(RuntimeError, match="reason does not cite hotel evidence"):
+        validate_hotel_reasons({}, sample_request(), report)
+
+
+def test_validate_hotel_reasons_accepts_rewritten_reason_with_valid_evidence_ref():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Hotel A",
+            reason="This works well for arrival day because it keeps the stay close to the rail hub while leaving budget room for meals.",
+            realtime_verified=True,
+            location_note="Hangzhou East Railway Station west square",
+            price_summary="CNY 420 per night",
+            room_summary="Deluxe king room",
+            cancellation_note="Free cancellation before 18:00",
+            evidence_refs=["hotel.location"],
+        )
+    ]
+
+    validate_hotel_reasons({}, sample_request(), report)
+
+
+def test_validate_hotel_reasons_rejects_invented_evidence_ref():
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Hotel A",
+            reason="This works well for arrival day because it keeps the stay close to the rail hub.",
+            realtime_verified=True,
+            location_note="Hangzhou East Railway Station west square",
+            price_summary="CNY 420 per night",
+            evidence_refs=["hotel.pool"],
+        )
+    ]
+
+    with pytest.raises(RuntimeError, match="invalid hotel evidence refs"):
         validate_hotel_reasons({}, sample_request(), report)
 
 

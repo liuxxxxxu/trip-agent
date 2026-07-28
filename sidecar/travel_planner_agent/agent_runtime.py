@@ -1471,12 +1471,44 @@ def validate_hotel_reasons(
             errors.append(f"{name}: stock hotel reason")
         if any(term in reason for term in _HOTEL_REASON_INTERNAL_TERMS):
             errors.append(f"{name}: internal tooling language")
-        if accommodation.realtime_verified and not _hotel_reason_mentions_any_fact(
-            accommodation
+        if accommodation.realtime_verified and not (
+            _hotel_reason_has_valid_evidence_ref(accommodation)
+            or _hotel_reason_mentions_any_fact(accommodation)
         ):
-            errors.append(f"{name}: reason does not mention hotel evidence")
+            errors.append(f"{name}: reason does not cite hotel evidence")
+        invalid_refs = [
+            ref
+            for ref in getattr(accommodation, "evidence_refs", [])
+            if ref not in _hotel_evidence_ref_values(accommodation)
+        ]
+        if invalid_refs:
+            errors.append(
+                f"{name}: invalid hotel evidence refs: " + ", ".join(invalid_refs)
+            )
     if errors:
         raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _hotel_evidence_ref_values(accommodation) -> dict[str, str]:
+    refs = {
+        "hotel.location": accommodation.location_note,
+        "hotel.price": accommodation.price_summary,
+        "hotel.room": accommodation.room_summary,
+        "hotel.cancellation": accommodation.cancellation_note,
+    }
+    return {
+        key: value.strip()
+        for key, value in refs.items()
+        if isinstance(value, str) and value.strip()
+    }
+
+
+def _hotel_reason_has_valid_evidence_ref(accommodation) -> bool:
+    refs = getattr(accommodation, "evidence_refs", [])
+    if not refs:
+        return False
+    valid_refs = set(_hotel_evidence_ref_values(accommodation))
+    return bool(valid_refs) and all(ref in valid_refs for ref in refs)
 
 
 def _hotel_reason_mentions_any_fact(accommodation) -> bool:
