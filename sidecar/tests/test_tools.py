@@ -403,6 +403,39 @@ def test_fetch_baidu_attractions_enriches_wikimedia_image_fields(monkeypatch):
     assert recommendations[1].image_url == ""
 
 
+def test_fetch_baidu_attractions_keeps_pois_when_wikimedia_lookup_raises(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {"status": 0, "results": [_baidu_result(index) for index in range(6)]}
+        ),
+    )
+
+    def raise_lookup(name, city):
+        raise RuntimeError("Wikimedia unavailable")
+
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_wikimedia_image",
+        raise_lookup,
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert [item.name for item in recommendations] == [
+        f"Attraction {index}" for index in range(6)
+    ]
+    assert all(
+        item.image_url == ""
+        and item.image_source == ""
+        and item.image_credit == ""
+        and item.image_license == ""
+        and item.image_page_url == ""
+        for item in recommendations
+    )
+
+
 def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_missing(monkeypatch):
     monkeypatch.setattr(
         "travel_planner_agent.tools.maps.requests.get",

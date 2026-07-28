@@ -190,7 +190,10 @@ def _build_recommendation_from_baidu_item(
 
 
 def _enrich_recommendation_image(recommendation: Recommendation, destination_city: str) -> None:
-    image = fetch_wikimedia_image(recommendation.name, destination_city)
+    try:
+        image = fetch_wikimedia_image(recommendation.name, destination_city)
+    except Exception:
+        return
     if image is None:
         return
     recommendation.image_url = image.image_url
