@@ -2830,6 +2830,52 @@ def test_run_agent_with_repair_returns_verified_baidu_shortfall_with_reminder():
     )
 
 
+def test_run_agent_with_repair_preserves_tool_returned_area_fallback_without_shortfall_reminder():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Hangzhou Core Scenic Area",
+            reason="Model-personalized fallback reason",
+            location_note="Fabricated location",
+            realtime_verified=False,
+            image_url="https://example.com/fabricated.jpg",
+            image_source="Fabricated source",
+            image_credit="Fabricated credit",
+            image_license="Fabricated license",
+            image_page_url="https://example.com/fabricated-page",
+        )
+    ]
+    tool_fallback = {
+        "name": "Hangzhou Core Scenic Area",
+        "reason": "Tool-provided area-level guidance",
+        "location_note": "Central city or major scenic area",
+        "realtime_verified": False,
+        "image_url": "",
+        "image_source": "",
+        "image_credit": "",
+        "image_license": "",
+        "image_page_url": "",
+    }
+
+    returned = _run_report_with_baidu_attractions(report, [tool_fallback])
+
+    assert len(returned.attractions) == 1
+    attraction = returned.attractions[0]
+    assert attraction.name == "Hangzhou Core Scenic Area"
+    assert attraction.reason == "Model-personalized fallback reason"
+    assert attraction.location_note == "Central city or major scenic area"
+    assert attraction.realtime_verified is False
+    assert attraction.image_url == ""
+    assert attraction.image_source == ""
+    assert attraction.image_credit == ""
+    assert attraction.image_license == ""
+    assert attraction.image_page_url == ""
+    assert not any(
+        "fewer than six verified Baidu attractions" in reminder
+        for reminder in returned.practical_reminders
+    )
+
+
 def test_run_agent_with_repair_keeps_verified_attraction_from_tool_message_without_status():
     report = sample_report()
     report.attractions = [

@@ -19,3 +19,19 @@ Tests:
 - `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -q` - 1 passed.
 
 Concerns: None.
+
+## 2026-07-28 Attraction Fallback Re-review Fix
+
+Status: DONE
+
+Changes:
+
+- Preserved trusted non-realtime area fallback recommendations from successful `search_baidu_places` payloads when no verified POIs are returned.
+- Kept tool-owned attraction fields authoritative in the fallback path, including empty image metadata, while retaining the existing verified-POI reconciliation, ordering, cap, and shortfall behavior.
+
+Tests:
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_runtime.py -q -k preserves_tool_returned_area_fallback` - 1 passed.
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_runtime.py -q` - 114 passed.
+
+Concerns: None.

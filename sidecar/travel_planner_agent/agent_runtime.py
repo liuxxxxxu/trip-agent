@@ -1545,6 +1545,12 @@ def _remove_unsupported_verified_attractions(
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     tool_attractions = _verified_baidu_attractions(agent_output, tool_name_aliases)
+    add_shortfall_reminder = True
+    if not tool_attractions:
+        tool_attractions = _non_realtime_baidu_attractions(
+            agent_output, tool_name_aliases
+        )
+        add_shortfall_reminder = False
     model_attractions = {}
     for attraction in report.attractions:
         normalized_name = _normalized_attraction_name(attraction.name)
@@ -1570,12 +1576,37 @@ def _remove_unsupported_verified_attractions(
         for reminder in report.practical_reminders
         if reminder != shortfall_reminder
     ]
-    if len(reconciled) < 6:
+    if add_shortfall_reminder and len(reconciled) < 6:
         report.practical_reminders.append(shortfall_reminder)
 
 
 def _verified_baidu_attractions(
     agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> list[object]:
+    return _baidu_attractions_by_verification(
+        agent_output,
+        realtime_verified=True,
+        max_count=6,
+        tool_name_aliases=tool_name_aliases,
+    )
+
+
+def _non_realtime_baidu_attractions(
+    agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> list[object]:
+    return _baidu_attractions_by_verification(
+        agent_output,
+        realtime_verified=False,
+        tool_name_aliases=tool_name_aliases,
+    )
+
+
+def _baidu_attractions_by_verification(
+    agent_output: object,
+    *,
+    realtime_verified: bool,
+    max_count: int | None = None,
+    tool_name_aliases: dict[str, str] | None = None,
 ) -> list[object]:
     from travel_planner_agent.schemas import Recommendation
 
@@ -1596,7 +1627,7 @@ def _verified_baidu_attractions(
             normalized_name = _normalized_attraction_name(raw_name)
             if not normalized_name or normalized_name in seen_names:
                 continue
-            if item.get("realtime_verified", True) is not True:
+            if item.get("realtime_verified", True) is not realtime_verified:
                 continue
             seen_names.add(normalized_name)
             attractions.append(
@@ -1604,7 +1635,7 @@ def _verified_baidu_attractions(
                     name=raw_name.strip(),
                     reason=_string_payload_value(item, "reason"),
                     location_note=_string_payload_value(item, "location_note"),
-                    realtime_verified=True,
+                    realtime_verified=realtime_verified,
                     image_url=_string_payload_value(item, "image_url"),
                     image_source=_string_payload_value(item, "image_source"),
                     image_credit=_string_payload_value(item, "image_credit"),
@@ -1612,7 +1643,7 @@ def _verified_baidu_attractions(
                     image_page_url=_string_payload_value(item, "image_page_url"),
                 )
             )
-            if len(attractions) == 6:
+            if max_count is not None and len(attractions) == max_count:
                 return attractions
     return attractions
 
