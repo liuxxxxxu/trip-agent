@@ -33,10 +33,16 @@ def test_system_prompt_requires_six_attractions_and_tool_only_images():
     assert "景点推荐主报告返回恰好 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "至少 6 条" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "Baidu Places" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "景点名称和地点只能来自 Baidu Places 返回的已验证 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "RAG 只能补充背景或 reason" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能作为景点身份或地点的验证来源" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "第一页少于 6 条有效 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "继续请求 Baidu Places 后续页" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "最多请求 3 页" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "BAIDU_ATTRACTION_MAX_PAGES=3" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "只返回已验证的 Baidu POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "明确说明少于 6 条已验证景点可用" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能编造景点，也不能默默突破证据上限" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "图片字段" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "不能编造 URL" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "作者" in TRAVEL_BUTLER_SYSTEM_PROMPT
