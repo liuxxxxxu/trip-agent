@@ -4,7 +4,7 @@ import type { Recommendation } from "../../types";
 defineProps<{ attractions: Recommendation[] }>();
 
 function attributionParts(item: Recommendation): string[] {
-  return [item.image_source, item.image_credit, item.image_license].filter((part) => part.trim().length > 0);
+  return [item.image_source, item.image_credit, item.image_license].filter((part): part is string => Boolean(part?.trim()));
 }
 </script>
 

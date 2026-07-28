@@ -342,4 +342,25 @@ describe("PlanReportView", () => {
       "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
     );
   });
+
+  test("attractions page renders recommendations with omitted image fields", async () => {
+    const report = {
+      ...completeReport,
+      attractions: [
+        {
+          name: "Baidu Attraction",
+          reason: "A valid recommendation without Wikimedia metadata",
+          location_note: "West Lake",
+          realtime_verified: true,
+        },
+      ],
+    } as PlanReport;
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+
+    expect(wrapper.text()).toContain("Baidu Attraction");
+    expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="attraction-attribution"]').exists()).toBe(false);
+  });
 });
