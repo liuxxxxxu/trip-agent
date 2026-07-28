@@ -29,6 +29,15 @@ def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
     assert "酒店名称、地点、理由" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_six_attractions_and_tool_only_images():
+    assert "至少 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "Baidu Places" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "图片字段" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能编造 URL" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "作者" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "许可证" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_system_prompt_requires_evidence_driven_hotel_reasons():
     prompt = TRAVEL_BUTLER_SYSTEM_PROMPT
 
