@@ -3336,3 +3336,40 @@ async def test_run_agent_with_repair_accepts_rewritten_hotel_reason_with_evidenc
 
     assert returned == report
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_agent_with_repair_rejects_invalid_hotel_evidence_refs_after_repair():
+    calls = []
+
+    def invalid_report() -> PlanReport:
+        report = sample_report()
+        report.accommodations = [
+            AccommodationOption(
+                name="Hotel A",
+                reason="A practical arrival-day base because it keeps the stay close to the rail hub while preserving budget flexibility.",
+                realtime_verified=True,
+                location_note="Hangzhou East Railway Station west square",
+                price_summary="CNY 420 per night",
+                evidence_refs=["hotel.pool"],
+            )
+        ]
+        return report
+
+    class FakeAgent:
+        async def ainvoke(self, payload, config=None):
+            calls.append((payload, config))
+            return {
+                "structured_response": invalid_report(),
+                "messages": [],
+            }
+
+    with pytest.raises(RuntimeError, match="invalid hotel evidence refs"):
+        await run_agent_with_repair_async(
+            FakeAgent(),
+            sample_request(),
+            lambda stage, message: None,
+            prefetched_evidence=PrefetchedEvidence(live_hotels=invalid_report().accommodations),
+        )
+
+    assert len(calls) == 2

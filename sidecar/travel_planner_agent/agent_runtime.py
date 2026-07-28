@@ -1476,17 +1476,31 @@ def validate_hotel_reasons(
             or _hotel_reason_mentions_any_fact(accommodation)
         ):
             errors.append(f"{name}: reason does not cite hotel evidence")
+    errors.extend(_invalid_hotel_evidence_ref_errors(report))
+    if errors:
+        raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _validate_hotel_evidence_refs(report: PlanReport) -> None:
+    errors = _invalid_hotel_evidence_ref_errors(report)
+    if errors:
+        raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _invalid_hotel_evidence_ref_errors(report: PlanReport) -> list[str]:
+    errors = []
+    for accommodation in report.accommodations:
         invalid_refs = [
             ref
             for ref in getattr(accommodation, "evidence_refs", [])
             if ref not in _hotel_evidence_ref_values(accommodation)
         ]
         if invalid_refs:
+            name = accommodation.name or "unnamed accommodation"
             errors.append(
                 f"{name}: invalid hotel evidence refs: " + ", ".join(invalid_refs)
             )
-    if errors:
-        raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+    return errors
 
 
 def _hotel_evidence_ref_values(accommodation) -> dict[str, str]:
@@ -1792,6 +1806,13 @@ async def run_agent_with_repair_async(
         try:
             progress("validation", "Validating repaired PlanReport output.")
             report = extract_plan_report(repaired_output)
+        except (ValidationError, ValueError) as repair_error:
+            raise RuntimeError(
+                "Agent did not return a valid PlanReport after one repair attempt: "
+                f"{repair_error}"
+            ) from repair_error
+
+        try:
             validate_live_transport_evidence(
                 repaired_output,
                 request,
@@ -1812,29 +1833,6 @@ async def run_agent_with_repair_async(
                 report,
                 tool_name_aliases=tool_name_aliases,
             )
-            _remove_unsupported_transport(
-                repaired_output,
-                report,
-                request,
-                tool_name_aliases=tool_name_aliases,
-                prefetched_evidence=prefetched_evidence,
-            )
-            _remove_unsupported_verified_attractions(
-                repaired_output, report, tool_name_aliases=tool_name_aliases
-            )
-            _downgrade_accommodations_to_non_realtime_guidance(
-                repaired_output,
-                report,
-                request,
-                tool_name_aliases=tool_name_aliases,
-                prefetched_evidence=prefetched_evidence,
-            )
-            return report
-        except (ValidationError, ValueError) as repair_error:
-            raise RuntimeError(
-                "Agent did not return a valid PlanReport after one repair attempt: "
-                f"{repair_error}"
-            ) from repair_error
         except RuntimeError:
             _remove_unsupported_transport(
                 repaired_output,
@@ -1853,7 +1851,27 @@ async def run_agent_with_repair_async(
                 tool_name_aliases=tool_name_aliases,
                 prefetched_evidence=prefetched_evidence,
             )
+            _validate_hotel_evidence_refs(report)
             return report
+
+        _remove_unsupported_transport(
+            repaired_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
+        )
+        _remove_unsupported_verified_attractions(
+            repaired_output, report, tool_name_aliases=tool_name_aliases
+        )
+        _downgrade_accommodations_to_non_realtime_guidance(
+            repaired_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
+        )
+        return report
 
 
 def run_agent_with_repair(

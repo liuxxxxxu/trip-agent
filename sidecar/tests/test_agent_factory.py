@@ -71,6 +71,13 @@ def test_travel_butler_prompt_mentions_hotel_evidence_refs():
     assert "hotel.cancellation" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_travel_butler_prompt_keeps_internal_terms_out_of_hotel_reasons():
+    assert (
+        "Do not mention evidence_refs, MCP, RAG, JSON, payload, or tool names "
+        "in the user-facing reason."
+    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 @pytest.mark.asyncio
 async def test_bounded_mcp_tool_times_out_while_preserving_mount_schema(monkeypatch):
     class HangingMcpTool:
