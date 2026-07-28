@@ -1,7 +1,15 @@
 <script setup lang="ts">
+import { ref } from "vue";
+
 import type { Recommendation } from "../../types";
 
 defineProps<{ attractions: Recommendation[] }>();
+
+const failedImageUrls = ref(new Set<string>());
+
+function hideFailedImage(imageUrl: string): void {
+  failedImageUrls.value = new Set([...failedImageUrls.value, imageUrl]);
+}
 
 function attributionParts(item: Recommendation): string[] {
   return [item.image_source, item.image_credit, item.image_license].filter((part): part is string => Boolean(part?.trim()));
@@ -12,7 +20,15 @@ function attributionParts(item: Recommendation): string[] {
   <section class="recommendation-list" aria-labelledby="attractions-title">
     <h2 id="attractions-title">景点推荐</h2>
     <article v-for="(item, index) in attractions" :key="`attraction-${item.name || 'unnamed'}-${index}`" class="recommendation-list__item">
-      <img v-if="item.image_url" data-testid="attraction-image" class="recommendation-list__image" :src="item.image_url" :alt="item.name" loading="lazy" />
+      <img
+        v-if="item.image_url && !failedImageUrls.has(item.image_url)"
+        data-testid="attraction-image"
+        class="recommendation-list__image"
+        :src="item.image_url"
+        :alt="item.name"
+        loading="lazy"
+        @error="hideFailedImage(item.image_url)"
+      />
       <div class="recommendation-list__content">
         <h3>{{ item.name }}</h3>
         <p>{{ item.reason }}</p>

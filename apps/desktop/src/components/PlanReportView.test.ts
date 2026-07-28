@@ -363,4 +363,28 @@ describe("PlanReportView", () => {
     expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="attraction-attribution"]').exists()).toBe(false);
   });
+
+  test("attractions page hides an image that fails to load but keeps attribution", async () => {
+    const report: PlanReport = {
+      ...completeReport,
+      attractions: [
+        {
+          ...completeReport.attractions[0],
+          name: "West Lake",
+          image_url: "https://upload.wikimedia.org/broken.jpg",
+          image_source: "Wikimedia Commons",
+          image_credit: "Example Author",
+          image_license: "CC BY-SA 4.0",
+          image_page_url: "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+        },
+      ],
+    };
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+    await wrapper.get('[data-testid="attraction-image"]').trigger("error");
+
+    expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Example Author");
+  });
 });

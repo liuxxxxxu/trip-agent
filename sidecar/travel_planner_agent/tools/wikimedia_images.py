@@ -24,17 +24,45 @@ def _strip_html(value: str) -> str:
     return re.sub(r"<[^>]+>", "", value).strip()
 
 
-def _first_wikidata_entity_id(payload: dict[str, object]) -> str:
+def _normalized_match_text(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
+
+
+def _candidate_text(candidate: dict[str, object]) -> str:
+    values = [candidate.get("label"), candidate.get("description")]
+    match = candidate.get("match")
+    if isinstance(match, dict):
+        values.append(match.get("text"))
+    aliases = candidate.get("aliases")
+    if isinstance(aliases, list):
+        values.extend(aliases)
+    return " ".join(value for value in values if isinstance(value, str))
+
+
+def _wikidata_entity_ids(
+    payload: dict[str, object], place_name: str, city: str
+) -> list[str]:
     raw_search = payload.get("search")
     if not isinstance(raw_search, list):
-        return ""
+        return []
+    place_match = _normalized_match_text(place_name)
+    city_match = _normalized_match_text(city)
+    strong_matches: list[str] = []
+    place_only_matches: list[str] = []
     for item in raw_search:
         if not isinstance(item, dict):
             continue
         entity_id = item.get("id")
-        if isinstance(entity_id, str) and entity_id.startswith("Q"):
-            return entity_id
-    return ""
+        if not isinstance(entity_id, str) or not entity_id.startswith("Q"):
+            continue
+        candidate_match = _normalized_match_text(_candidate_text(item))
+        if place_match and place_match not in candidate_match:
+            continue
+        if not city_match or city_match in candidate_match:
+            strong_matches.append(entity_id)
+        else:
+            place_only_matches.append(entity_id)
+    return strong_matches + place_only_matches
 
 
 def _p18_filename(payload: dict[str, object], entity_id: str) -> str:
@@ -122,8 +150,10 @@ def fetch_wikimedia_image(place_name: str, city: str) -> AttractionImage | None:
             timeout=WIKIMEDIA_TIMEOUT_SECONDS,
         )
         search_response.raise_for_status()
-        entity_id = _first_wikidata_entity_id(search_response.json())
-        if not entity_id:
+        entity_ids = _wikidata_entity_ids(
+            search_response.json(), place_name=place_name, city=city
+        )
+        if not entity_ids:
             return None
 
         entity_response = requests.get(
@@ -131,13 +161,21 @@ def fetch_wikimedia_image(place_name: str, city: str) -> AttractionImage | None:
             params={
                 "action": "wbgetentities",
                 "format": "json",
-                "ids": entity_id,
+                "ids": "|".join(entity_ids),
                 "props": "claims",
             },
             timeout=WIKIMEDIA_TIMEOUT_SECONDS,
         )
         entity_response.raise_for_status()
-        filename = _p18_filename(entity_response.json(), entity_id)
+        entity_payload = entity_response.json()
+        filename = next(
+            (
+                candidate_filename
+                for entity_id in entity_ids
+                if (candidate_filename := _p18_filename(entity_payload, entity_id))
+            ),
+            "",
+        )
         if not filename:
             return None
 

@@ -1544,30 +1544,89 @@ def _remove_unsupported_verified_attractions(
     report: PlanReport,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
-    verified_names = _verified_baidu_attraction_names(agent_output, tool_name_aliases)
-    report.attractions[:] = [
-        attraction
-        for attraction in report.attractions
-        if not attraction.realtime_verified or attraction.name in verified_names
+    tool_attractions = _verified_baidu_attractions(agent_output, tool_name_aliases)
+    model_attractions = {}
+    for attraction in report.attractions:
+        normalized_name = _normalized_attraction_name(attraction.name)
+        if normalized_name:
+            model_attractions.setdefault(normalized_name, attraction)
+    reconciled = []
+    for tool_attraction in tool_attractions[:6]:
+        model_attraction = model_attractions.get(
+            _normalized_attraction_name(tool_attraction.name)
+        )
+        reason = tool_attraction.reason
+        if model_attraction is not None and model_attraction.reason.strip():
+            reason = model_attraction.reason
+        reconciled.append(tool_attraction.model_copy(update={"reason": reason}))
+
+    report.attractions[:] = reconciled
+    shortfall_reminder = (
+        "Baidu Places returned fewer than six verified Baidu attractions within "
+        "the bounded three-page search; only verified results are included."
+    )
+    report.practical_reminders[:] = [
+        reminder
+        for reminder in report.practical_reminders
+        if reminder != shortfall_reminder
     ]
+    if len(reconciled) < 6:
+        report.practical_reminders.append(shortfall_reminder)
 
 
-def _verified_baidu_attraction_names(
+def _verified_baidu_attractions(
     agent_output: object, tool_name_aliases: dict[str, str] | None = None
-) -> set[str]:
-    names: set[str] = set()
+) -> list[object]:
+    from travel_planner_agent.schemas import Recommendation
+
+    attractions = []
+    seen_names: set[str] = set()
     for _, result in _successful_tool_call_results(
         agent_output,
         "search_baidu_places",
         allow_missing_result_status=True,
         tool_name_aliases=tool_name_aliases,
     ):
-        if _provider_payload_successful(result.payload):
-            names.update(_recommendation_names_from_payload(result.payload))
-    return names
+        if not _provider_payload_successful(result.payload):
+            continue
+        for item in _recommendation_payload_items(result.payload):
+            raw_name = item.get("name", item.get("title"))
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            normalized_name = _normalized_attraction_name(raw_name)
+            if not normalized_name or normalized_name in seen_names:
+                continue
+            if item.get("realtime_verified", True) is not True:
+                continue
+            seen_names.add(normalized_name)
+            attractions.append(
+                Recommendation(
+                    name=raw_name.strip(),
+                    reason=_string_payload_value(item, "reason"),
+                    location_note=_string_payload_value(item, "location_note"),
+                    realtime_verified=True,
+                    image_url=_string_payload_value(item, "image_url"),
+                    image_source=_string_payload_value(item, "image_source"),
+                    image_credit=_string_payload_value(item, "image_credit"),
+                    image_license=_string_payload_value(item, "image_license"),
+                    image_page_url=_string_payload_value(item, "image_page_url"),
+                )
+            )
+            if len(attractions) == 6:
+                return attractions
+    return attractions
 
 
-def _recommendation_names_from_payload(payload: object) -> set[str]:
+def _normalized_attraction_name(name: str) -> str:
+    return "".join(name.split()).casefold()
+
+
+def _string_payload_value(payload: dict[str, object], key: str) -> str:
+    value = payload.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _recommendation_payload_items(payload: object) -> list[dict[str, object]]:
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump()
     elif hasattr(payload, "dict"):
@@ -1576,22 +1635,19 @@ def _recommendation_names_from_payload(payload: object) -> set[str]:
         try:
             payload = json.loads(payload)
         except json.JSONDecodeError:
-            return set()
+            return []
     if isinstance(payload, dict):
-        names = {
-            str(value)
-            for key in ("name", "title")
-            if (value := payload.get(key)) is not None
-        }
+        items = [payload] if any(key in payload for key in ("name", "title")) else []
         for key in ("results", "recommendations", "data", "attractions"):
-            names.update(_recommendation_names_from_payload(payload.get(key)))
-        return names
+            items.extend(_recommendation_payload_items(payload.get(key)))
+        return items
     if isinstance(payload, list):
-        names: set[str] = set()
-        for item in payload:
-            names.update(_recommendation_names_from_payload(item))
-        return names
-    return set()
+        return [
+            value
+            for item in payload
+            for value in _recommendation_payload_items(item)
+        ]
+    return []
 
 
 async def run_agent_with_repair_async(

@@ -101,3 +101,108 @@ def test_fetch_wikimedia_image_returns_none_on_request_error(monkeypatch):
     monkeypatch.setattr("travel_planner_agent.tools.wikimedia_images.requests.get", fake_get)
 
     assert fetch_wikimedia_image("West Lake", "Hangzhou") is None
+
+
+def _wikidata_entity(filename=None):
+    claims = {}
+    if filename is not None:
+        claims["P18"] = [
+            {"mainsnak": {"datavalue": {"value": filename}}}
+        ]
+    return {"claims": claims}
+
+
+def _commons_payload(filename):
+    return {
+        "query": {
+            "pages": {
+                "42": {
+                    "imageinfo": [
+                        {
+                            "thumburl": f"https://upload.wikimedia.org/{filename}",
+                            "descriptionurl": f"https://commons.wikimedia.org/wiki/File:{filename}",
+                            "extmetadata": {},
+                        }
+                    ]
+                }
+            }
+        }
+    }
+
+
+def test_fetch_wikimedia_image_skips_wrong_first_search_candidate(monkeypatch):
+    def fake_get(url, params=None, timeout=None):
+        if params["action"] == "wbsearchentities":
+            return _FakeResponse(
+                {
+                    "search": [
+                        {
+                            "id": "Qwrong",
+                            "label": "West Lake Museum",
+                            "description": "museum in Beijing",
+                        },
+                        {
+                            "id": "Qvalid",
+                            "label": "West Lake",
+                            "description": "freshwater lake in Hangzhou",
+                        },
+                    ]
+                }
+            )
+        if params["action"] == "wbgetentities":
+            return _FakeResponse(
+                {
+                    "entities": {
+                        "Qwrong": _wikidata_entity("wrong.jpg"),
+                        "Qvalid": _wikidata_entity("west-lake.jpg"),
+                    }
+                }
+            )
+        filename = params["titles"].removeprefix("File:")
+        return _FakeResponse(_commons_payload(filename))
+
+    monkeypatch.setattr("travel_planner_agent.tools.wikimedia_images.requests.get", fake_get)
+
+    image = fetch_wikimedia_image("West Lake", "Hangzhou")
+
+    assert image is not None
+    assert image.image_url.endswith("west-lake.jpg")
+
+
+def test_fetch_wikimedia_image_continues_after_matching_candidate_without_p18(monkeypatch):
+    def fake_get(url, params=None, timeout=None):
+        if params["action"] == "wbsearchentities":
+            return _FakeResponse(
+                {
+                    "search": [
+                        {
+                            "id": "Qnoimage",
+                            "label": "West Lake",
+                            "description": "lake in Hangzhou",
+                        },
+                        {
+                            "id": "Qvalid",
+                            "label": "West Lake Scenic Area",
+                            "description": "scenic area in Hangzhou",
+                        },
+                    ]
+                }
+            )
+        if params["action"] == "wbgetentities":
+            return _FakeResponse(
+                {
+                    "entities": {
+                        "Qnoimage": _wikidata_entity(),
+                        "Qvalid": _wikidata_entity("west-lake-scenic-area.jpg"),
+                    }
+                }
+            )
+        filename = params["titles"].removeprefix("File:")
+        return _FakeResponse(_commons_payload(filename))
+
+    monkeypatch.setattr("travel_planner_agent.tools.wikimedia_images.requests.get", fake_get)
+
+    image = fetch_wikimedia_image("West Lake", "Hangzhou")
+
+    assert image is not None
+    assert image.image_url.endswith("west-lake-scenic-area.jpg")

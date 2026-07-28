@@ -31,6 +31,9 @@ def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
 
 def test_system_prompt_requires_six_attractions_and_tool_only_images():
     assert "景点推荐主报告返回恰好 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "在最多 3 页内返回足够的已验证 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "只有不足 6 条已验证 POI 时才允许少于 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能多于或少于 6 条" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "至少 6 条" not in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "Baidu Places" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "景点名称和地点只能来自 Baidu Places 返回的已验证 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT

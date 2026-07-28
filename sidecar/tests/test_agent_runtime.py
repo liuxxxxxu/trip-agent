@@ -2688,6 +2688,148 @@ def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result(
     assert returned.attractions == []
 
 
+def _run_report_with_baidu_attractions(
+    report: PlanReport, tool_attractions: list[dict[str, object]]
+) -> PlanReport:
+    class FakeAgent:
+        def invoke(self, payload, config=None):
+            return {
+                "structured_response": report,
+                "messages": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "baidu-places",
+                                "name": "search_baidu_places",
+                                "args": {"destination_city": "Hangzhou"},
+                            }
+                        ]
+                    },
+                    {
+                        "type": "tool",
+                        "name": "search_baidu_places",
+                        "tool_call_id": "baidu-places",
+                        "status": "success",
+                        "content": tool_attractions,
+                    },
+                ],
+            }
+
+    return run_agent_with_repair(
+        FakeAgent(), sample_request(), lambda stage, message: None
+    )
+
+
+def _baidu_attraction(index: int) -> dict[str, object]:
+    return {
+        "name": f"Attraction {index}",
+        "reason": f"Tool reason {index}",
+        "location_note": f"Verified address {index}",
+        "realtime_verified": True,
+        "image_url": f"https://upload.wikimedia.org/attraction-{index}.jpg",
+        "image_source": "Wikimedia Commons",
+        "image_credit": f"Author {index}",
+        "image_license": "CC BY-SA 4.0",
+        "image_page_url": f"https://commons.wikimedia.org/wiki/File:Attraction_{index}.jpg",
+    }
+
+
+def test_run_agent_with_repair_reconciles_attraction_fields_from_baidu_payload():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Attraction 0",
+            reason="Personalized model reason",
+            location_note="Fabricated address",
+            realtime_verified=False,
+            image_url="https://example.com/fabricated.jpg",
+            image_source="Fabricated source",
+            image_credit="Fabricated author",
+            image_license="Fabricated license",
+            image_page_url="https://example.com/fabricated-page",
+        )
+    ]
+
+    returned = _run_report_with_baidu_attractions(report, [_baidu_attraction(0)])
+
+    assert len(returned.attractions) == 1
+    attraction = returned.attractions[0]
+    assert attraction.name == "Attraction 0"
+    assert attraction.reason == "Personalized model reason"
+    assert attraction.location_note == "Verified address 0"
+    assert attraction.realtime_verified is True
+    assert attraction.image_url == "https://upload.wikimedia.org/attraction-0.jpg"
+    assert attraction.image_source == "Wikimedia Commons"
+    assert attraction.image_credit == "Author 0"
+    assert attraction.image_license == "CC BY-SA 4.0"
+    assert attraction.image_page_url.endswith("File:Attraction_0.jpg")
+
+
+def test_run_agent_with_repair_restores_six_unique_baidu_attractions_in_tool_order():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Attraction 4",
+            reason="Model selected this attraction twice",
+            realtime_verified=True,
+        ),
+        Recommendation(
+            name="Attraction 4",
+            reason="Duplicate model selection",
+            realtime_verified=True,
+        ),
+    ]
+    tool_attractions = [_baidu_attraction(index) for index in range(6)]
+    tool_attractions.insert(2, _baidu_attraction(1))
+
+    returned = _run_report_with_baidu_attractions(report, tool_attractions)
+
+    assert [item.name for item in returned.attractions] == [
+        "Attraction 0",
+        "Attraction 1",
+        "Attraction 2",
+        "Attraction 3",
+        "Attraction 4",
+        "Attraction 5",
+    ]
+    assert returned.attractions[4].reason == "Model selected this attraction twice"
+    assert not any(
+        "fewer than six verified Baidu attractions" in reminder
+        for reminder in returned.practical_reminders
+    )
+
+
+def test_run_agent_with_repair_returns_verified_baidu_shortfall_with_reminder():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="Attraction 1",
+            reason="Model-selected subset",
+            realtime_verified=True,
+        ),
+        Recommendation(
+            name="Invented Attraction",
+            reason="Unsupported model addition",
+            realtime_verified=True,
+        ),
+    ]
+
+    returned = _run_report_with_baidu_attractions(
+        report,
+        [_baidu_attraction(0), _baidu_attraction(1), _baidu_attraction(0)],
+    )
+
+    assert [item.name for item in returned.attractions] == [
+        "Attraction 0",
+        "Attraction 1",
+    ]
+    assert all(item.realtime_verified for item in returned.attractions)
+    assert any(
+        "fewer than six verified Baidu attractions" in reminder
+        for reminder in returned.practical_reminders
+    )
+
+
 def test_run_agent_with_repair_keeps_verified_attraction_from_tool_message_without_status():
     report = sample_report()
     report.attractions = [
