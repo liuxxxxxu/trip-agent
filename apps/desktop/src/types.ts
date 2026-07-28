@@ -74,6 +74,7 @@ export interface AccommodationOption {
   price_summary: string;
   room_summary: string;
   cancellation_note: string;
+  evidence_refs?: string[];
 }
 
 export interface DayPlan {

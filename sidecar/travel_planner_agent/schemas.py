@@ -104,6 +104,7 @@ class AccommodationOption(BaseModel):
     price_summary: str = ""
     room_summary: str = ""
     cancellation_note: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
 
 
 class DayPlan(BaseModel):

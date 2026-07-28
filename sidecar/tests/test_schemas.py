@@ -248,3 +248,24 @@ def test_plan_report_accepts_attraction_image_metadata():
     assert attraction.image_credit == "Example Author"
     assert attraction.image_license == "CC BY-SA 4.0"
     assert attraction.image_page_url.endswith("File:Example.jpg")
+
+
+def test_accommodation_option_defaults_evidence_refs():
+    option = AccommodationOption(name="Hotel A", reason="Close to the station")
+
+    assert option.evidence_refs == []
+
+
+def test_accommodation_option_accepts_evidence_refs():
+    option = AccommodationOption.model_validate(
+        {
+            "name": "Hotel A",
+            "reason": "Near the station and has refundable rooms.",
+            "realtime_verified": True,
+            "location_note": "Hangzhou East Railway Station west square",
+            "price_summary": "CNY 420 per night",
+            "evidence_refs": ["hotel.location", "hotel.price"],
+        }
+    )
+
+    assert option.evidence_refs == ["hotel.location", "hotel.price"]

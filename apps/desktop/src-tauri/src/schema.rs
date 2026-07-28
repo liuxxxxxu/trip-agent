@@ -159,6 +159,8 @@ pub struct AccommodationOption {
     pub room_summary: String,
     #[serde(default)]
     pub cancellation_note: String,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
