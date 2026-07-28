@@ -60,7 +60,17 @@ const completeReport: PlanReport = {
     },
   ],
   attractions: [
-    { name: "\u897f\u6e56\u73af\u6e56\u6f2b\u6b65", reason: "\u9002\u5408\u4ece\u5bb9\u6e38\u89c8", location_note: "\u65ad\u6865", realtime_verified: true },
+    {
+      name: "\u897f\u6e56\u73af\u6e56\u6f2b\u6b65",
+      reason: "\u9002\u5408\u4ece\u5bb9\u6e38\u89c8",
+      location_note: "\u65ad\u6865",
+      realtime_verified: true,
+      image_url: "",
+      image_source: "",
+      image_credit: "",
+      image_license: "",
+      image_page_url: "",
+    },
   ],
   daily_itinerary: [
     { day: 1, date: "2026-08-01", morning: "\u62b5\u8fbe", afternoon: "\u6f2b\u6b65", evening: "\u7528\u9910", notes: [] },
@@ -294,5 +304,42 @@ describe("PlanReportView", () => {
         completeReport.practical_reminders,
       ),
     ).toBe(true);
+  });
+
+  test("attractions page renders optional wikimedia image attribution", async () => {
+    const report: PlanReport = Object.assign({}, completeReport, {
+      attractions: [
+        Object.assign({}, completeReport.attractions[0], {
+          name: "West Lake",
+          image_url: "https://upload.wikimedia.org/thumb/west-lake.jpg",
+          image_source: "Wikimedia Commons",
+          image_credit: "Example Author",
+          image_license: "CC BY-SA 4.0",
+          image_page_url: "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+        }),
+        Object.assign({}, completeReport.attractions[0], {
+          name: "Lingyin Temple",
+          image_url: "",
+          image_source: "",
+          image_credit: "",
+          image_license: "",
+          image_page_url: "",
+        }),
+      ],
+    });
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+
+    const images = wrapper.findAll('[data-testid="attraction-image"]');
+    expect(images.length).toBe(1);
+    expect(images[0].attributes("src")).toBe("https://upload.wikimedia.org/thumb/west-lake.jpg");
+    expect(images[0].attributes("alt")).toBe("West Lake");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Wikimedia Commons");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Example Author");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("CC BY-SA 4.0");
+    expect(wrapper.get('[data-testid="attraction-attribution-link"]').attributes("href")).toBe(
+      "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+    );
   });
 });
