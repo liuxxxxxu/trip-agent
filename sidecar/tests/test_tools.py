@@ -285,6 +285,124 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert "半日内的核心参观点" not in recommendations[0].reason
 
 
+def _baidu_result(index):
+    return {
+        "name": f"Attraction {index}",
+        "address": f"Address {index}",
+        "uid": f"poi-{index}",
+        "overall_rating": 4.0 + index / 10,
+    }
+
+
+def test_fetch_baidu_attractions_returns_first_six_valid_pois(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_pages.append(params["page_num"])
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0]
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+    assert all(item.realtime_verified for item in recommendations)
+
+
+def test_fetch_baidu_attractions_requests_next_page_when_first_page_has_too_few(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        page_num = params["page_num"]
+        captured_pages.append(page_num)
+        if page_num == 0:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(3)]})
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(3, 8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0, 1]
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+
+
+def test_fetch_baidu_attractions_deduplicates_names_across_pages(monkeypatch):
+    def fake_get(url, params=None, timeout=None):
+        if params["page_num"] == 0:
+            return _FakeResponse(
+                {
+                    "status": 0,
+                    "results": [
+                        _baidu_result(0),
+                        _baidu_result(1),
+                        {**_baidu_result(1), "uid": "duplicate-poi-1"},
+                    ],
+                }
+            )
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(2, 8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+
+
+def test_fetch_baidu_attractions_returns_verified_pois_when_all_pages_still_under_target(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_pages.append(params["page_num"])
+        if params["page_num"] == 0:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(0)]})
+        if params["page_num"] == 1:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(1)]})
+        return _FakeResponse({"status": 0, "results": [_baidu_result(2)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0, 1, 2]
+    assert [item.name for item in recommendations] == ["Attraction 0", "Attraction 1", "Attraction 2"]
+    assert all(item.realtime_verified for item in recommendations)
+
+
+def test_fetch_baidu_attractions_enriches_wikimedia_image_fields(monkeypatch):
+    from travel_planner_agent.tools.wikimedia_images import AttractionImage
+
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(6)]}),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_wikimedia_image",
+        lambda name, city: AttractionImage(
+            image_url=f"https://upload.wikimedia.org/{name}.jpg",
+            image_credit="Example Author",
+            image_license="CC BY-SA 4.0",
+            image_page_url=f"https://commons.wikimedia.org/wiki/File:{name}.jpg",
+        )
+        if name == "Attraction 0"
+        else None,
+    )
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert recommendations[0].image_url == "https://upload.wikimedia.org/Attraction 0.jpg"
+    assert recommendations[0].image_source == "Wikimedia Commons"
+    assert recommendations[0].image_credit == "Example Author"
+    assert recommendations[0].image_license == "CC BY-SA 4.0"
+    assert recommendations[0].image_page_url == "https://commons.wikimedia.org/wiki/File:Attraction 0.jpg"
+    assert recommendations[1].image_url == ""
+
+
 def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_missing(monkeypatch):
     monkeypatch.setattr(
         "travel_planner_agent.tools.maps.requests.get",
@@ -545,6 +663,11 @@ def test_maps_tool_wrapper_delegates_and_returns_recommendations(monkeypatch):
             "reason": "normalized",
             "location_note": "",
             "realtime_verified": False,
+            "image_url": "",
+            "image_source": "",
+            "image_credit": "",
+            "image_license": "",
+            "image_page_url": "",
         }
     ]
 

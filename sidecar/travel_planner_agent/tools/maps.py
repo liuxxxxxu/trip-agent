@@ -8,8 +8,12 @@ from langchain_core.tools import StructuredTool
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 from travel_planner_agent.schemas import AccommodationOption, Recommendation
+from travel_planner_agent.tools.wikimedia_images import fetch_wikimedia_image
 
 BAIDU_PLACES_URL = "https://api.map.baidu.com/place/v2/search"
+MIN_ATTRACTION_COUNT = 6
+BAIDU_ATTRACTION_PAGE_SIZE = 10
+BAIDU_ATTRACTION_MAX_PAGES = 3
 
 
 def _preference_text(preference_tags: list[str]) -> str:
@@ -155,6 +159,47 @@ def _extract_rating(item: dict[str, object]) -> str | None:
     return str(rating) if rating is not None else None
 
 
+def _normalized_attraction_name(name: str) -> str:
+    return "".join(name.split()).casefold()
+
+
+def _build_recommendation_from_baidu_item(
+    item: dict[str, object],
+    destination_city: str,
+    preference_tags: list[str],
+) -> Recommendation | None:
+    raw_name = item.get("name")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return None
+    name = raw_name.strip()
+    location_note = str(item.get("address") or item.get("area") or "")
+    rating = _extract_rating(item)
+    history_culture_metadata = _extract_history_culture_metadata(item)
+    return Recommendation(
+        name=name,
+        reason=_build_attraction_reason(
+            destination_city,
+            preference_tags,
+            location_note,
+            rating,
+            history_culture_metadata,
+        ),
+        location_note=location_note,
+        realtime_verified=True,
+    )
+
+
+def _enrich_recommendation_image(recommendation: Recommendation, destination_city: str) -> None:
+    image = fetch_wikimedia_image(recommendation.name, destination_city)
+    if image is None:
+        return
+    recommendation.image_url = image.image_url
+    recommendation.image_source = image.image_source
+    recommendation.image_credit = image.image_credit
+    recommendation.image_license = image.image_license
+    recommendation.image_page_url = image.image_page_url
+
+
 def fetch_baidu_attractions(
     destination_city: str,
     preference_tags: list[str],
@@ -164,60 +209,62 @@ def fetch_baidu_attractions(
         return build_area_level_attractions(destination_city, preference_tags)
 
     query = " ".join(part for part in [destination_city, *preference_tags] if part).strip() or destination_city
-    params: dict[str, object] = {
-        "query": query,
-        "region": destination_city,
-        "output": "json",
-        "scope": 2,
-        "page_size": 10,
-        "page_num": 0,
-        "ak": config.baidu_ak,
-    }
-    if preference_tags:
-        params["tag"] = "、".join(preference_tags)
-
-    try:
-        response = requests.get(BAIDU_PLACES_URL, params=params, timeout=20)
-        response.raise_for_status()
-        payload = response.json()
-    except Exception:
-        return build_area_level_attractions(destination_city, preference_tags)
-
-    if not isinstance(payload, dict) or payload.get("status") not in (0, "0"):
-        return build_area_level_attractions(destination_city, preference_tags)
-
-    results: list[dict[str, object]] = []
-    raw_results = payload.get("results")
-    if isinstance(raw_results, list):
-        results = [item for item in raw_results if isinstance(item, dict)]
-
     recommendations: list[Recommendation] = []
-    for item in results:
-        raw_name = item.get("name")
-        if not isinstance(raw_name, str) or not raw_name.strip():
-            continue
-        name = raw_name.strip()
-        location_note = str(item.get("address") or item.get("area") or "")
-        rating = _extract_rating(item)
-        history_culture_metadata = _extract_history_culture_metadata(item)
-        recommendations.append(
-            Recommendation(
-                name=name,
-                reason=_build_attraction_reason(
-                    destination_city,
-                    preference_tags,
-                    location_note,
-                    rating,
-                    history_culture_metadata,
-                ),
-                location_note=location_note,
-                realtime_verified=True,
-            )
-        )
-        if len(recommendations) == 5:
-            break
+    seen_names: set[str] = set()
+    any_successful_response = False
 
-    return recommendations or build_area_level_attractions(destination_city, preference_tags)
+    for page_num in range(BAIDU_ATTRACTION_MAX_PAGES):
+        params: dict[str, object] = {
+            "query": query,
+            "region": destination_city,
+            "output": "json",
+            "scope": 2,
+            "page_size": BAIDU_ATTRACTION_PAGE_SIZE,
+            "page_num": page_num,
+            "ak": config.baidu_ak,
+        }
+        if preference_tags:
+            params["tag"] = "\u3001".join(preference_tags)
+
+        try:
+            response = requests.get(BAIDU_PLACES_URL, params=params, timeout=20)
+            response.raise_for_status()
+            payload = response.json()
+        except Exception:
+            continue
+
+        if not isinstance(payload, dict) or payload.get("status") not in (0, "0"):
+            continue
+
+        any_successful_response = True
+        raw_results = payload.get("results")
+        if not isinstance(raw_results, list):
+            continue
+
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            recommendation = _build_recommendation_from_baidu_item(
+                item,
+                destination_city,
+                preference_tags,
+            )
+            if recommendation is None:
+                continue
+            normalized_name = _normalized_attraction_name(recommendation.name)
+            if not normalized_name or normalized_name in seen_names:
+                continue
+            seen_names.add(normalized_name)
+            _enrich_recommendation_image(recommendation, destination_city)
+            recommendations.append(recommendation)
+            if len(recommendations) >= MIN_ATTRACTION_COUNT:
+                return recommendations[:MIN_ATTRACTION_COUNT]
+
+    if recommendations:
+        return recommendations
+    if any_successful_response:
+        return build_area_level_attractions(destination_city, preference_tags)
+    return build_area_level_attractions(destination_city, preference_tags)
 
 
 async def fetch_baidu_attractions_async(
