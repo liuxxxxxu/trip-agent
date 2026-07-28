@@ -22,6 +22,7 @@ fn markdown_export_includes_hotel_accommodation_details() {
             price_summary: "绾?680 鍏?鏅氾紝鍚◣璐?".to_owned(),
             room_summary: "楂樼骇澶у簥鎴匡紝鍙敭".to_owned(),
             cancellation_note: "鍏ヤ綇鍓嶄竴鏃ュ彲鍏嶈垂鍙栨秷".to_owned(),
+            evidence_refs: vec![],
         }],
         ..PlanReport::default()
     };
