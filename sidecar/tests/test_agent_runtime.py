@@ -3300,3 +3300,39 @@ def test_run_agent_with_repair_times_out_hanging_repair_generation_promptly(monk
         )
 
     assert time.monotonic() - start < 0.5
+
+
+@pytest.mark.asyncio
+async def test_run_agent_with_repair_accepts_rewritten_hotel_reason_with_evidence_ref():
+    calls = []
+    report = sample_report()
+    report.accommodations = [
+        AccommodationOption(
+            name="Hotel A",
+            reason="A practical arrival-day base because it keeps the stay close to the rail hub while preserving budget flexibility.",
+            realtime_verified=True,
+            location_note="Hangzhou East Railway Station west square",
+            price_summary="CNY 420 per night",
+            room_summary="Deluxe king room",
+            cancellation_note="Free cancellation before 18:00",
+            evidence_refs=["hotel.location"],
+        )
+    ]
+
+    class FakeAgent:
+        async def ainvoke(self, payload, config=None):
+            calls.append((payload, config))
+            return {
+                "structured_response": report,
+                "messages": [],
+            }
+
+    returned = await run_agent_with_repair_async(
+        FakeAgent(),
+        sample_request(),
+        lambda stage, message: None,
+        prefetched_evidence=PrefetchedEvidence(live_hotels=report.accommodations),
+    )
+
+    assert returned == report
+    assert len(calls) == 1
