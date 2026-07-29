@@ -129,49 +129,58 @@ Python 侧通过 `create_travel_butler_agent` 创建 `travel_butler_agent`。构
 
 例如 12306 MCP 不可用时，交通部分只能给非实时建议，`realtime_verified` 不能设为 true；天气 API 不可用时，可以返回季节性建议或 unavailable；RAG 索引未准备时，不能临时读取 Excel 并假装已经检索到知识库。用户看到的应是可执行的建议和必要的核验提醒，而不是被包装过的幻觉。
 
-### Q12. RAG 为什么设计成离线建库、在线只检索？
+### Q12. 景点推荐和图片证据链是怎么设计的？
+
+**参考回答：**
+景点推荐不是由模型凭空编写，而是要求 Agent 调用 `search_baidu_places`。这个工具会查询百度 Places，归一化为 `Recommendation`，并且只有来自百度 POI 的景点才标记 `realtime_verified=true`。系统提示词要求 Agent 在工具返回至少 6 条时选择 6 个景点，并把工具结果里的 `image_url`、`image_source`、`image_credit`、`image_license`、`image_page_url` 原样带入最终 `PlanReport`。
+
+图片不是静态补丁，也不是城市级兜底图。工具会先尝试百度官方 POI 图片，即 Places 请求带 `photo_show=true`；如果当前百度 AK 返回 `Permission Denied`，会记录日志并去掉 `photo_show` 重新查询普通 POI。百度 POI 里如果有 `detail_info.new_alias` 或 `alias`，会拆成额外搜索词，再用景点名称、城市和别名去查 Wikipedia pageimages 与 Wikimedia Commons。
+
+这个链路的原则是“真实匹配优先，宁可为空也不贴错图”。因此系统会过滤明显不相关的 Wikipedia 页面或 Commons 命中，不再使用通用城市地标 fallback。某个景点实在找不到可信图片时，图片字段允许为空，同时日志会记录 `attraction image not found` 或具体失败原因，方便复盘到底是百度无图、AK 无权限，还是开放图片源没有匹配结果。
+
+### Q13. RAG 为什么设计成离线建库、在线只检索？
 
 **参考回答：**  
 旅行指南源数据在 `ref_info/travel_guide.xlsx`，离线脚本负责切分、embedding 和写入 Milvus；运行时只查询已经准备好的 Milvus collection。
 
 这样做有三个好处：第一，避免用户点击生成时等待建库；第二，避免每次运行污染或重建向量库；第三，sidecar 运行路径更可控。RAG 在这个项目里是背景知识增强，不是实时事实来源，实时事实仍然要靠 12306 和天气等工具。
 
-### Q13. Rust 和 Python 之间为什么用 JSONL over stdin/stdout？
+### Q14. Rust 和 Python 之间为什么用 JSONL over stdin/stdout？
 
 **参考回答：**  
 JSONL over stdio 简单、稳定、无端口暴露。Rust 启动 Python 子进程后，向 stdin 写入一行 JSON 请求；Python 向 stdout 输出多行事件，每一行都是 JSON。progress 事件可以有多条，最终只能有一条 result 或 error。
 
 这个协议要求 stdout 只能输出机器可读 JSON，日志、traceback 和诊断必须写 stderr。否则 Rust 逐行解析 stdout 时会被日志污染，导致协议解析失败。
 
-### Q14. Rust sidecar manager 解决了哪些工程问题？
+### Q15. Rust sidecar manager 解决了哪些工程问题？
 
 **参考回答：**  
-它负责定位 sidecar 目录、配置环境变量、发现 `.env`、传入 Tauri config 路径、启动 Python、写入请求、读取 stdout/stderr、解析事件、转发进度、处理 result/error，并设置 420 秒超时。
+它负责定位 sidecar 目录、配置环境变量、发现 `.env`、传入 Tauri config 路径、启动 Python、写入请求、读取 stdout/stderr、解析事件、转发进度、处理 result/error，并设置桌面端外层超时。当前 Rust 侧把 Python 生成预算设为 720 秒，并额外给 120 秒退出清理窗口，所以外层 `GENERATION_TIMEOUT` 是 840 秒；Python sidecar 内部还有独立的 `GenerationDeadline`，默认生成预算是 600 秒，用来约束天气、交通、住宿、Agent first_generation 等阶段。
 
 这部分看起来不是 Agent 算法，但非常关键。桌面 Agent 产品经常不是死在 prompt 上，而是死在进程路径、环境变量、日志污染、超时和打包后的资源定位上。
 
-### Q15. 配置和密钥如何设计更安全？
+### Q16. 配置和密钥如何设计更安全？
 
 **参考回答：**  
 真实 API key 应保存在操作系统 Tauri app-config 目录下的本地配置文件里。UI 读取和保存配置时只处理脱敏值；Python 配置对象的 repr 和字典输出也要避免泄露密钥。项目根目录 `.env` 应只保存非敏感运行配置，例如 embedding 维度或 MCP URL。
 
 这个设计的重点是密钥不进入 Git、不进入 stdout 协议、不进入前端展示、不进入错误日志。
 
-### Q16. 前端为什么采用专门报告组件，而不是通用 JSON 渲染？
+### Q17. 前端为什么采用专门报告组件，而不是通用 JSON 渲染？
 
 **参考回答：**  
 通用 JSON 渲染会把 `snake_case` 字段名、嵌套对象和技术状态直接暴露给用户，体验很差。项目用 `TripHero`、`DecisionCards`、`DailyTimeline`、`BudgetSummary`、`RecommendationList` 和 `VerificationNotice` 等组件，把结构化数据翻译成用户能做决策的界面。
 
 这说明 `PlanReport` 是系统契约，不是 UI 文案。Agent 负责生成数据，前端负责表达数据。
 
-### Q17. `VerificationNotice` 的价值是什么？
+### Q18. `VerificationNotice` 的价值是什么？
 
 **参考回答：**  
 它把核验提醒集中到一个位置，而不是让每张卡片都重复技术免责声明。比如交通、天气、住宿、景点里如果存在非实时核验信息，前端可以统一提醒用户出行前再次核验。
 
 这个设计既诚实，又不破坏报告阅读体验。面向用户的是行动建议，而不是内部字段解释。
 
-### Q18. 这个项目怎么测试？
+### Q19. 这个项目怎么测试？
 
 **参考回答：**  
 测试分层比较清楚：
@@ -181,21 +190,21 @@ JSONL over stdio 简单、稳定、无端口暴露。Rust 启动 Python 子进�
 - Vue 测表单、报告组件和展示逻辑。
 - 根目录 `npm run test` 串联 Python、Rust、前端、前端 build 和协议 smoke 测试。
 
-Agent 系统不能只测最终 UI，也不能默认依赖真实 LLM。底层工具、schema 和协议要用确定性测试兜住，真实 LLM/MCP 更适合作为手工或受控集成验证。
+Agent 系统不能只测最终 UI，也不能默认依赖真实 LLM。底层工具、schema 和协议要用确定性测试兜住，真实 LLM/MCP 更适合作为手工或受控集成验证。景点图片链路也有专门测试覆盖：百度 `photo_show` 权限失败后的重试、百度别名传入 Wikimedia、Wikipedia 页面图命中、错误页面拒绝、Commons 兜底以及找不到真实图片时保持字段为空。
 
-### Q19. 如果 12306、天气、地图都不可用，系统应该失败吗？
+### Q20. 如果 12306、天气、地图都不可用，系统应该失败吗？
 
 **参考回答：**  
 不一定。只要 LLM 和基础配置可用，系统仍可以生成一份诚实降级的行程建议。但报告必须明确哪些数据没有实时核验，不能输出具体余票、票价、天气或商户评分等伪实时信息。
 
 如果核心模型认证失败，或 Agent 无法生成合法 `PlanReport`，才应该返回 `AUTHENTICATION_FAILED` 或 `GENERATION_FAILED` 这样的终止错误。
 
-### Q20. 如果让你继续演进这个项目，你会怎么做？
+### Q21. 如果让你继续演进这个项目，你会怎么做？
 
 **参考回答：**  
 我会优先做三类演进：
 
-1. 加强证据链校验：让 `validate_required_evidence` 和 `validate_live_transport_evidence` 更深地接入主生成链路，确保实时字段必须有对应工具调用证据。
+1. 加强可观测性：把 `first_generation` 脱敏 prompt、工具调用、百度图片权限、Wikimedia 命中和 miss 都沉淀到可检索日志，方便定位是模型、工具、配置还是外部 API 卡住。
 2. 优化实时工具结果复用：Agent 已经调用过 12306 时，orchestrator 后处理可以复用证据，避免重复查询。
 3. 支持多轮修订：增加 `revise_plan` 协议，传入上一版 `PlanReport` 和用户修改要求，同时保持历史报告与 Agent checkpointer 分层。
 

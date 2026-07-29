@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import AccommodationOption, PlanRequest, PlanReport, TransportOption
+from travel_planner_agent.schemas import AccommodationOption, PlanRequest, PlanReport, Recommendation, TransportOption
 
 
 def test_accommodation_option_defaults_optional_hotel_fields():
@@ -194,3 +194,78 @@ def test_plan_request_enforces_mvp_size_limits(overrides, expected_message):
         PlanRequest(**payload)
 
     assert expected_message in str(exc.value)
+
+
+def test_recommendation_defaults_image_metadata_fields():
+    recommendation = Recommendation(name="West Lake", reason="Verified by Baidu POI")
+
+    assert recommendation.image_url == ""
+    assert recommendation.image_source == ""
+    assert recommendation.image_credit == ""
+    assert recommendation.image_license == ""
+    assert recommendation.image_page_url == ""
+
+
+def test_plan_report_accepts_attraction_image_metadata():
+    report = PlanReport.model_validate(
+        {
+            "overview": {
+                "destination": "Hangzhou",
+                "date_range": "2026-08-10 to 2026-08-12",
+                "trip_days": 3,
+                "budget_range": "1500-3000 CNY",
+                "preference_fit": "culture and scenery",
+            },
+            "transport": [],
+            "weather": {
+                "mode": "seasonal_guidance",
+                "summary": "Seasonal guidance",
+                "packing_notes": [],
+            },
+            "accommodations": [],
+            "attractions": [
+                {
+                    "name": "West Lake",
+                    "reason": "Verified by Baidu POI",
+                    "location_note": "Xihu District",
+                    "realtime_verified": True,
+                    "image_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/example.jpg",
+                    "image_source": "Wikimedia Commons",
+                    "image_credit": "Example Author",
+                    "image_license": "CC BY-SA 4.0",
+                    "image_page_url": "https://commons.wikimedia.org/wiki/File:Example.jpg",
+                }
+            ],
+            "daily_itinerary": [],
+            "budget_estimate": [],
+            "practical_reminders": [],
+        }
+    )
+
+    attraction = report.attractions[0]
+    assert attraction.image_url.startswith("https://upload.wikimedia.org/")
+    assert attraction.image_source == "Wikimedia Commons"
+    assert attraction.image_credit == "Example Author"
+    assert attraction.image_license == "CC BY-SA 4.0"
+    assert attraction.image_page_url.endswith("File:Example.jpg")
+
+
+def test_accommodation_option_defaults_evidence_refs():
+    option = AccommodationOption(name="Hotel A", reason="Close to the station")
+
+    assert option.evidence_refs == []
+
+
+def test_accommodation_option_accepts_evidence_refs():
+    option = AccommodationOption.model_validate(
+        {
+            "name": "Hotel A",
+            "reason": "Near the station and has refundable rooms.",
+            "realtime_verified": True,
+            "location_note": "Hangzhou East Railway Station west square",
+            "price_summary": "CNY 420 per night",
+            "evidence_refs": ["hotel.location", "hotel.price"],
+        }
+    )
+
+    assert option.evidence_refs == ["hotel.location", "hotel.price"]

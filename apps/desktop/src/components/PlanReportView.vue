@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import type { PlanReport } from "../types";
 import AccommodationCards from "./report/AccommodationCards.vue";
 import BudgetSummary from "./report/BudgetSummary.vue";
@@ -24,6 +24,15 @@ const pages: { id: ReportPage; label: string }[] = [
   { id: "budget", label: "预算提醒" },
 ];
 
+const showVerificationNotice = computed(() =>
+  showsVerificationNotice(
+    props.report.transport,
+    props.report.accommodations,
+    props.report.attractions,
+    props.report.practical_reminders,
+  ),
+);
+
 watch(
   () => props.report,
   () => {
@@ -47,12 +56,37 @@ watch(
       </button>
     </nav>
 
-    <section v-if="activePage === 'overview'" data-testid="report-page-overview" class="report-page">
-      <TripHero :overview="report.overview" :weather="report.weather" />
-      <VerificationNotice
-        v-if="showsVerificationNotice(report.transport, report.accommodations, report.attractions, report.practical_reminders)"
-        :reminders="report.practical_reminders"
-      />
+    <section
+      v-if="activePage === 'overview'"
+      data-testid="report-page-overview"
+      class="report-page report-page--advisor"
+    >
+      <div class="report-main-column" data-testid="report-main-column">
+        <TripHero :overview="report.overview" :weather="report.weather" />
+        <TicketCards :transport="report.transport" />
+        <AccommodationCards :accommodations="report.accommodations" />
+        <DailyTimeline :days="report.daily_itinerary" />
+      </div>
+
+      <aside class="report-support-rail" data-testid="report-support-rail" aria-label="辅助信息">
+        <section class="rail-card weather-card" data-testid="report-weather-card" aria-label="天气与行李">
+          <p class="card-kicker">天气与行李</p>
+          <h3>{{ report.weather.mode === "real_forecast" ? "实时天气" : "天气提示" }}</h3>
+          <p>{{ report.weather.summary }}</p>
+          <ul v-if="report.weather.packing_notes.length">
+            <li v-for="note in report.weather.packing_notes" :key="note">{{ note }}</li>
+          </ul>
+        </section>
+
+        <section class="rail-card" data-testid="report-budget-card" aria-label="预算概览">
+          <BudgetSummary :items="report.budget_estimate" />
+        </section>
+
+        <VerificationNotice
+          v-if="showVerificationNotice"
+          :reminders="report.practical_reminders"
+        />
+      </aside>
     </section>
 
     <section v-else-if="activePage === 'tickets'" data-testid="report-page-tickets" class="report-page">
@@ -73,10 +107,7 @@ watch(
 
     <section v-else data-testid="report-page-budget" class="report-page">
       <BudgetSummary :items="report.budget_estimate" />
-      <VerificationNotice
-        v-if="showsVerificationNotice(report.transport, report.accommodations, report.attractions, report.practical_reminders)"
-        :reminders="report.practical_reminders"
-      />
+      <VerificationNotice v-if="showVerificationNotice" :reminders="report.practical_reminders" />
     </section>
   </section>
 </template>

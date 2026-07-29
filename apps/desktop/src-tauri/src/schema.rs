@@ -131,6 +131,16 @@ pub struct Recommendation {
     pub reason: String,
     pub location_note: String,
     pub realtime_verified: bool,
+    #[serde(default)]
+    pub image_url: String,
+    #[serde(default)]
+    pub image_source: String,
+    #[serde(default)]
+    pub image_credit: String,
+    #[serde(default)]
+    pub image_license: String,
+    #[serde(default)]
+    pub image_page_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -149,6 +159,8 @@ pub struct AccommodationOption {
     pub room_summary: String,
     #[serde(default)]
     pub cancellation_note: String,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -186,5 +198,7 @@ pub struct HistoryEntry {
     pub id: String,
     pub title: String,
     pub created_at: String,
+    #[serde(default)]
+    pub request: Option<PlanRequest>,
     pub report: PlanReport,
 }

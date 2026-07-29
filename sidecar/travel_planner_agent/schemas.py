@@ -88,6 +88,11 @@ class Recommendation(BaseModel):
     reason: str
     location_note: str = ""
     realtime_verified: bool = False
+    image_url: str = ""
+    image_source: str = ""
+    image_credit: str = ""
+    image_license: str = ""
+    image_page_url: str = ""
 
 
 class AccommodationOption(BaseModel):
@@ -99,6 +104,7 @@ class AccommodationOption(BaseModel):
     price_summary: str = ""
     room_summary: str = ""
     cancellation_note: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
 
 
 class DayPlan(BaseModel):

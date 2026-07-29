@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import queue
 import re
 import threading
@@ -11,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.schemas import PlanReport, PlanRequest, WeatherSection
 from travel_planner_agent.deadline import (
     GenerationDeadline,
     GenerationDeadlineExceededError,
@@ -20,6 +21,9 @@ from travel_planner_agent.tools.accommodation import (
     downgrade_to_accommodation_guidance,
     is_generic_accommodation_name,
 )
+
+logger = logging.getLogger(__name__)
+_PROMPT_DEBUG_LINE_LIMIT = 280
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
@@ -95,6 +99,18 @@ class ToolResultEvidence:
     message_index: int
 
 
+@dataclass(frozen=True)
+class EvidenceBundle:
+    live_transport: list[object] | None = None
+    weather: WeatherSection | None = None
+    live_hotels: list[object] | None = None
+    baidu_hotel_context: str = ""
+    lodging_guide_context: str = ""
+
+
+PrefetchedEvidence = EvidenceBundle
+
+
 def build_agent_user_message(
     request: PlanRequest, evidence_context: str = ""
 ) -> str:
@@ -118,6 +134,49 @@ def build_agent_user_message(
     if evidence_context.strip():
         lines.extend(["", "Verified evidence context:", evidence_context.strip()])
     return "\n".join(lines)
+
+
+def _log_first_generation_prompt(
+    thread_id: str,
+    request: PlanRequest,
+    message: str,
+    evidence_context: str,
+) -> None:
+    logger.info(
+        "first_generation prompt summary thread_id=%s chars=%d lines=%d request=%s evidence_chars=%d evidence_lines=%d",
+        thread_id,
+        len(message),
+        message.count("\n") + 1,
+        f"{request.departure_city}->{request.destination_city} {request.departure_date}~{request.return_date}",
+        len(evidence_context),
+        evidence_context.count("\n") + (1 if evidence_context.strip() else 0),
+    )
+    logger.info(
+        "first_generation prompt redacted thread_id=%s\n%s",
+        thread_id,
+        _redact_prompt(message),
+    )
+
+
+def _redact_prompt(message: str) -> str:
+    redacted_lines: list[str] = []
+    for index, line in enumerate(message.splitlines(), start=1):
+        redacted_lines.append(f"{index:02d} {_redact_prompt_line(line)}")
+    return "\n".join(redacted_lines)
+
+
+def _redact_prompt_line(line: str) -> str:
+    text = line.rstrip()
+    if not text:
+        return ""
+    text = re.sub(r"https?://\S+", "<URL>", text)
+    text = re.sub(r"\b[A-Za-z0-9]{24,}\b", "<TOKEN>", text)
+    text = re.sub(r"(?i)\b(authorization|api[_-]?key|bearer)\b[:=]\s*\S+", r"\1=<REDACTED>", text)
+    if len(text) > _PROMPT_DEBUG_LINE_LIMIT:
+        head = text[:160].rstrip()
+        tail = text[-80:].lstrip()
+        text = f"{head} ... {tail}"
+    return text
 
 
 def extract_plan_report(agent_output: object) -> PlanReport:
@@ -452,10 +511,18 @@ def validate_live_transport_evidence(
     report: PlanReport,
     *,
     require_live_transport: bool = False,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_options = [option for option in report.transport if option.realtime_verified]
     if not verified_options and not require_live_transport:
+        return
+    if _prefetched_transport_supports_report(
+        prefetched_evidence,
+        request,
+        verified_options,
+        require_live_transport=require_live_transport,
+    ):
         return
 
     ticket_results = _successful_tool_call_results(
@@ -482,6 +549,13 @@ def validate_live_transport_evidence(
         for call, _ in ticket_results
     )
     if not (has_outbound and has_return):
+        if _prefetched_transport_supports_report(
+            prefetched_evidence,
+            request,
+            verified_options,
+            require_live_transport=require_live_transport,
+        ):
+            return
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 ticket evidence "
             "for both outbound and return directions "
@@ -518,10 +592,87 @@ def validate_live_transport_evidence(
         }
     )
     if missing_prices:
+        if _prefetched_transport_supports_report(
+            prefetched_evidence,
+            request,
+            verified_options,
+            require_live_transport=require_live_transport,
+        ):
+            return
         raise RuntimeError(
             "realtime_verified transport requires successful 12306 fare evidence for: "
             + ", ".join(missing_prices)
         )
+
+
+def _prefetched_transport_supports_report(
+    prefetched_evidence: PrefetchedEvidence | None,
+    request: PlanRequest,
+    verified_options: list[object],
+    *,
+    require_live_transport: bool = False,
+) -> bool:
+    prefetched_options = (
+        prefetched_evidence.live_transport if prefetched_evidence is not None else None
+    )
+    if not prefetched_options:
+        return False
+    verified_prefetched = [
+        option
+        for option in prefetched_options
+        if getattr(option, "realtime_verified", False) is True
+    ]
+    if not verified_prefetched:
+        return False
+
+    if require_live_transport or verified_options:
+        if not _prefetched_transport_has_direction(
+            verified_prefetched, "outbound", request
+        ) or not _prefetched_transport_has_direction(
+            verified_prefetched, "return", request
+        ):
+            return False
+
+    return all(
+        _prefetched_transport_has_matching_option(option, verified_prefetched)
+        for option in verified_options
+    )
+
+
+def _prefetched_transport_has_direction(
+    prefetched_options: list[object],
+    direction: str,
+    request: PlanRequest,
+) -> bool:
+    expected_departure = (
+        request.departure_city if direction == "outbound" else request.destination_city
+    )
+    expected_arrival = (
+        request.destination_city if direction == "outbound" else request.departure_city
+    )
+    return any(
+        getattr(option, "direction", "") == direction
+        and _station_matches_requested_place(
+            getattr(option, "departure_station", None), expected_departure
+        )
+        and _station_matches_requested_place(
+            getattr(option, "arrival_station", None), expected_arrival
+        )
+        for option in prefetched_options
+    )
+
+
+def _prefetched_transport_has_matching_option(
+    report_option: object,
+    prefetched_options: list[object],
+) -> bool:
+    train_no = getattr(report_option, "train_no", "")
+    direction = getattr(report_option, "direction", "")
+    return any(
+        getattr(candidate, "direction", "") == direction
+        and getattr(candidate, "train_no", "") == train_no
+        for candidate in prefetched_options
+    )
 
 
 def _transport_option_has_ticket_result(
@@ -701,12 +852,15 @@ def validate_live_hotel_evidence(
     request: PlanRequest,
     report: PlanReport,
     *,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
     verified_accommodations = [
         option for option in report.accommodations if option.realtime_verified
     ]
     if not verified_accommodations:
+        return
+    if _prefetched_hotels_support_report(prefetched_evidence, verified_accommodations):
         return
 
     search_results = [
@@ -725,6 +879,14 @@ def validate_live_hotel_evidence(
         require_result_after_call=True,
         tool_name_aliases=tool_name_aliases,
     )
+    if (
+        not search_results
+        and not detail_results
+        and _prefetched_hotels_support_report(
+            prefetched_evidence, verified_accommodations
+        )
+    ):
+        return
     missing_search = []
     missing_detail = []
     for accommodation in verified_accommodations:
@@ -749,6 +911,10 @@ def validate_live_hotel_evidence(
         if not has_ordered_detail:
             missing_detail.append(accommodation.name)
     if missing_search or missing_detail:
+        if _prefetched_hotels_support_report(
+            prefetched_evidence, verified_accommodations
+        ):
+            return
         missing_phases = []
         if missing_search:
             missing_phases.append(
@@ -762,6 +928,68 @@ def validate_live_hotel_evidence(
             "realtime_verified accommodations require matching successful hotel MCP "
             "evidence from both phases: " + "; ".join(missing_phases)
         )
+
+
+def _prefetched_hotels_support_report(
+    prefetched_evidence: PrefetchedEvidence | None,
+    verified_accommodations: list[object],
+) -> bool:
+    prefetched_hotels = (
+        prefetched_evidence.live_hotels if prefetched_evidence is not None else None
+    )
+    if not prefetched_hotels:
+        return False
+    verified_prefetched = [
+        option
+        for option in prefetched_hotels
+        if getattr(option, "realtime_verified", False) is True
+    ]
+    if not verified_prefetched:
+        return False
+    return all(
+        _prefetched_hotels_have_matching_option(accommodation, verified_prefetched)
+        for accommodation in verified_accommodations
+    )
+
+
+def _prefetched_hotels_have_matching_option(
+    accommodation: object,
+    prefetched_hotels: list[object],
+) -> bool:
+    return any(
+        _prefetched_hotel_matches_report(accommodation, candidate)
+        for candidate in prefetched_hotels
+    )
+
+
+def _prefetched_hotel_matches_report(
+    accommodation: object, candidate: object
+) -> bool:
+    candidate_record = _hotel_option_record(candidate)
+    if not candidate_record:
+        return False
+    if not _hotel_search_candidate_matches(accommodation, candidate_record):
+        return False
+    return _hotel_detail_payloads_support_report(accommodation, candidate_record)
+
+
+def _hotel_option_record(option: object) -> dict[str, object]:
+    if hasattr(option, "model_dump"):
+        payload = option.model_dump()
+    elif hasattr(option, "dict"):
+        payload = option.dict()
+    elif isinstance(option, dict):
+        payload = option
+    else:
+        payload = {
+            "name": getattr(option, "name", ""),
+            "hotel_id": getattr(option, "hotel_id", ""),
+            "location_note": getattr(option, "location_note", ""),
+            "price_summary": getattr(option, "price_summary", ""),
+            "room_summary": getattr(option, "room_summary", ""),
+            "cancellation_note": getattr(option, "cancellation_note", ""),
+        }
+    return payload if isinstance(payload, dict) else {}
 
 
 def _normalized_hotel_value(value: object) -> str | None:
@@ -1161,33 +1389,68 @@ async def _invoke_agent_async(
             if deadline is not None
             else AGENT_INVOCATION_TIMEOUT_SECONDS
         )
+        logger.info(
+            "agent invocation started phase=%s timeout_seconds=%s thread_id=%s",
+            phase,
+            timeout,
+            thread_id,
+        )
         if hasattr(agent, "ainvoke") and callable(agent.ainvoke):
             try:
-                return await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     agent.ainvoke(
                         {"messages": [{"role": "user", "content": message}]},
                         config={"configurable": {"thread_id": thread_id}},
                     ),
                     timeout=timeout,
                 )
+                logger.info(
+                    "agent invocation completed phase=%s thread_id=%s",
+                    phase,
+                    thread_id,
+                )
+                return result
             except TimeoutError as error:
                 raise _AgentInvocationTimeoutError from error
-        return _invoke_sync_agent_with_timeout(
+        result = _invoke_sync_agent_with_timeout(
             agent,
             {"messages": [{"role": "user", "content": message}]},
             thread_id=thread_id,
             timeout=timeout,
         )
+        logger.info(
+            "agent invocation completed phase=%s thread_id=%s",
+            phase,
+            thread_id,
+        )
+        return result
     except _AgentInvocationTimeoutError as error:
+        logger.warning(
+            "agent invocation timed out phase=%s timeout_seconds=%s thread_id=%s",
+            phase,
+            timeout,
+            thread_id,
+        )
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after "
             f"{timeout:g} seconds"
         ) from error
     except GenerationDeadlineExceededError as error:
+        logger.warning(
+            "agent invocation blocked by deadline phase=%s thread_id=%s",
+            phase,
+            thread_id,
+        )
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after 0 seconds"
         ) from error
     except Exception as error:
+        logger.exception(
+            "agent invocation failed phase=%s thread_id=%s error=%s",
+            phase,
+            thread_id,
+            error,
+        )
         raise RuntimeError(f"Agent invocation failed during {phase}: {error}") from error
 
 
@@ -1241,6 +1504,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
     report: PlanReport,
     request: PlanRequest,
     tool_name_aliases: dict[str, str] | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> None:
     for accommodation in report.accommodations:
         if is_generic_accommodation_name(accommodation.name):
@@ -1257,6 +1521,7 @@ def _downgrade_accommodations_to_non_realtime_guidance(
                 agent_output,
                 request,
                 accommodation_report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
         except RuntimeError:
@@ -1303,12 +1568,58 @@ def validate_hotel_reasons(
             errors.append(f"{name}: stock hotel reason")
         if any(term in reason for term in _HOTEL_REASON_INTERNAL_TERMS):
             errors.append(f"{name}: internal tooling language")
-        if accommodation.realtime_verified and not _hotel_reason_mentions_any_fact(
-            accommodation
+        if accommodation.realtime_verified and not (
+            _hotel_reason_has_valid_evidence_ref(accommodation)
+            or _hotel_reason_mentions_any_fact(accommodation)
         ):
-            errors.append(f"{name}: reason does not mention hotel evidence")
+            errors.append(f"{name}: reason does not cite hotel evidence")
+    errors.extend(_invalid_hotel_evidence_ref_errors(report))
     if errors:
         raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _validate_hotel_evidence_refs(report: PlanReport) -> None:
+    errors = _invalid_hotel_evidence_ref_errors(report)
+    if errors:
+        raise RuntimeError("invalid hotel reasons: " + "; ".join(errors))
+
+
+def _invalid_hotel_evidence_ref_errors(report: PlanReport) -> list[str]:
+    errors = []
+    for accommodation in report.accommodations:
+        invalid_refs = [
+            ref
+            for ref in getattr(accommodation, "evidence_refs", [])
+            if ref not in _hotel_evidence_ref_values(accommodation)
+        ]
+        if invalid_refs:
+            name = accommodation.name or "unnamed accommodation"
+            errors.append(
+                f"{name}: invalid hotel evidence refs: " + ", ".join(invalid_refs)
+            )
+    return errors
+
+
+def _hotel_evidence_ref_values(accommodation) -> dict[str, str]:
+    refs = {
+        "hotel.location": accommodation.location_note,
+        "hotel.price": accommodation.price_summary,
+        "hotel.room": accommodation.room_summary,
+        "hotel.cancellation": accommodation.cancellation_note,
+    }
+    return {
+        key: value.strip()
+        for key, value in refs.items()
+        if isinstance(value, str) and value.strip()
+    }
+
+
+def _hotel_reason_has_valid_evidence_ref(accommodation) -> bool:
+    refs = getattr(accommodation, "evidence_refs", [])
+    if not refs:
+        return False
+    valid_refs = set(_hotel_evidence_ref_values(accommodation))
+    return bool(valid_refs) and all(ref in valid_refs for ref in refs)
 
 
 def _hotel_reason_mentions_any_fact(accommodation) -> bool:
@@ -1345,12 +1656,14 @@ def _remove_unsupported_transport(
     report: PlanReport,
     request: PlanRequest,
     tool_name_aliases: dict[str, str] | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> None:
     try:
         validate_live_transport_evidence(
             agent_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
     except RuntimeError:
@@ -1374,30 +1687,123 @@ def _remove_unsupported_verified_attractions(
     report: PlanReport,
     tool_name_aliases: dict[str, str] | None = None,
 ) -> None:
-    verified_names = _verified_baidu_attraction_names(agent_output, tool_name_aliases)
-    report.attractions[:] = [
-        attraction
-        for attraction in report.attractions
-        if not attraction.realtime_verified or attraction.name in verified_names
+    tool_attractions = _verified_baidu_attractions(agent_output, tool_name_aliases)
+    add_shortfall_reminder = True
+    if not tool_attractions:
+        tool_attractions = _non_realtime_baidu_attractions(
+            agent_output, tool_name_aliases
+        )
+        add_shortfall_reminder = False
+    model_attractions = {}
+    for attraction in report.attractions:
+        normalized_name = _normalized_attraction_name(attraction.name)
+        if normalized_name:
+            model_attractions.setdefault(normalized_name, attraction)
+    reconciled = []
+    for tool_attraction in tool_attractions[:6]:
+        model_attraction = model_attractions.get(
+            _normalized_attraction_name(tool_attraction.name)
+        )
+        reason = tool_attraction.reason
+        if model_attraction is not None and model_attraction.reason.strip():
+            reason = model_attraction.reason
+        reconciled.append(tool_attraction.model_copy(update={"reason": reason}))
+
+    report.attractions[:] = reconciled
+    shortfall_reminder = (
+        "Baidu Places returned fewer than six verified Baidu attractions within "
+        "the bounded three-page search; only verified results are included."
+    )
+    report.practical_reminders[:] = [
+        reminder
+        for reminder in report.practical_reminders
+        if reminder != shortfall_reminder
     ]
+    if add_shortfall_reminder and len(reconciled) < 6:
+        report.practical_reminders.append(shortfall_reminder)
 
 
-def _verified_baidu_attraction_names(
+def _verified_baidu_attractions(
     agent_output: object, tool_name_aliases: dict[str, str] | None = None
-) -> set[str]:
-    names: set[str] = set()
+) -> list[object]:
+    return _baidu_attractions_by_verification(
+        agent_output,
+        realtime_verified=True,
+        max_count=6,
+        tool_name_aliases=tool_name_aliases,
+    )
+
+
+def _non_realtime_baidu_attractions(
+    agent_output: object, tool_name_aliases: dict[str, str] | None = None
+) -> list[object]:
+    return _baidu_attractions_by_verification(
+        agent_output,
+        realtime_verified=False,
+        tool_name_aliases=tool_name_aliases,
+    )
+
+
+def _baidu_attractions_by_verification(
+    agent_output: object,
+    *,
+    realtime_verified: bool,
+    max_count: int | None = None,
+    tool_name_aliases: dict[str, str] | None = None,
+) -> list[object]:
+    from travel_planner_agent.schemas import Recommendation
+    from travel_planner_agent.tools.maps import is_lodging_poi
+
+    attractions = []
+    seen_names: set[str] = set()
     for _, result in _successful_tool_call_results(
         agent_output,
         "search_baidu_places",
         allow_missing_result_status=True,
         tool_name_aliases=tool_name_aliases,
     ):
-        if _provider_payload_successful(result.payload):
-            names.update(_recommendation_names_from_payload(result.payload))
-    return names
+        if not _provider_payload_successful(result.payload):
+            continue
+        for item in _recommendation_payload_items(result.payload):
+            raw_name = item.get("name", item.get("title"))
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            if is_lodging_poi(item, raw_name):
+                continue
+            normalized_name = _normalized_attraction_name(raw_name)
+            if not normalized_name or normalized_name in seen_names:
+                continue
+            if item.get("realtime_verified", True) is not realtime_verified:
+                continue
+            seen_names.add(normalized_name)
+            attractions.append(
+                Recommendation(
+                    name=raw_name.strip(),
+                    reason=_string_payload_value(item, "reason"),
+                    location_note=_string_payload_value(item, "location_note"),
+                    realtime_verified=realtime_verified,
+                    image_url=_string_payload_value(item, "image_url"),
+                    image_source=_string_payload_value(item, "image_source"),
+                    image_credit=_string_payload_value(item, "image_credit"),
+                    image_license=_string_payload_value(item, "image_license"),
+                    image_page_url=_string_payload_value(item, "image_page_url"),
+                )
+            )
+            if max_count is not None and len(attractions) == max_count:
+                return attractions
+    return attractions
 
 
-def _recommendation_names_from_payload(payload: object) -> set[str]:
+def _normalized_attraction_name(name: str) -> str:
+    return "".join(name.split()).casefold()
+
+
+def _string_payload_value(payload: dict[str, object], key: str) -> str:
+    value = payload.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _recommendation_payload_items(payload: object) -> list[dict[str, object]]:
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump()
     elif hasattr(payload, "dict"):
@@ -1406,22 +1812,30 @@ def _recommendation_names_from_payload(payload: object) -> set[str]:
         try:
             payload = json.loads(payload)
         except json.JSONDecodeError:
-            return set()
+            return []
     if isinstance(payload, dict):
-        names = {
-            str(value)
-            for key in ("name", "title")
-            if (value := payload.get(key)) is not None
-        }
+        items = [payload] if any(key in payload for key in ("name", "title")) else []
         for key in ("results", "recommendations", "data", "attractions"):
-            names.update(_recommendation_names_from_payload(payload.get(key)))
-        return names
+            items.extend(_recommendation_payload_items(payload.get(key)))
+        return items
     if isinstance(payload, list):
-        names: set[str] = set()
-        for item in payload:
-            names.update(_recommendation_names_from_payload(item))
-        return names
-    return set()
+        return [
+            value
+            for item in payload
+            for value in _recommendation_payload_items(item)
+        ]
+    return []
+
+
+def _apply_prefetched_hotels_to_report(
+    report: PlanReport,
+    prefetched_evidence: PrefetchedEvidence | None,
+) -> bool:
+    live_hotels = prefetched_evidence.live_hotels if prefetched_evidence is not None else None
+    if not live_hotels:
+        return False
+    report.accommodations = list(live_hotels)
+    return True
 
 
 async def run_agent_with_repair_async(
@@ -1430,13 +1844,22 @@ async def run_agent_with_repair_async(
     progress: Callable[[str, str], None],
     evidence_context: str = "",
     deadline: GenerationDeadline | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> PlanReport:
     tool_name_aliases = getattr(agent, "_tool_name_aliases", {})
     if not isinstance(tool_name_aliases, dict):
         tool_name_aliases = {}
+    logger.info(
+        "agent report generation started destination_city=%s departure_city=%s departure_date=%s return_date=%s",
+        request.destination_city,
+        request.departure_city,
+        request.departure_date,
+        request.return_date,
+    )
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
+    _log_first_generation_prompt(thread_id, request, message, evidence_context)
     progress("agent_generation", "Gathering evidence and generating structured report.")
     first_output = await _invoke_agent_async(
         agent, message, thread_id, "first_generation", deadline=deadline
@@ -1444,39 +1867,57 @@ async def run_agent_with_repair_async(
 
     try:
         progress("validation", "Validating structured PlanReport output.")
+        logger.info("validating first generation report thread_id=%s", thread_id)
         report = extract_plan_report(first_output)
+        uses_prefetched_hotels = _apply_prefetched_hotels_to_report(
+            report, prefetched_evidence
+        )
         validate_live_transport_evidence(
             first_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
         validate_live_hotel_evidence(
             first_output,
             request,
             report,
+            prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
-        validate_hotel_reasons(
-            first_output,
-            request,
-            report,
-            tool_name_aliases=tool_name_aliases,
-        )
+        if not uses_prefetched_hotels:
+            validate_hotel_reasons(
+                first_output,
+                request,
+                report,
+                tool_name_aliases=tool_name_aliases,
+            )
         _remove_unsupported_transport(
-            first_output, report, request, tool_name_aliases=tool_name_aliases
-        )
-        _remove_unsupported_verified_attractions(
-            first_output, report, tool_name_aliases=tool_name_aliases
+            first_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
         )
         _downgrade_accommodations_to_non_realtime_guidance(
             first_output,
             report,
             request,
             tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
+        )
+        logger.info(
+            "agent report generation completed without repair thread_id=%s",
+            thread_id,
         )
         return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
+        logger.warning(
+            "first generation report invalid thread_id=%s error=%s",
+            thread_id,
+            first_error,
+        )
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
@@ -1494,57 +1935,90 @@ async def run_agent_with_repair_async(
         )
         try:
             progress("validation", "Validating repaired PlanReport output.")
+            logger.info("validating repaired report thread_id=%s", thread_id)
             report = extract_plan_report(repaired_output)
+            uses_prefetched_hotels = _apply_prefetched_hotels_to_report(
+                report, prefetched_evidence
+            )
+        except (ValidationError, ValueError) as repair_error:
+            logger.error(
+                "repair generation still invalid thread_id=%s error=%s",
+                thread_id,
+                repair_error,
+            )
+            raise RuntimeError(
+                "Agent did not return a valid PlanReport after one repair attempt: "
+                f"{repair_error}"
+            ) from repair_error
+
+        try:
             validate_live_transport_evidence(
                 repaired_output,
                 request,
                 report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
             validate_live_hotel_evidence(
                 repaired_output,
                 request,
                 report,
+                prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
-            validate_hotel_reasons(
-                repaired_output,
-                request,
-                report,
-                tool_name_aliases=tool_name_aliases,
-            )
-            _remove_unsupported_transport(
-                repaired_output, report, request, tool_name_aliases=tool_name_aliases
-            )
-            _remove_unsupported_verified_attractions(
-                repaired_output, report, tool_name_aliases=tool_name_aliases
-            )
-            _downgrade_accommodations_to_non_realtime_guidance(
-                repaired_output,
-                report,
-                request,
-                tool_name_aliases=tool_name_aliases,
-            )
-            return report
-        except (ValidationError, ValueError) as repair_error:
-            raise RuntimeError(
-                "Agent did not return a valid PlanReport after one repair attempt: "
-                f"{repair_error}"
-            ) from repair_error
+            if not uses_prefetched_hotels:
+                validate_hotel_reasons(
+                    repaired_output,
+                    request,
+                    report,
+                    tool_name_aliases=tool_name_aliases,
+                )
         except RuntimeError:
-            _remove_unsupported_transport(
-                repaired_output, report, request, tool_name_aliases=tool_name_aliases
+            logger.warning(
+                "repaired report failed evidence validation thread_id=%s; applying downgrades",
+                thread_id,
             )
-            _remove_unsupported_verified_attractions(
-                repaired_output, report, tool_name_aliases=tool_name_aliases
+            _remove_unsupported_transport(
+                repaired_output,
+                report,
+                request,
+                tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
             )
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output,
                 report,
                 request,
                 tool_name_aliases=tool_name_aliases,
+                prefetched_evidence=prefetched_evidence,
+            )
+            if not uses_prefetched_hotels:
+                _validate_hotel_evidence_refs(report)
+            logger.info(
+                "agent report generation completed after repair with downgrades thread_id=%s",
+                thread_id,
             )
             return report
+
+        _remove_unsupported_transport(
+            repaired_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
+        )
+        _downgrade_accommodations_to_non_realtime_guidance(
+            repaired_output,
+            report,
+            request,
+            tool_name_aliases=tool_name_aliases,
+            prefetched_evidence=prefetched_evidence,
+        )
+        logger.info(
+            "agent report generation completed after repair thread_id=%s",
+            thread_id,
+        )
+        return report
 
 
 def run_agent_with_repair(
@@ -1553,6 +2027,7 @@ def run_agent_with_repair(
     progress: Callable[[str, str], None],
     evidence_context: str = "",
     deadline: GenerationDeadline | None = None,
+    prefetched_evidence: PrefetchedEvidence | None = None,
 ) -> PlanReport:
     return asyncio.run(
         run_agent_with_repair_async(
@@ -1561,5 +2036,6 @@ def run_agent_with_repair(
             progress,
             evidence_context=evidence_context,
             deadline=deadline,
+            prefetched_evidence=prefetched_evidence,
         )
     )

@@ -60,7 +60,17 @@ const completeReport: PlanReport = {
     },
   ],
   attractions: [
-    { name: "\u897f\u6e56\u73af\u6e56\u6f2b\u6b65", reason: "\u9002\u5408\u4ece\u5bb9\u6e38\u89c8", location_note: "\u65ad\u6865", realtime_verified: true },
+    {
+      name: "\u897f\u6e56\u73af\u6e56\u6f2b\u6b65",
+      reason: "\u9002\u5408\u4ece\u5bb9\u6e38\u89c8",
+      location_note: "\u65ad\u6865",
+      realtime_verified: true,
+      image_url: "",
+      image_source: "",
+      image_credit: "",
+      image_license: "",
+      image_page_url: "",
+    },
   ],
   daily_itinerary: [
     { day: 1, date: "2026-08-01", morning: "\u62b5\u8fbe", afternoon: "\u6f2b\u6b65", evening: "\u7528\u9910", notes: [] },
@@ -75,7 +85,18 @@ describe("PlanReportView", () => {
 
     expect(wrapper.get('[data-testid="report-page-overview"]').isVisible()).toBe(true);
     expect(wrapper.text()).toContain("\u676d\u5dde");
-    expect(wrapper.text()).not.toContain("G7501");
+    expect(wrapper.text()).toContain("G7501");
+  });
+
+  test("renders the overview as a main report area with a supporting rail", () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+
+    expect(wrapper.get('[data-testid="report-main-column"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="trip-hero"]').text()).toContain("\u76db\u590f\u708e\u70ed");
+    expect(wrapper.get('[data-testid="report-support-rail"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="report-weather-card"]').text()).toContain("\u76db\u590f\u708e\u70ed");
+    expect(wrapper.get('[data-testid="report-budget-card"]').text()).toContain("146\u2013220 \u5143");
+    expect(wrapper.get('[data-testid="report-support-rail"]').text()).toContain("\u51fa\u884c\u524d\u8bf7\u6838\u9a8c");
   });
 
   test("keeps the pre-trip reminder card when all recommendations are verified", () => {
@@ -294,5 +315,88 @@ describe("PlanReportView", () => {
         completeReport.practical_reminders,
       ),
     ).toBe(true);
+  });
+
+  test("attractions page renders optional wikimedia image attribution", async () => {
+    const report: PlanReport = Object.assign({}, completeReport, {
+      attractions: [
+        Object.assign({}, completeReport.attractions[0], {
+          name: "West Lake",
+          image_url: "https://upload.wikimedia.org/thumb/west-lake.jpg",
+          image_source: "Wikimedia Commons",
+          image_credit: "Example Author",
+          image_license: "CC BY-SA 4.0",
+          image_page_url: "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+        }),
+        Object.assign({}, completeReport.attractions[0], {
+          name: "Lingyin Temple",
+          image_url: "",
+          image_source: "",
+          image_credit: "",
+          image_license: "",
+          image_page_url: "",
+        }),
+      ],
+    });
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+
+    const images = wrapper.findAll('[data-testid="attraction-image"]');
+    expect(images.length).toBe(1);
+    expect(images[0].attributes("src")).toBe("https://upload.wikimedia.org/thumb/west-lake.jpg");
+    expect(images[0].attributes("alt")).toBe("West Lake");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Wikimedia Commons");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Example Author");
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("CC BY-SA 4.0");
+    expect(wrapper.get('[data-testid="attraction-attribution-link"]').attributes("href")).toBe(
+      "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+    );
+  });
+
+  test("attractions page renders a matching placeholder when image fields are omitted", async () => {
+    const report = {
+      ...completeReport,
+      attractions: [
+        {
+          name: "Baidu Attraction",
+          reason: "A valid recommendation without Wikimedia metadata",
+          location_note: "West Lake",
+          realtime_verified: true,
+        },
+      ],
+    } as PlanReport;
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+
+    expect(wrapper.text()).toContain("Baidu Attraction");
+    expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="attraction-image-placeholder"]').text()).toContain("Baidu Attraction");
+    expect(wrapper.find('[data-testid="attraction-attribution"]').exists()).toBe(false);
+  });
+
+  test("attractions page hides an image that fails to load but keeps attribution", async () => {
+    const report: PlanReport = {
+      ...completeReport,
+      attractions: [
+        {
+          ...completeReport.attractions[0],
+          name: "West Lake",
+          image_url: "https://upload.wikimedia.org/broken.jpg",
+          image_source: "Wikimedia Commons",
+          image_credit: "Example Author",
+          image_license: "CC BY-SA 4.0",
+          image_page_url: "https://commons.wikimedia.org/wiki/File:West_Lake.jpg",
+        },
+      ],
+    };
+    const wrapper = mount(PlanReportView, { props: { report } });
+
+    await wrapper.get('[data-testid="report-nav-attractions"]').trigger("click");
+    await wrapper.get('[data-testid="attraction-image"]').trigger("error");
+
+    expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="attraction-attribution"]').text()).toContain("Example Author");
   });
 });

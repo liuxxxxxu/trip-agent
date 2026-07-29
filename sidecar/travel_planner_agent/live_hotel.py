@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import asyncio
 from collections.abc import Callable
@@ -13,8 +14,11 @@ from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.deadline import GenerationDeadline
 from travel_planner_agent.schemas import AccommodationOption, PlanRequest
 
+logger = logging.getLogger(__name__)
+
 
 HOTEL_FETCH_TIMEOUT_SECONDS = 30
+HOTEL_SEARCH_POOL_LIMIT = 30
 HOTEL_RECOMMENDATION_LIMIT = 6
 
 
@@ -66,9 +70,19 @@ async def fetch_live_hotel_options_async(
     deadline: GenerationDeadline | None = None,
 ) -> list[AccommodationOption]:
     if not getattr(config, "mcp_hotel_url", None):
+        logger.warning(
+            "live hotel prefetch unavailable: missing MCP_HOTEL_URL for destination_city=%s",
+            request.destination_city,
+        )
         return []
     if progress is not None:
         progress("hotel", "Querying live hotel candidates.")
+    logger.info(
+        "live hotel prefetch started destination_city=%s departure_date=%s return_date=%s",
+        request.destination_city,
+        request.departure_date,
+        request.return_date,
+    )
 
     tools = {
         getattr(tool, "name", ""): _with_mcp_invocation_timeout(tool, deadline=deadline)
@@ -80,34 +94,56 @@ async def fetch_live_hotel_options_async(
     }
     search_tool = tools.get("hotel_searchHotels")
     if search_tool is None:
+        logger.warning(
+            "live hotel prefetch unavailable: hotel_searchHotels tool missing for destination_city=%s",
+            request.destination_city,
+        )
         return []
 
     stay_nights = max(1, (request.return_date - request.departure_date).days)
     common_payload = _hotel_common_payload(request, stay_nights)
     collected_options: list[AccommodationOption] = []
-    search_places = _hotel_search_places(request)
-    search_tasks = [
-        asyncio.create_task(
-            _invoke_hotel_search_tool_async(
+    for place, place_type in _hotel_search_places(request):
+        try:
+            payload = await _invoke_hotel_search_tool_async(
                 search_tool,
                 {
                     **common_payload,
                     "place": place,
                     "placeType": place_type,
-                }
+                },
             )
-        )
-        for place, place_type in search_places
-    ]
-    for (place, _), task in zip(search_places, search_tasks, strict=False):
-        try:
-            payload = await task
-        except Exception:
+        except Exception as exc:
+            logger.info(
+                "live hotel search place failed destination_city=%s place=%s place_type=%s error=%s",
+                request.destination_city,
+                place,
+                place_type,
+                exc,
+            )
             continue
         collected_options.extend(
             _accommodations_from_hotel_payload(payload, search_place=place)
         )
-    return _rank_live_hotel_options(collected_options, request)
+        if len(_dedupe_live_hotel_options(collected_options)) >= HOTEL_RECOMMENDATION_LIMIT:
+            break
+    ranked = _rank_live_hotel_options(
+        collected_options,
+        request,
+        limit=HOTEL_SEARCH_POOL_LIMIT,
+    )
+    logger.info(
+        "live hotel prefetch completed destination_city=%s candidate_count=%d ranked_count=%d",
+        request.destination_city,
+        len(collected_options),
+        len(ranked),
+    )
+    if not ranked:
+        logger.warning(
+            "live hotel prefetch yielded no ranked options destination_city=%s",
+            request.destination_city,
+        )
+    return ranked
 
 
 def _fetch_live_hotel_options(
@@ -148,7 +184,11 @@ def _fetch_live_hotel_options(
         collected_options.extend(
             _accommodations_from_hotel_payload(payload, search_place=place)
         )
-    return _rank_live_hotel_options(collected_options, request)
+    return _rank_live_hotel_options(
+        collected_options,
+        request,
+        limit=HOTEL_SEARCH_POOL_LIMIT,
+    )
 
 
 async def _invoke_hotel_search_tool_async(
@@ -167,7 +207,7 @@ def _hotel_common_payload(
     return {
         "originQuery": f"{request.destination_city}\u4f4f\u5bbf {request.freeform_requirements}".strip(),
         "countryCode": "CN",
-        "size": HOTEL_RECOMMENDATION_LIMIT,
+        "size": HOTEL_SEARCH_POOL_LIMIT,
         "checkInParam": {
             "checkInDate": request.departure_date.isoformat(),
             "stayNights": stay_nights,
@@ -244,6 +284,8 @@ def _dedupe_search_places(places: list[tuple[str, str]]) -> list[tuple[str, str]
 def _rank_live_hotel_options(
     options: list[AccommodationOption],
     request: PlanRequest,
+    *,
+    limit: int = HOTEL_RECOMMENDATION_LIMIT,
 ) -> list[AccommodationOption]:
     deduped = _dedupe_live_hotel_options(options)
     preference_text = f"{request.destination_city} {request.freeform_requirements}".casefold()
@@ -252,7 +294,7 @@ def _rank_live_hotel_options(
         key=lambda option: _live_hotel_score(option, preference_text),
         reverse=True,
     )
-    return ranked[:HOTEL_RECOMMENDATION_LIMIT]
+    return ranked[:limit]
 
 
 def _dedupe_live_hotel_options(
@@ -362,7 +404,7 @@ def _accommodations_from_hotel_payload(
                 price_summary=price_summary,
             )
         )
-    return options[:HOTEL_RECOMMENDATION_LIMIT]
+    return options[:HOTEL_SEARCH_POOL_LIMIT]
 
 
 def _hotel_recommendation_reason(

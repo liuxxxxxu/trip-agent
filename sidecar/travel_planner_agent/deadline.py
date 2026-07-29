@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 
 
-DEFAULT_GENERATION_TIMEOUT_SECONDS = 420.0
+DEFAULT_GENERATION_TIMEOUT_SECONDS = 600.0
 
 
 class GenerationDeadlineExceededError(RuntimeError):

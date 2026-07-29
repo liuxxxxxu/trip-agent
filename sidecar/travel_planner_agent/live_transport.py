@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
@@ -14,8 +15,12 @@ from travel_planner_agent.deadline import (
 )
 from travel_planner_agent.schemas import PlanRequest, TransportOption
 
+logger = logging.getLogger(__name__)
+
 MCP_LOAD_TIMEOUT_SECONDS = 8
 MCP_TOOL_TIMEOUT_SECONDS = 20
+TRANSPORT_QUERY_CANDIDATES_PER_DIRECTION = 10
+TRANSPORT_RETURN_CANDIDATES_PER_DIRECTION = 3
 
 
 async def _call_mcp_tool(
@@ -86,26 +91,34 @@ def _select_trains(
     window_start: str,
     window_end: str,
 ) -> list[tuple[dict[str, Any], bool]]:
-    candidates = [
+    valid_candidates = [
         train
         for train in trains
         if isinstance(train.get("train_no"), str)
         and isinstance(train.get("start_time"), str)
         and isinstance(train.get("arrive_time"), str)
         and isinstance(train.get("duration"), str)
-        and _has_available_seat(train)
     ]
     ranked = sorted(
-        candidates,
+        valid_candidates,
         key=lambda train: (
             _window_distance(str(train["start_time"]), window_start, window_end),
             0 if str(train["train_no"]).startswith(("G", "D", "C")) else 1,
             _duration_minutes(str(train["duration"])),
         ),
     )
+    query_candidates = ranked[:TRANSPORT_QUERY_CANDIDATES_PER_DIRECTION]
+    available = [train for train in query_candidates if _has_available_seat(train)]
+    no_ticket = [train for train in query_candidates if not _has_available_seat(train)]
+    selected = [
+        *available[:TRANSPORT_RETURN_CANDIDATES_PER_DIRECTION],
+        *no_ticket[
+            : max(0, TRANSPORT_RETURN_CANDIDATES_PER_DIRECTION - len(available))
+        ],
+    ]
     return [
         (train, not (window_start <= str(train["start_time"]) <= window_end))
-        for train in ranked[:3]
+        for train in selected
     ]
 
 
@@ -284,21 +297,46 @@ async def fetch_live_transport_options_async(
 ) -> list[TransportOption]:
     if progress is not None:
         progress("transport", "Querying live 12306 ticket and fare candidates.")
+    logger.info(
+        "live transport prefetch started departure_city=%s destination_city=%s departure_date=%s return_date=%s",
+        request.departure_city,
+        request.destination_city,
+        request.departure_date,
+        request.return_date,
+    )
     try:
-        return await _fetch_live_transport_options_async(
+        options = await _fetch_live_transport_options_async(
             request,
             config,
             deadline=deadline,
         )
+        logger.info(
+            "live transport prefetch completed departure_city=%s destination_city=%s verified_count=%d",
+            request.departure_city,
+            request.destination_city,
+            sum(1 for option in options if option.realtime_verified),
+        )
+        return options
     except GenerationDeadlineExceededError:
         raise
     except TimeoutError:
         if deadline is not None:
             deadline.require_remaining("live transport prefetch")
+        logger.warning(
+            "live transport prefetch timed out departure_city=%s destination_city=%s",
+            request.departure_city,
+            request.destination_city,
+        )
         if progress is not None:
             progress("transport", "Live 12306 transport query unavailable: timed out")
         return []
     except Exception as exc:
+        logger.warning(
+            "live transport prefetch failed departure_city=%s destination_city=%s error=%s",
+            request.departure_city,
+            request.destination_city,
+            exc,
+        )
         if progress is not None:
             progress("transport", f"Live 12306 transport query unavailable: {exc}")
         return []

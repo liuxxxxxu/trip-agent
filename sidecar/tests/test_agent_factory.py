@@ -29,6 +29,31 @@ def test_system_prompt_requires_time_window_itinerary_and_rich_attractions():
     assert "酒店名称、地点、理由" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
+def test_system_prompt_requires_six_attractions_and_tool_only_images():
+    assert "景点推荐主报告返回恰好 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "在最多 3 页内返回足够的已验证 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "只有不足 6 条已验证 POI 时才允许少于 6 条" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能多于或少于 6 条" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "至少 6 条" not in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "Baidu Places" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "景点名称和地点只能来自 Baidu Places 返回的已验证 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "RAG 只能补充背景或 reason" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能作为景点身份或地点的验证来源" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "第一页少于 6 条有效 POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "继续请求 Baidu Places 后续页" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "最多请求 3 页" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "BAIDU_ATTRACTION_MAX_PAGES=3" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "只返回已验证的 Baidu POI" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "明确说明少于 6 条已验证景点可用" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能编造景点，也不能默默突破证据上限" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "图片字段" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "不能编造 URL" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "作者" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "许可证" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "choose exactly 6 attractions" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "copy image_url, image_source, image_credit, image_license, and image_page_url" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
 def test_system_prompt_requires_evidence_driven_hotel_reasons():
     prompt = TRAVEL_BUTLER_SYSTEM_PROMPT
 
@@ -38,6 +63,21 @@ def test_system_prompt_requires_evidence_driven_hotel_reasons():
     assert "RAG lodging context" in prompt
     assert "不要套用固定句式" in prompt
     assert "适合作为住宿落点" in prompt
+
+
+def test_travel_butler_prompt_mentions_hotel_evidence_refs():
+    assert "evidence_refs" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.location" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.price" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.room" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "hotel.cancellation" in TRAVEL_BUTLER_SYSTEM_PROMPT
+
+
+def test_travel_butler_prompt_keeps_internal_terms_out_of_hotel_reasons():
+    assert (
+        "Do not mention evidence_refs, MCP, RAG, JSON, payload, or tool names "
+        "in the user-facing reason."
+    ) in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
 @pytest.mark.asyncio
@@ -268,14 +308,24 @@ def test_plan_report_checkpointer_allows_plan_report_msgpack_deserialization(mon
     captured = {}
 
     class FakeMemorySaver:
-        def with_allowlist(self, allowlist):
-            captured["allowlist"] = allowlist
-            return "checkpointer"
+        def __init__(self, *, serde=None):
+            captured["serde"] = serde
+
+    class FakeSerializer:
+        def __init__(self, *, allowed_msgpack_modules):
+            captured["allowlist"] = allowed_msgpack_modules
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", FakeMemorySaver)
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.JsonPlusSerializer",
+        FakeSerializer,
+    )
 
-    assert build_plan_report_checkpointer() == "checkpointer"
-    assert captured["allowlist"] == [PlanReport]
+    checkpointer = build_plan_report_checkpointer()
+
+    assert isinstance(checkpointer, FakeMemorySaver)
+    assert isinstance(captured["serde"], FakeSerializer)
+    assert captured["allowlist"] == [("travel_planner_agent.schemas", "PlanReport")]
 
 
 def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
@@ -660,6 +710,30 @@ def test_build_chat_model_uses_configured_langchain_model(monkeypatch):
     assert captured["kwargs"]["model_provider"] == "openai"
     assert captured["kwargs"]["base_url"] == "https://llm.example/v1"
     assert captured["kwargs"]["api_key"] == "secret"
+
+
+def test_build_chat_model_passes_request_timeout(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    model = build_chat_model(
+        ServiceConfig(
+            llm_provider="openai",
+            llm_model="gpt-4.1-mini",
+            llm_url="https://llm.example/v1",
+            llm_api_key="secret",
+        ),
+        timeout=25,
+    )
+
+    assert model == "model"
+    assert captured["kwargs"]["timeout"] == 25
 
 
 def test_build_chat_model_splits_provider_prefixed_model(monkeypatch):

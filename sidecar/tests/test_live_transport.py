@@ -166,6 +166,42 @@ def test_select_trains_prefers_available_in_window_high_speed_options():
     assert [outside for _, outside in selected] == [False, False, True]
 
 
+def test_select_trains_looks_at_ten_candidates_to_find_three_available_options():
+    trains = [
+        {
+            "train_no": f"G10{index}",
+            "start_time": f"11:{10 + index:02d}",
+            "arrive_time": f"12:{10 + index:02d}",
+            "duration": "01:00",
+            "seats": {"second_class": "无"},
+        }
+        for index in range(10)
+    ]
+    for index in (0, 4, 9):
+        trains[index]["seats"] = {"second_class": "有"}
+
+    selected = _select_trains(trains, window_start="11:10", window_end="12:30")
+
+    assert [train["train_no"] for train, _ in selected] == ["G100", "G104", "G109"]
+
+
+def test_select_trains_fills_with_no_ticket_candidate_when_available_options_are_short():
+    trains = [
+        {
+            "train_no": f"G20{index}",
+            "start_time": f"11:{10 + index:02d}",
+            "arrive_time": f"12:{10 + index:02d}",
+            "duration": "01:00",
+            "seats": {"second_class": "有" if index in (0, 3) else "无"},
+        }
+        for index in range(10)
+    ]
+
+    selected = _select_trains(trains, window_start="11:10", window_end="12:30")
+
+    assert [train["train_no"] for train, _ in selected] == ["G200", "G203", "G201"]
+
+
 @pytest.mark.asyncio
 async def test_fetch_live_transport_options_builds_realtime_transport(monkeypatch):
     class FakeTool:

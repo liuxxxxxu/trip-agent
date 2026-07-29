@@ -15,7 +15,11 @@ use crate::{
 };
 
 pub const PYTHON_EXECUTABLE: &str = r"D:\anaconda\envs\langchain1.2\python.exe";
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(420);
+const PYTHON_GENERATION_BUDGET: Duration = Duration::from_secs(720);
+const SIDECAR_EXIT_GRACE: Duration = Duration::from_secs(120);
+const GENERATION_TIMEOUT: Duration = Duration::from_secs(
+    PYTHON_GENERATION_BUDGET.as_secs() + SIDECAR_EXIT_GRACE.as_secs(),
+);
 
 pub fn generate_with_python(request: PlanRequest) -> Result<PlanReport> {
     generate_with_python_for_app(request, None, None, |_| {})
@@ -251,7 +255,8 @@ mod tests {
 
     use super::{
         configure_sidecar_environment, parse_result_event, resolve_dotenv_path,
-        resolve_sidecar_directory, run_sidecar_command, GENERATION_TIMEOUT, PYTHON_EXECUTABLE,
+        resolve_sidecar_directory, run_sidecar_command, GENERATION_TIMEOUT,
+        PYTHON_EXECUTABLE, PYTHON_GENERATION_BUDGET,
     };
     use crate::schema::PlanRequest;
 
@@ -427,5 +432,11 @@ mod tests {
     #[test]
     fn allows_live_mcp_generation_budget_after_sidecar_startup() {
         assert!(GENERATION_TIMEOUT >= Duration::from_secs(420));
+    }
+
+    #[test]
+    fn outer_timeout_leaves_room_for_python_deadline_fallback_to_emit() {
+        assert!(GENERATION_TIMEOUT > PYTHON_GENERATION_BUDGET);
+        assert!(GENERATION_TIMEOUT - PYTHON_GENERATION_BUDGET >= Duration::from_secs(60));
     }
 }

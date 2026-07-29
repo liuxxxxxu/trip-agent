@@ -96,3 +96,21 @@ Implementation commit: `1bd001a45e93b6367f88edfa8eefb172c2d87d5e`
 - Verified hotel locations must be nonempty and match hotel search/detail payload values; the desktop also hides empty-location cards.
 - Nameless Baidu POIs are filtered, and provider-backed chain hotel names are not rejected solely for containing `连锁酒店`.
 - Verification: sidecar 190 passed; desktop 24 passed; `git diff --check` passed.
+
+## Agent-Selected Hotel Final Review Fix
+
+### Findings fixed
+
+1. Selected verified hotel objects now replace planner-authored accommodations. Provider-backed identity, location, price, room, cancellation, and verification fields are authoritative; selected model reasons are retained. Unchanged provider fallback reasons may still receive deterministic evidence-based enrichment.
+2. Selection model construction and invocation now fall back to the deterministic verified prefix for any ordinary exception.
+3. Blocked hotel reasons include the Chinese terms `工具` and `查价成功`.
+
+### Regressions
+
+- Planner-altered fields for a selected hotel are restored from the verified provider object.
+- A selection model `RuntimeError` returns the verified six-hotel prefix.
+- Reasons containing both Chinese blocked terms are rejected.
+
+### Verification
+
+- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests/test_hotel_selection.py sidecar/tests/test_orchestrator.py -v` - PASS: 49 passed.

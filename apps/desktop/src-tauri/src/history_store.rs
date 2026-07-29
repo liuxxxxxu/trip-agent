@@ -60,12 +60,18 @@ fn fallback_history_title(report: &PlanReport) -> String {
     }
 }
 
-pub fn save_report(directory: &Path, title: &str, report: &PlanReport) -> Result<HistoryEntry> {
+pub fn save_report(
+    directory: &Path,
+    title: &str,
+    request: &PlanRequest,
+    report: &PlanReport,
+) -> Result<HistoryEntry> {
     fs::create_dir_all(directory)?;
     let entry = HistoryEntry {
         id: Uuid::new_v4().to_string(),
         title: title.to_owned(),
         created_at: Utc::now().to_rfc3339(),
+        request: Some(request.clone()),
         report: report.clone(),
     };
     fs::write(
@@ -128,7 +134,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let report = PlanReport::default();
 
-        let entry = save_report(directory.path(), "Weekend in Shanghai", &report).unwrap();
+        let request = PlanRequest::default();
+        let entry = save_report(directory.path(), "Weekend in Shanghai", &request, &report).unwrap();
 
         let reports = list_history(directory.path()).unwrap();
         assert_eq!(reports.len(), 1);
@@ -142,7 +149,8 @@ mod tests {
     fn ignores_malformed_json_entries_when_listing_history() {
         let directory = tempfile::tempdir().unwrap();
         let report = PlanReport::default();
-        save_report(directory.path(), "Weekend in Shanghai", &report).unwrap();
+        let request = PlanRequest::default();
+        save_report(directory.path(), "Weekend in Shanghai", &request, &report).unwrap();
         std::fs::write(directory.path().join("unrelated.json"), "not json").unwrap();
 
         assert_eq!(list_history(directory.path()).unwrap().len(), 1);
@@ -161,7 +169,8 @@ mod tests {
     fn deletes_a_saved_report() {
         let directory = tempfile::tempdir().unwrap();
         let report = PlanReport::default();
-        let entry = save_report(directory.path(), "Weekend in Shanghai", &report).unwrap();
+        let request = PlanRequest::default();
+        let entry = save_report(directory.path(), "Weekend in Shanghai", &request, &report).unwrap();
 
         delete_history_report(directory.path(), &entry.id).unwrap();
 

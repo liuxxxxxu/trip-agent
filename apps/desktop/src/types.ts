@@ -58,6 +58,11 @@ export interface Recommendation {
   reason: string;
   location_note: string;
   realtime_verified: boolean;
+  image_url: string;
+  image_source: string;
+  image_credit: string;
+  image_license: string;
+  image_page_url: string;
 }
 
 export interface AccommodationOption {
@@ -69,6 +74,7 @@ export interface AccommodationOption {
   price_summary: string;
   room_summary: string;
   cancellation_note: string;
+  evidence_refs?: string[];
 }
 
 export interface DayPlan {
@@ -107,5 +113,6 @@ export interface HistoryEntry {
   id: string;
   title: string;
   created_at: string;
+  request?: PlanRequest;
   report: PlanReport;
 }

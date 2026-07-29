@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
+import re
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any, cast
 
 from travel_planner_agent.agent_factory import (
@@ -12,6 +15,7 @@ from travel_planner_agent.agent_factory import (
     create_travel_butler_agent_async,
 )
 from travel_planner_agent.agent_runtime import (
+    PrefetchedEvidence,
     run_agent_with_repair,
     run_agent_with_repair_async,
 )
@@ -21,10 +25,12 @@ from travel_planner_agent.deadline import (
     GenerationDeadlineExceededError,
 )
 from travel_planner_agent.live_hotel import (
+    HOTEL_RECOMMENDATION_LIMIT,
     fetch_live_hotel_options,
     fetch_live_hotel_options_async,
     format_hotel_evidence_context,
 )
+from travel_planner_agent.hotel_selection import select_hotel_recommendations
 from travel_planner_agent.live_transport import (
     fetch_live_transport_options,
     fetch_live_transport_options_async,
@@ -38,8 +44,11 @@ from travel_planner_agent.schemas import PlanReport, PlanRequest, WeatherSection
 from travel_planner_agent.tools.maps import fetch_baidu_hotel_area_context
 from travel_planner_agent.tools.weather import get_weather_context
 
+logger = logging.getLogger(__name__)
+
 
 WEATHER_FETCH_TIMEOUT_SECONDS = 20
+HOTEL_REASON_TIMEOUT_SECONDS = 150
 
 _DEFAULT_FETCH_LIVE_TRANSPORT_OPTIONS = fetch_live_transport_options
 _DEFAULT_FETCH_LIVE_HOTEL_OPTIONS = fetch_live_hotel_options
@@ -86,8 +95,14 @@ async def fetch_weather_section_async(
 ) -> WeatherSection | None:
     if progress is not None:
         progress("weather", "Querying deterministic weather forecast.")
+    logger.info(
+        "weather section generation started destination_city=%s departure_date=%s return_date=%s",
+        request.destination_city,
+        request.departure_date,
+        request.return_date,
+    )
     try:
-        return await _invoke_weather_tool_async(
+        section = await _invoke_weather_tool_async(
             {
                 "destination_city": request.destination_city,
                 "departure_date": request.departure_date,
@@ -95,9 +110,20 @@ async def fetch_weather_section_async(
             },
             deadline,
         )
+        logger.info(
+            "weather section generation completed destination_city=%s mode=%s",
+            request.destination_city,
+            section.mode,
+        )
+        return section
     except GenerationDeadlineExceededError:
         raise
     except Exception as exc:
+        logger.warning(
+            "weather section generation unavailable destination_city=%s error=%s",
+            request.destination_city,
+            exc,
+        )
         if progress is not None:
             progress("weather", f"Weather forecast query unavailable: {exc}")
         return WeatherSection(
@@ -176,6 +202,7 @@ async def _run_agent_for_generation(
     progress: Callable[[str, str], None],
     *,
     evidence_context: str,
+    prefetched_evidence: PrefetchedEvidence | None = None,
     deadline: GenerationDeadline | None,
 ) -> PlanReport:
     if run_agent_with_repair is _DEFAULT_RUN_AGENT_WITH_REPAIR:
@@ -184,6 +211,7 @@ async def _run_agent_for_generation(
             request,
             progress,
             evidence_context=evidence_context,
+            prefetched_evidence=prefetched_evidence,
             deadline=deadline,
         )
     return await _maybe_await(
@@ -192,6 +220,7 @@ async def _run_agent_for_generation(
             request,
             progress,
             evidence_context=evidence_context,
+            prefetched_evidence=prefetched_evidence,
             deadline=deadline,
         )
     )
@@ -202,15 +231,22 @@ async def _create_agent_for_generation(
     progress: Callable[[str, str], None],
     *,
     deadline: GenerationDeadline | None,
+    include_hotel_tools: bool = True,
 ):
     if create_travel_butler_agent is _DEFAULT_CREATE_TRAVEL_BUTLER_AGENT:
         return await create_travel_butler_agent_async(
             config,
             progress=progress,
             deadline=deadline,
+            include_hotel_tools=include_hotel_tools,
         )
     return await _maybe_await(
-        create_travel_butler_agent(config, progress=progress, deadline=deadline)
+        create_travel_butler_agent(
+            config,
+            progress=progress,
+            deadline=deadline,
+            include_hotel_tools=include_hotel_tools,
+        )
     )
 
 
@@ -218,7 +254,7 @@ def _fallback_apply_live_transport(report: PlanReport, live_transport: list[Any]
     verified_live_transport = [
         option for option in live_transport if option.realtime_verified
     ]
-    if not verified_live_transport or report.transport:
+    if not verified_live_transport:
         return
 
     report.transport = verified_live_transport
@@ -229,8 +265,6 @@ def _fallback_apply_live_transport(report: PlanReport, live_transport: list[Any]
         and "12306实时查询" not in reminder
         and "12306实时余票" not in reminder
     ]
-
-
 def _fallback_apply_weather(report: PlanReport, weather: WeatherSection | None) -> None:
     if weather is None:
         return
@@ -274,6 +308,138 @@ def _format_weather_evidence_context(weather: WeatherSection | None) -> str:
 
 def _combine_evidence_context(*sections: str) -> str:
     return "\n\n".join(section.strip() for section in sections if section.strip())
+
+
+def _hotels_still_using_provider_reasons(
+    selected_hotels: list[Any],
+    live_hotels: list[Any],
+) -> list[Any]:
+    provider_reasons = {
+        (option.hotel_id, option.name): option.reason
+        for option in live_hotels
+        if option.realtime_verified
+    }
+    return [
+        option
+        for option in selected_hotels
+        if provider_reasons.get((option.hotel_id, option.name)) == option.reason
+    ]
+
+
+def _is_recoverable_agent_generation_failure(error: RuntimeError) -> bool:
+    message = str(error)
+    failed_during_generation = (
+        "Agent invocation failed during first_generation" in message
+        or "Agent invocation failed during repair_generation" in message
+    )
+    transient_provider_error = any(
+        marker in message
+        for marker in (
+            "429",
+            "RateLimit",
+            "Error code: 500",
+            "Error code: 502",
+            "Error code: 503",
+            "Error code: 504",
+            "InternalServerError",
+        )
+    )
+    return (
+        "Agent invocation timed out during first_generation" in message
+        or "Agent invocation timed out during repair_generation" in message
+        or "Agent did not return a valid PlanReport after one repair attempt" in message
+        or (failed_during_generation and transient_provider_error)
+    )
+
+
+def _build_prefetched_fallback_report(
+    request: PlanRequest,
+    *,
+    live_transport: list[Any],
+    live_weather: WeatherSection | None,
+    selected_live_hotels: list[Any],
+) -> PlanReport:
+    trip_days = (request.return_date - request.departure_date).days + 1
+    date_range = f"{request.departure_date} to {request.return_date}"
+    weather = live_weather or WeatherSection(
+        mode="unavailable",
+        summary=f"{request.destination_city}实时天气数据当前不可用，请出发前重新查询。",
+        packing_notes=["出发前重新核对天气", "准备轻便雨具"],
+    )
+    daily_itinerary = [
+        {
+            "day": day,
+            "date": str(request.departure_date + timedelta(days=day - 1)),
+            "morning": (
+                f"从{request.departure_city}出发，按已查询交通班次和"
+                f"{request.outbound_departure_time_start}-{request.outbound_departure_time_end}"
+                "出发窗口预留进站时间。"
+                if day == 1
+                else f"在{request.destination_city}安排核心游览，结合天气和体力保留弹性。"
+            ),
+            "afternoon": (
+                f"抵达后前往住宿区域，优先核对{request.destination_city}当地交通和入住时间。"
+                if day == 1
+                else f"继续游览{request.destination_city}，餐饮和休息按预算灵活调整。"
+            ),
+            "evening": (
+                f"在住宿周边用餐休整，确认次日路线。"
+                if day < trip_days
+                else (
+                    f"按{request.return_departure_time_start}-{request.return_departure_time_end}"
+                    "返程窗口预留去车站和安检时间。"
+                )
+            ),
+            "notes": ["主生成超时，已用预取证据生成基础版行程。"],
+        }
+        for day in range(1, trip_days + 1)
+    ]
+    return PlanReport.model_validate(
+        {
+            "overview": {
+                "destination": request.destination_city,
+                "date_range": date_range,
+                "trip_days": trip_days,
+                "budget_range": f"{request.budget_min}-{request.budget_max} CNY",
+                "preference_fit": (
+                    "、".join(request.preference_tags)
+                    if request.preference_tags
+                    else "按用户预算与日期生成基础版计划"
+                ),
+            },
+            "transport": [
+                option.model_dump() if hasattr(option, "model_dump") else option
+                for option in live_transport
+                if getattr(option, "realtime_verified", False)
+            ],
+            "weather": weather.model_dump(),
+            "accommodations": [
+                option.model_dump() if hasattr(option, "model_dump") else option
+                for option in selected_live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
+            ],
+            "attractions": [],
+            "daily_itinerary": daily_itinerary,
+            "budget_estimate": [
+                {
+                    "category": "交通",
+                    "min_amount": 0,
+                    "max_amount": request.budget_max,
+                    "note": "以已查询到的实时交通候选为准，最终价格以下单页为准。",
+                },
+                {
+                    "category": "住宿",
+                    "min_amount": 0,
+                    "max_amount": request.budget_max,
+                    "note": "使用已验证酒店候选生成，最终房型、库存和取消政策以下单页为准。",
+                },
+            ],
+            "practical_reminders": [
+                "主生成超时，已根据预取的交通、天气和酒店证据生成基础版。",
+                "景点部分未生成实时推荐，请在出发前补充核对开放时间、预约和交通。",
+                "酒店推荐来自已验证候选，预订前仍需核对房型、库存、价格和取消政策。",
+            ],
+        }
+    )
 
 
 _STOCK_HOTEL_REASON_PHRASES = (
@@ -329,18 +495,23 @@ def _evidence_backed_hotel_reason(
 
     sentences: list[str] = []
     if address and price:
-        sentences.append(f"{angle}地址在{address}，目前可参考的价格是{price}。")
+        sentences.append(f"{angle}地址在{address}，当前价格线索是{price}。")
     elif address:
         sentences.append(f"{angle}地址在{address}，适合先按实际行程核对转场成本。")
     elif price:
-        sentences.append(f"{angle}目前可参考的价格是{price}，可先按总预算筛选。")
+        sentences.append(f"{angle}当前价格线索是{price}，适合先按总预算筛选。")
     else:
         sentences.append(f"{angle}建议结合行程动线再决定是否预订。")
 
     if nearby_context:
-        sentences.append(f"百度周边 POI 可参考：{nearby_context}。")
+        if nearby_hint := _human_nearby_hint(nearby_context):
+            sentences.append(f"周边线索提到{nearby_hint}，临时吃饭、补给或换乘会更从容。")
     if guide_tip:
-        sentences.append(f"目的地住宿经验可参考：{guide_tip}")
+        guide_hint = _human_lodging_hint(guide_tip)
+        if guide_hint and _lodging_hint_matches_hotel_evidence(
+            guide_hint, evidence_text, nearby_context
+        ):
+            sentences.append(f"住宿经验也指向{guide_hint}，更适合把行程节奏放松一些。")
     if room:
         sentences.append(f"房型信息显示{room}。")
     if cancellation:
@@ -377,6 +548,20 @@ def _matching_baidu_hotel_line(hotel_name: str, baidu_hotel_context: str) -> str
             if hotel_name in name or name in hotel_name:
                 return context.strip()
     return candidates[0].split(":", 1)[1].strip() if candidates else ""
+
+
+def _human_nearby_hint(nearby_context: str) -> str:
+    compact = " ".join(nearby_context.split())
+    if not compact:
+        return ""
+    distance_match = re.search(r"距([^）)]+?)(?:[A-Z]口|步行|\d|米|）|\))", compact)
+    if distance_match:
+        return distance_match.group(1).strip()
+    station_match = re.search(r"([\u4e00-\u9fffA-Za-z0-9]+(?:地铁站|火车站|高铁站|车站|广场|商圈))", compact)
+    if station_match:
+        return station_match.group(1).strip()
+    first_item = re.split(r"[，,、;；]", compact, maxsplit=1)[0].strip()
+    return re.sub(r"[\(（].*?[\)）]", "", first_item).strip()
 
 
 def _first_lodging_guide_tip(destination_city: str, lodging_guide_context: str) -> str:
@@ -416,6 +601,42 @@ def _condense_lodging_guide_tip(line: str) -> str:
     return f"{first_sentence}。" if first_sentence else line
 
 
+def _human_lodging_hint(guide_tip: str) -> str:
+    compact = guide_tip.strip().rstrip("。")
+    if not compact:
+        return ""
+    stay_match = re.search(r"(?:推荐)?住在([^，,。]+?)(?:的(?:酒店|民宿|客栈)?|，|,|。|$)", compact)
+    if stay_match:
+        return stay_match.group(1).strip()
+    area_match = re.match(r"([^，,。]+?)(?:住宿)?(?:更)?适合", compact)
+    if area_match:
+        return area_match.group(1).strip()
+    return compact
+
+
+def _lodging_hint_matches_hotel_evidence(
+    guide_hint: str, evidence_text: str, nearby_context: str
+) -> bool:
+    normalized_hint = _normalize_area_hint(guide_hint)
+    if not normalized_hint:
+        return False
+    normalized_evidence = _normalize_area_hint(f"{evidence_text} {nearby_context}")
+    return normalized_hint in normalized_evidence
+
+
+def _normalize_area_hint(value: str) -> str:
+    return (
+        value.replace("附近", "")
+        .replace("周边", "")
+        .replace("一带", "")
+        .replace("片区", "")
+        .replace("区域", "")
+        .replace("商圈", "")
+        .removeprefix("市")
+        .strip()
+    )
+
+
 async def _rewrite_hotel_reasons_with_agent_async(
     accommodations: list[Any],
     request: PlanRequest,
@@ -432,11 +653,14 @@ async def _rewrite_hotel_reasons_with_agent_async(
     ]
     if not verified_hotels:
         return False
-    if deadline is not None:
-        deadline.require_remaining("hotel reason agent")
 
     try:
-        model = build_chat_model(config)
+        timeout = (
+            deadline.capped_timeout(HOTEL_REASON_TIMEOUT_SECONDS, "hotel reason agent")
+            if deadline is not None
+            else HOTEL_REASON_TIMEOUT_SECONDS
+        )
+        model = build_chat_model(config, timeout=timeout)
         prompt = _hotel_reason_agent_prompt(
             verified_hotels,
             request,
@@ -554,6 +778,13 @@ async def generate_plan_async(
     deadline = deadline or GenerationDeadline()
     deadline.require_remaining("configuration loading")
     config = load_service_config()
+    logger.info(
+        "plan generation started departure_city=%s destination_city=%s departure_date=%s return_date=%s",
+        request.departure_city,
+        request.destination_city,
+        request.departure_date,
+        request.return_date,
+    )
 
     deadline.require_remaining("live transport prefetch")
     transport_task = asyncio.create_task(
@@ -576,9 +807,14 @@ async def generate_plan_async(
         live_hotels = await hotel_task
         deadline.require_remaining("agent factory")
         live_weather = await weather_task
+        logger.info(
+            "prefetch completed transport=%d hotels=%d weather_mode=%s",
+            len(live_transport),
+            len(live_hotels),
+            live_weather.mode if live_weather is not None else "none",
+        )
         transport_evidence_context = format_transport_evidence_context(live_transport)
         weather_evidence_context = _format_weather_evidence_context(live_weather)
-        hotel_evidence_context = format_hotel_evidence_context(live_hotels)
         baidu_hotel_context = fetch_baidu_hotel_area_context(
             request.destination_city,
             live_hotels,
@@ -591,6 +827,27 @@ async def generate_plan_async(
                 config=config,
             )
         )
+        selected_live_hotels = select_hotel_recommendations(
+            live_hotels,
+            request,
+            config,
+            baidu_hotel_context=baidu_hotel_context,
+            lodging_guide_context=lodging_guide_context,
+        )
+        selected_provider_reasons = _hotels_still_using_provider_reasons(
+            selected_live_hotels,
+            live_hotels,
+        )
+        if selected_provider_reasons:
+            await _rewrite_hotel_reasons_with_agent_async(
+                selected_provider_reasons,
+                request,
+                config,
+                baidu_hotel_context=baidu_hotel_context,
+                lodging_guide_context=lodging_guide_context,
+                deadline=deadline,
+            )
+        hotel_evidence_context = format_hotel_evidence_context(selected_live_hotels)
         evidence_context = _combine_evidence_context(
             transport_evidence_context,
             weather_evidence_context,
@@ -598,42 +855,110 @@ async def generate_plan_async(
             baidu_hotel_context,
             lodging_guide_context,
         )
+        prefetched_evidence = PrefetchedEvidence(
+            live_transport=live_transport,
+            live_hotels=selected_live_hotels,
+        )
 
         deadline.require_remaining("agent factory")
         agent = await _create_agent_for_generation(
             config,
             progress,
             deadline=deadline,
+            include_hotel_tools=not selected_live_hotels,
         )
         deadline.require_remaining("agent runtime")
-        report = await _run_agent_for_generation(
-            agent,
-            request,
-            progress,
-            evidence_context=evidence_context,
-            deadline=deadline,
-        )
+        try:
+            report = await _run_agent_for_generation(
+                agent,
+                request,
+                progress,
+                evidence_context=evidence_context,
+                prefetched_evidence=prefetched_evidence,
+                deadline=deadline,
+            )
+        except RuntimeError as error:
+            if not _is_recoverable_agent_generation_failure(error):
+                logger.error(
+                    "plan generation failed unrecoverably error=%s",
+                    error,
+                )
+                raise
+            logger.warning(
+                "plan generation falling back to prefetched evidence report error=%s",
+                error,
+            )
+            progress(
+                "agent_generation",
+                "Agent generation unavailable; returning a prefetched evidence fallback report.",
+            )
+            report = _build_prefetched_fallback_report(
+                request,
+                live_transport=live_transport,
+                live_weather=live_weather,
+                selected_live_hotels=selected_live_hotels,
+            )
+            logger.info(
+                "prefetched fallback report built transport=%d hotels=%d attractions=%d",
+                len(live_transport),
+                len(selected_live_hotels),
+                len(report.attractions),
+            )
 
         _fallback_apply_live_transport(report, live_transport)
 
-        deadline.require_remaining("weather fetch")
         _fallback_apply_weather(report, live_weather)
+        logger.info(
+            "fallback evidence applied transport=%d weather_mode=%s",
+            len(report.transport),
+            report.weather.mode if report.weather is not None else "none",
+        )
 
-        used_live_hotel_fallback = False
-        if not report.accommodations and live_hotels:
-            report.accommodations = live_hotels
-            used_live_hotel_fallback = True
-        if used_live_hotel_fallback or any(
-            _hotel_reason_reads_like_stock_template(option.reason)
-            for option in report.accommodations
-        ):
-            if used_live_hotel_fallback:
-                _rewrite_stock_hotel_reasons(
-                    report.accommodations,
-                    destination_city=request.destination_city,
+        if selected_live_hotels:
+            report.accommodations = selected_live_hotels[:HOTEL_RECOMMENDATION_LIMIT]
+            provider_reasons = {
+                (option.hotel_id, option.name): option.reason
+                for option in live_hotels
+                if option.realtime_verified
+            }
+            provider_fallback_reasons = [
+                option
+                for option in report.accommodations
+                if provider_reasons.get((option.hotel_id, option.name)) == option.reason
+            ]
+            if provider_fallback_reasons:
+                await _rewrite_hotel_reasons_with_agent_async(
+                    provider_fallback_reasons,
+                    request,
+                    config,
                     baidu_hotel_context=baidu_hotel_context,
                     lodging_guide_context=lodging_guide_context,
+                    deadline=deadline,
                 )
+        else:
+            if any(
+                option.realtime_verified
+                and _hotel_reason_reads_like_stock_template(option.reason)
+                for option in report.accommodations
+            ):
+                rewritten = await _rewrite_hotel_reasons_with_agent_async(
+                    report.accommodations,
+                    request,
+                    config,
+                    baidu_hotel_context=baidu_hotel_context,
+                    lodging_guide_context=lodging_guide_context,
+                    deadline=deadline,
+                )
+            if any(
+                _hotel_reason_reads_like_stock_template(option.reason)
+                for option in report.accommodations
+            ):
+                report.accommodations = [
+                    option
+                    for option in report.accommodations
+                    if not _hotel_reason_reads_like_stock_template(option.reason)
+                ]
+        report.accommodations = report.accommodations[:HOTEL_RECOMMENDATION_LIMIT]
         return report
     finally:
         pending_tasks = [task for task in background_tasks if not task.done()]

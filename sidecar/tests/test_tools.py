@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import logging
 import json
 
 from travel_planner_agent.tools import travel_butler_tools
@@ -268,8 +269,8 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
 
     assert captured["url"] == "https://api.map.baidu.com/place/v2/search"
     assert captured["params"]["ak"] == "secret"
-    assert captured["params"]["query"] == "Hangzhou museums views"
-    assert captured["params"]["tag"] == "museums\u3001views"
+    assert captured["params"]["query"] == "Hangzhou 博物馆"
+    assert captured["params"]["tag"] == "旅游景点"
     assert captured["timeout"] == 20
     assert all(isinstance(item, Recommendation) for item in recommendations)
     assert recommendations[0].realtime_verified is True
@@ -283,6 +284,277 @@ def test_fetch_baidu_attractions_uses_requests_and_returns_recommendations(monke
     assert "历史文化：百度地图本次仅确认POI名称、位置、评分；" in recommendations[0].reason
     assert "natural scenery; lake" not in recommendations[0].reason
     assert "半日内的核心参观点" not in recommendations[0].reason
+
+
+def _baidu_result(index):
+    return {
+        "name": f"Attraction {index}",
+        "address": f"Address {index}",
+        "uid": f"poi-{index}",
+        "overall_rating": 4.0 + index / 10,
+    }
+
+
+def test_fetch_baidu_attractions_returns_first_six_valid_pois(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_pages.append(params["page_num"])
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0]
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+    assert all(item.realtime_verified for item in recommendations)
+
+
+def test_fetch_baidu_attractions_filters_lodging_pois(monkeypatch):
+    def fake_get(url, params=None, timeout=None):
+        return _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        "name": "上海陆家嘴浦东南路亚朵酒店",
+                        "address": "浦东南路1351号",
+                        "uid": "hotel-poi",
+                        "tag": "酒店;住宿服务",
+                    },
+                    {
+                        "name": "东方明珠广播电视塔",
+                        "address": "世纪大道1号",
+                        "uid": "attraction-poi",
+                        "tag": "旅游景点;观光塔",
+                    },
+                ],
+            }
+        )
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("上海", ["观景"], ServiceConfig(baidu_ak="secret"))
+
+    assert [item.name for item in recommendations] == ["东方明珠广播电视塔"]
+
+
+def test_fetch_baidu_attractions_requests_next_page_when_first_page_has_too_few(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        page_num = params["page_num"]
+        captured_pages.append(page_num)
+        if page_num == 0:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(3)]})
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(3, 8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0, 1]
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+
+
+def test_fetch_baidu_attractions_deduplicates_names_across_pages(monkeypatch):
+    def fake_get(url, params=None, timeout=None):
+        if params["page_num"] == 0:
+            return _FakeResponse(
+                {
+                    "status": 0,
+                    "results": [
+                        _baidu_result(0),
+                        _baidu_result(1),
+                        {**_baidu_result(1), "uid": "duplicate-poi-1"},
+                    ],
+                }
+            )
+        return _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(2, 8)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert [item.name for item in recommendations] == [f"Attraction {index}" for index in range(6)]
+
+
+def test_fetch_baidu_attractions_returns_verified_pois_when_all_pages_still_under_target(monkeypatch):
+    captured_pages = []
+
+    def fake_get(url, params=None, timeout=None):
+        captured_pages.append(params["page_num"])
+        if params["page_num"] == 0:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(0)]})
+        if params["page_num"] == 1:
+            return _FakeResponse({"status": 0, "results": [_baidu_result(1)]})
+        return _FakeResponse({"status": 0, "results": [_baidu_result(2)]})
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda name, city: None)
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured_pages == [0, 1, 2]
+    assert [item.name for item in recommendations] == ["Attraction 0", "Attraction 1", "Attraction 2"]
+    assert all(item.realtime_verified for item in recommendations)
+
+
+def test_fetch_baidu_attractions_enriches_wikimedia_image_fields(monkeypatch):
+    from travel_planner_agent.tools.wikimedia_images import AttractionImage
+
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse({"status": 0, "results": [_baidu_result(index) for index in range(6)]}),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_wikimedia_image",
+        lambda name, city, extra_search_terms=None: AttractionImage(
+            image_url=f"https://upload.wikimedia.org/{name}.jpg",
+            image_credit="Example Author",
+            image_license="CC BY-SA 4.0",
+            image_page_url=f"https://commons.wikimedia.org/wiki/File:{name}.jpg",
+        )
+        if name == "Attraction 0"
+        else None,
+    )
+
+    recommendations = fetch_baidu_attractions("Hangzhou", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert recommendations[0].image_url == "https://upload.wikimedia.org/Attraction 0.jpg"
+    assert recommendations[0].image_source == "Wikimedia Commons"
+    assert recommendations[0].image_credit == "Example Author"
+    assert recommendations[0].image_license == "CC BY-SA 4.0"
+    assert recommendations[0].image_page_url == "https://commons.wikimedia.org/wiki/File:Attraction 0.jpg"
+    assert recommendations[1].image_url == ""
+
+
+def test_fetch_baidu_attractions_uses_baidu_photo_when_available(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        **_baidu_result(index),
+                        "photos": [{"url": f"https://map.baidu.com/photo-{index}.jpg"}],
+                        "detail_info": {
+                            "detail_url": f"https://map.baidu.com/detail-{index}"
+                        },
+                    }
+                    for index in range(6)
+                ],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_wikimedia_image",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Wikimedia should not be called when Baidu photos exist")
+        ),
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Shanghai", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert recommendations[0].image_url == "https://map.baidu.com/photo-0.jpg"
+    assert recommendations[0].image_source == "Baidu Maps"
+    assert recommendations[0].image_page_url == "https://map.baidu.com/detail-0"
+
+
+def test_fetch_baidu_attractions_retries_without_photo_show_when_permission_denied(monkeypatch):
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append(dict(params or {}))
+        if params and params.get("photo_show") == "true":
+            return _FakeResponse({"status": 9, "message": "Permission Denied"})
+        return _FakeResponse(
+            {"status": 0, "results": [_baidu_result(index) for index in range(6)]}
+        )
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.requests.get", fake_get)
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", lambda *args, **kwargs: None)
+
+    recommendations = fetch_baidu_attractions(
+        "Shanghai", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert len(recommendations) == 6
+    assert calls[0]["photo_show"] == "true"
+    assert "photo_show" not in calls[1]
+
+
+def test_fetch_baidu_attractions_passes_baidu_aliases_to_wikimedia(monkeypatch):
+    captured = []
+
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {
+                "status": 0,
+                "results": [
+                    {
+                        **_baidu_result(index),
+                        "detail_info": {
+                            "new_alias": "Happy Valley Shanghai;Shanghai Happy Valley"
+                        },
+                    }
+                    for index in range(6)
+                ],
+            }
+        ),
+    )
+
+    def fake_image(name, city, extra_search_terms=None):
+        captured.append((name, city, extra_search_terms))
+        return None
+
+    monkeypatch.setattr("travel_planner_agent.tools.maps.fetch_wikimedia_image", fake_image)
+
+    fetch_baidu_attractions("Shanghai", ["views"], ServiceConfig(baidu_ak="secret"))
+
+    assert captured[0][2] == ["Happy Valley Shanghai", "Shanghai Happy Valley"]
+
+
+def test_fetch_baidu_attractions_keeps_pois_when_wikimedia_lookup_raises(monkeypatch):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.requests.get",
+        lambda *args, **kwargs: _FakeResponse(
+            {"status": 0, "results": [_baidu_result(index) for index in range(6)]}
+        ),
+    )
+
+    def raise_lookup(name, city):
+        raise RuntimeError("Wikimedia unavailable")
+
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_wikimedia_image",
+        raise_lookup,
+    )
+
+    recommendations = fetch_baidu_attractions(
+        "Hangzhou", ["views"], ServiceConfig(baidu_ak="secret")
+    )
+
+    assert [item.name for item in recommendations] == [
+        f"Attraction {index}" for index in range(6)
+    ]
+    assert all(
+        item.image_url == ""
+        and item.image_source == ""
+        and item.image_credit == ""
+        and item.image_license == ""
+        and item.image_page_url == ""
+        for item in recommendations
+    )
 
 
 def test_fetch_baidu_attractions_uses_cautious_sections_when_poi_metadata_is_missing(monkeypatch):
@@ -545,8 +817,44 @@ def test_maps_tool_wrapper_delegates_and_returns_recommendations(monkeypatch):
             "reason": "normalized",
             "location_note": "",
             "realtime_verified": False,
+            "image_url": "",
+            "image_source": "",
+            "image_credit": "",
+            "image_license": "",
+            "image_page_url": "",
         }
     ]
+
+
+def test_search_baidu_places_logs_actual_invocations(monkeypatch, caplog):
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.fetch_baidu_attractions",
+        lambda destination_city, preference_tags, config: [
+            Recommendation(name="West Lake", reason="normalized")
+        ],
+    )
+    monkeypatch.setattr(
+        "travel_planner_agent.tools.maps.load_service_config",
+        lambda: ServiceConfig(baidu_ak="secret"),
+    )
+
+    caplog.set_level(logging.INFO, logger="travel_planner_agent.tools.maps")
+
+    result = search_baidu_places.invoke(
+        {"destination_city": "Hangzhou", "preference_tags": ["views"]}
+    )
+
+    assert json.loads(result)[0]["name"] == "West Lake"
+    assert any(
+        "search_baidu_places invoked destination_city=Hangzhou preference_tags=['views']"
+        in record.message
+        for record in caplog.records
+    )
+    assert any(
+        "search_baidu_places completed destination_city=Hangzhou preference_tags=['views']"
+        in record.message
+        for record in caplog.records
+    )
 
 
 

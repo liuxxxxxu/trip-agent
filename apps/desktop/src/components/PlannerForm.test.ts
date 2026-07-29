@@ -1,6 +1,22 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, test } from "vitest";
 import PlannerForm, { invalidTimeRangeMessage, requiredFieldsMessage, submitPlanRequest } from "./PlannerForm.vue";
+import type { PlanRequest } from "../types";
+
+const existingRequest: PlanRequest = {
+  departure_city: "上海",
+  destination_city: "杭州",
+  departure_date: "2026-08-01",
+  return_date: "2026-08-03",
+  outbound_departure_time_start: "08:00",
+  outbound_departure_time_end: "12:00",
+  return_departure_time_start: "15:00",
+  return_departure_time_end: "19:00",
+  budget_min: 1500,
+  budget_max: 3000,
+  preference_tags: ["轻松", "美食"],
+  freeform_requirements: "尽量少换乘",
+};
 
 describe("PlannerForm", () => {
   test("renders the required-fields validation message for an empty submission", async () => {
@@ -29,6 +45,26 @@ describe("PlannerForm", () => {
 
     expect(timeInputs).toHaveLength(4);
     expect(timeInputs.every((input) => input.attributes("required") !== undefined)).toBe(true);
+  });
+
+  test("prefills fields from an existing request", () => {
+    const wrapper = mount(PlannerForm, { props: { initialRequest: existingRequest } });
+    const cityInputs = wrapper.findAll('input[autocomplete="address-level2"]');
+    const dateInputs = wrapper.findAll('input[type="date"]');
+    const timeInputs = wrapper.findAll('input[type="time"]');
+    const numberInputs = wrapper.findAll('input[type="number"]');
+
+    expect((cityInputs[0].element as HTMLInputElement).value).toBe("上海");
+    expect((cityInputs[1].element as HTMLInputElement).value).toBe("杭州");
+    expect((dateInputs[0].element as HTMLInputElement).value).toBe("2026-08-01");
+    expect((dateInputs[1].element as HTMLInputElement).value).toBe("2026-08-03");
+    expect((timeInputs[0].element as HTMLInputElement).value).toBe("08:00");
+    expect((timeInputs[3].element as HTMLInputElement).value).toBe("19:00");
+    expect((numberInputs[0].element as HTMLInputElement).value).toBe("1500");
+    expect((numberInputs[1].element as HTMLInputElement).value).toBe("3000");
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe("尽量少换乘");
+    expect((wrapper.find('input[type="checkbox"][value="轻松"]').element as HTMLInputElement).checked).toBe(true);
+    expect((wrapper.find('input[type="checkbox"][value="美食"]').element as HTMLInputElement).checked).toBe(true);
   });
 
   test("does not emit when a required time boundary is missing", async () => {
