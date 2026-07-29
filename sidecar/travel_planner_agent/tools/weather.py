@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import date, timedelta
 
 import requests
@@ -8,6 +9,8 @@ from langchain_core.tools import StructuredTool
 
 from travel_planner_agent.config import ServiceConfig, load_service_config
 from travel_planner_agent.schemas import WeatherSection
+
+logger = logging.getLogger(__name__)
 
 
 def build_weather_section(
@@ -119,6 +122,10 @@ def fetch_hefeng_forecast(
     today: date | None = None,
 ) -> list[dict[str, str]]:
     if not config.hefeng_key or not config.hefeng_host:
+        logger.warning(
+            "weather forecast unavailable: missing hefeng config for destination_city=%s",
+            destination_city,
+        )
         return []
 
     host = config.hefeng_host.rstrip("/")
@@ -126,14 +133,40 @@ def fetch_hefeng_forecast(
         host = f"https://{host}"
     forecast_days = _forecast_days_for_trip(departure_date, return_date, today or date.today())
     if forecast_days is None:
+        logger.warning(
+            "weather forecast unavailable: trip outside real forecast window for destination_city=%s departure_date=%s return_date=%s",
+            destination_city,
+            departure_date,
+            return_date,
+        )
         return []
 
     payload = _fetch_hefeng_payload(host, destination_city, config.hefeng_key, forecast_days)
     if not _daily_items(payload) and config.baidu_ak:
+        logger.info(
+            "weather forecast fallback: retrying with baidu geocoding for destination_city=%s",
+            destination_city,
+        )
         if coordinates := _fetch_baidu_coordinates(destination_city, config.baidu_ak):
             payload = _fetch_hefeng_payload(host, coordinates, config.hefeng_key, forecast_days)
+        else:
+            logger.warning(
+                "weather forecast unavailable: baidu geocoding failed for destination_city=%s",
+                destination_city,
+            )
 
     daily_items = _daily_items(payload)
+    if not daily_items:
+        logger.warning(
+            "weather forecast unavailable: no daily forecast payload for destination_city=%s",
+            destination_city,
+        )
+    else:
+        logger.info(
+            "weather forecast retrieved: destination_city=%s forecast_days=%d",
+            destination_city,
+            len(daily_items),
+        )
     return _parse_daily_forecasts(daily_items)
 
 
@@ -181,7 +214,13 @@ def _fetch_hefeng_payload(host: str, location: str, key: str, forecast_days: int
         )
         response.raise_for_status()
         payload = response.json()
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "weather provider request failed for location=%s forecast_days=%s: %s",
+            location,
+            forecast_days,
+            exc,
+        )
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -195,7 +234,12 @@ def _fetch_baidu_coordinates(destination_city: str, ak: str) -> str | None:
         )
         response.raise_for_status()
         payload = response.json()
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "weather geocoding request failed for destination_city=%s: %s",
+            destination_city,
+            exc,
+        )
         return None
     if not isinstance(payload, dict) or payload.get("status") != 0:
         return None

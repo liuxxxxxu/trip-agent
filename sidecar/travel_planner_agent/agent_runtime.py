@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import queue
 import re
 import threading
@@ -11,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from travel_planner_agent.schemas import PlanReport, PlanRequest
+from travel_planner_agent.schemas import PlanReport, PlanRequest, WeatherSection
 from travel_planner_agent.deadline import (
     GenerationDeadline,
     GenerationDeadlineExceededError,
@@ -20,6 +21,9 @@ from travel_planner_agent.tools.accommodation import (
     downgrade_to_accommodation_guidance,
     is_generic_accommodation_name,
 )
+
+logger = logging.getLogger(__name__)
+_PROMPT_DEBUG_LINE_LIMIT = 280
 
 REQUIRED_TOOL_NAMES = {
     "weather": {"get_weather_context"},
@@ -96,9 +100,15 @@ class ToolResultEvidence:
 
 
 @dataclass(frozen=True)
-class PrefetchedEvidence:
+class EvidenceBundle:
     live_transport: list[object] | None = None
+    weather: WeatherSection | None = None
     live_hotels: list[object] | None = None
+    baidu_hotel_context: str = ""
+    lodging_guide_context: str = ""
+
+
+PrefetchedEvidence = EvidenceBundle
 
 
 def build_agent_user_message(
@@ -124,6 +134,49 @@ def build_agent_user_message(
     if evidence_context.strip():
         lines.extend(["", "Verified evidence context:", evidence_context.strip()])
     return "\n".join(lines)
+
+
+def _log_first_generation_prompt(
+    thread_id: str,
+    request: PlanRequest,
+    message: str,
+    evidence_context: str,
+) -> None:
+    logger.info(
+        "first_generation prompt summary thread_id=%s chars=%d lines=%d request=%s evidence_chars=%d evidence_lines=%d",
+        thread_id,
+        len(message),
+        message.count("\n") + 1,
+        f"{request.departure_city}->{request.destination_city} {request.departure_date}~{request.return_date}",
+        len(evidence_context),
+        evidence_context.count("\n") + (1 if evidence_context.strip() else 0),
+    )
+    logger.info(
+        "first_generation prompt redacted thread_id=%s\n%s",
+        thread_id,
+        _redact_prompt(message),
+    )
+
+
+def _redact_prompt(message: str) -> str:
+    redacted_lines: list[str] = []
+    for index, line in enumerate(message.splitlines(), start=1):
+        redacted_lines.append(f"{index:02d} {_redact_prompt_line(line)}")
+    return "\n".join(redacted_lines)
+
+
+def _redact_prompt_line(line: str) -> str:
+    text = line.rstrip()
+    if not text:
+        return ""
+    text = re.sub(r"https?://\S+", "<URL>", text)
+    text = re.sub(r"\b[A-Za-z0-9]{24,}\b", "<TOKEN>", text)
+    text = re.sub(r"(?i)\b(authorization|api[_-]?key|bearer)\b[:=]\s*\S+", r"\1=<REDACTED>", text)
+    if len(text) > _PROMPT_DEBUG_LINE_LIMIT:
+        head = text[:160].rstrip()
+        tail = text[-80:].lstrip()
+        text = f"{head} ... {tail}"
+    return text
 
 
 def extract_plan_report(agent_output: object) -> PlanReport:
@@ -464,6 +517,13 @@ def validate_live_transport_evidence(
     verified_options = [option for option in report.transport if option.realtime_verified]
     if not verified_options and not require_live_transport:
         return
+    if _prefetched_transport_supports_report(
+        prefetched_evidence,
+        request,
+        verified_options,
+        require_live_transport=require_live_transport,
+    ):
+        return
 
     ticket_results = _successful_tool_call_results(
         agent_output,
@@ -799,6 +859,8 @@ def validate_live_hotel_evidence(
         option for option in report.accommodations if option.realtime_verified
     ]
     if not verified_accommodations:
+        return
+    if _prefetched_hotels_support_report(prefetched_evidence, verified_accommodations):
         return
 
     search_results = [
@@ -1327,33 +1389,68 @@ async def _invoke_agent_async(
             if deadline is not None
             else AGENT_INVOCATION_TIMEOUT_SECONDS
         )
+        logger.info(
+            "agent invocation started phase=%s timeout_seconds=%s thread_id=%s",
+            phase,
+            timeout,
+            thread_id,
+        )
         if hasattr(agent, "ainvoke") and callable(agent.ainvoke):
             try:
-                return await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     agent.ainvoke(
                         {"messages": [{"role": "user", "content": message}]},
                         config={"configurable": {"thread_id": thread_id}},
                     ),
                     timeout=timeout,
                 )
+                logger.info(
+                    "agent invocation completed phase=%s thread_id=%s",
+                    phase,
+                    thread_id,
+                )
+                return result
             except TimeoutError as error:
                 raise _AgentInvocationTimeoutError from error
-        return _invoke_sync_agent_with_timeout(
+        result = _invoke_sync_agent_with_timeout(
             agent,
             {"messages": [{"role": "user", "content": message}]},
             thread_id=thread_id,
             timeout=timeout,
         )
+        logger.info(
+            "agent invocation completed phase=%s thread_id=%s",
+            phase,
+            thread_id,
+        )
+        return result
     except _AgentInvocationTimeoutError as error:
+        logger.warning(
+            "agent invocation timed out phase=%s timeout_seconds=%s thread_id=%s",
+            phase,
+            timeout,
+            thread_id,
+        )
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after "
             f"{timeout:g} seconds"
         ) from error
     except GenerationDeadlineExceededError as error:
+        logger.warning(
+            "agent invocation blocked by deadline phase=%s thread_id=%s",
+            phase,
+            thread_id,
+        )
         raise RuntimeError(
             f"Agent invocation timed out during {phase} after 0 seconds"
         ) from error
     except Exception as error:
+        logger.exception(
+            "agent invocation failed phase=%s thread_id=%s error=%s",
+            phase,
+            thread_id,
+            error,
+        )
         raise RuntimeError(f"Agent invocation failed during {phase}: {error}") from error
 
 
@@ -1655,6 +1752,7 @@ def _baidu_attractions_by_verification(
     tool_name_aliases: dict[str, str] | None = None,
 ) -> list[object]:
     from travel_planner_agent.schemas import Recommendation
+    from travel_planner_agent.tools.maps import is_lodging_poi
 
     attractions = []
     seen_names: set[str] = set()
@@ -1669,6 +1767,8 @@ def _baidu_attractions_by_verification(
         for item in _recommendation_payload_items(result.payload):
             raw_name = item.get("name", item.get("title"))
             if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            if is_lodging_poi(item, raw_name):
                 continue
             normalized_name = _normalized_attraction_name(raw_name)
             if not normalized_name or normalized_name in seen_names:
@@ -1727,6 +1827,17 @@ def _recommendation_payload_items(payload: object) -> list[dict[str, object]]:
     return []
 
 
+def _apply_prefetched_hotels_to_report(
+    report: PlanReport,
+    prefetched_evidence: PrefetchedEvidence | None,
+) -> bool:
+    live_hotels = prefetched_evidence.live_hotels if prefetched_evidence is not None else None
+    if not live_hotels:
+        return False
+    report.accommodations = list(live_hotels)
+    return True
+
+
 async def run_agent_with_repair_async(
     agent,
     request: PlanRequest,
@@ -1738,9 +1849,17 @@ async def run_agent_with_repair_async(
     tool_name_aliases = getattr(agent, "_tool_name_aliases", {})
     if not isinstance(tool_name_aliases, dict):
         tool_name_aliases = {}
+    logger.info(
+        "agent report generation started destination_city=%s departure_city=%s departure_date=%s return_date=%s",
+        request.destination_city,
+        request.departure_city,
+        request.departure_date,
+        request.return_date,
+    )
     progress("agent_startup", "Creating travel butler agent runtime.")
     message = build_agent_user_message(request, evidence_context=evidence_context)
     thread_id = uuid4().hex
+    _log_first_generation_prompt(thread_id, request, message, evidence_context)
     progress("agent_generation", "Gathering evidence and generating structured report.")
     first_output = await _invoke_agent_async(
         agent, message, thread_id, "first_generation", deadline=deadline
@@ -1748,7 +1867,11 @@ async def run_agent_with_repair_async(
 
     try:
         progress("validation", "Validating structured PlanReport output.")
+        logger.info("validating first generation report thread_id=%s", thread_id)
         report = extract_plan_report(first_output)
+        uses_prefetched_hotels = _apply_prefetched_hotels_to_report(
+            report, prefetched_evidence
+        )
         validate_live_transport_evidence(
             first_output,
             request,
@@ -1763,21 +1886,19 @@ async def run_agent_with_repair_async(
             prefetched_evidence=prefetched_evidence,
             tool_name_aliases=tool_name_aliases,
         )
-        validate_hotel_reasons(
-            first_output,
-            request,
-            report,
-            tool_name_aliases=tool_name_aliases,
-        )
+        if not uses_prefetched_hotels:
+            validate_hotel_reasons(
+                first_output,
+                request,
+                report,
+                tool_name_aliases=tool_name_aliases,
+            )
         _remove_unsupported_transport(
             first_output,
             report,
             request,
             tool_name_aliases=tool_name_aliases,
             prefetched_evidence=prefetched_evidence,
-        )
-        _remove_unsupported_verified_attractions(
-            first_output, report, tool_name_aliases=tool_name_aliases
         )
         _downgrade_accommodations_to_non_realtime_guidance(
             first_output,
@@ -1786,8 +1907,17 @@ async def run_agent_with_repair_async(
             tool_name_aliases=tool_name_aliases,
             prefetched_evidence=prefetched_evidence,
         )
+        logger.info(
+            "agent report generation completed without repair thread_id=%s",
+            thread_id,
+        )
         return report
     except (ValidationError, ValueError, RuntimeError) as first_error:
+        logger.warning(
+            "first generation report invalid thread_id=%s error=%s",
+            thread_id,
+            first_error,
+        )
         progress("repair", "Repairing invalid structured report once.")
         repair_message = (
             f"{message}\n\nThe previous output was invalid: {first_error}. "
@@ -1805,8 +1935,17 @@ async def run_agent_with_repair_async(
         )
         try:
             progress("validation", "Validating repaired PlanReport output.")
+            logger.info("validating repaired report thread_id=%s", thread_id)
             report = extract_plan_report(repaired_output)
+            uses_prefetched_hotels = _apply_prefetched_hotels_to_report(
+                report, prefetched_evidence
+            )
         except (ValidationError, ValueError) as repair_error:
+            logger.error(
+                "repair generation still invalid thread_id=%s error=%s",
+                thread_id,
+                repair_error,
+            )
             raise RuntimeError(
                 "Agent did not return a valid PlanReport after one repair attempt: "
                 f"{repair_error}"
@@ -1827,22 +1966,24 @@ async def run_agent_with_repair_async(
                 prefetched_evidence=prefetched_evidence,
                 tool_name_aliases=tool_name_aliases,
             )
-            validate_hotel_reasons(
-                repaired_output,
-                request,
-                report,
-                tool_name_aliases=tool_name_aliases,
-            )
+            if not uses_prefetched_hotels:
+                validate_hotel_reasons(
+                    repaired_output,
+                    request,
+                    report,
+                    tool_name_aliases=tool_name_aliases,
+                )
         except RuntimeError:
+            logger.warning(
+                "repaired report failed evidence validation thread_id=%s; applying downgrades",
+                thread_id,
+            )
             _remove_unsupported_transport(
                 repaired_output,
                 report,
                 request,
                 tool_name_aliases=tool_name_aliases,
                 prefetched_evidence=prefetched_evidence,
-            )
-            _remove_unsupported_verified_attractions(
-                repaired_output, report, tool_name_aliases=tool_name_aliases
             )
             _downgrade_accommodations_to_non_realtime_guidance(
                 repaired_output,
@@ -1851,7 +1992,12 @@ async def run_agent_with_repair_async(
                 tool_name_aliases=tool_name_aliases,
                 prefetched_evidence=prefetched_evidence,
             )
-            _validate_hotel_evidence_refs(report)
+            if not uses_prefetched_hotels:
+                _validate_hotel_evidence_refs(report)
+            logger.info(
+                "agent report generation completed after repair with downgrades thread_id=%s",
+                thread_id,
+            )
             return report
 
         _remove_unsupported_transport(
@@ -1861,15 +2007,16 @@ async def run_agent_with_repair_async(
             tool_name_aliases=tool_name_aliases,
             prefetched_evidence=prefetched_evidence,
         )
-        _remove_unsupported_verified_attractions(
-            repaired_output, report, tool_name_aliases=tool_name_aliases
-        )
         _downgrade_accommodations_to_non_realtime_guidance(
             repaired_output,
             report,
             request,
             tool_name_aliases=tool_name_aliases,
             prefetched_evidence=prefetched_evidence,
+        )
+        logger.info(
+            "agent report generation completed after repair thread_id=%s",
+            thread_id,
         )
         return report
 

@@ -198,5 +198,7 @@ pub struct HistoryEntry {
     pub id: String,
     pub title: String,
     pub created_at: String,
+    #[serde(default)]
+    pub request: Option<PlanRequest>,
     pub report: PlanReport,
 }

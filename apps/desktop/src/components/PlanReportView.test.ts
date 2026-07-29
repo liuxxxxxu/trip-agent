@@ -85,7 +85,18 @@ describe("PlanReportView", () => {
 
     expect(wrapper.get('[data-testid="report-page-overview"]').isVisible()).toBe(true);
     expect(wrapper.text()).toContain("\u676d\u5dde");
-    expect(wrapper.text()).not.toContain("G7501");
+    expect(wrapper.text()).toContain("G7501");
+  });
+
+  test("renders the overview as a main report area with a supporting rail", () => {
+    const wrapper = mount(PlanReportView, { props: { report: completeReport } });
+
+    expect(wrapper.get('[data-testid="report-main-column"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="trip-hero"]').text()).toContain("\u76db\u590f\u708e\u70ed");
+    expect(wrapper.get('[data-testid="report-support-rail"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="report-weather-card"]').text()).toContain("\u76db\u590f\u708e\u70ed");
+    expect(wrapper.get('[data-testid="report-budget-card"]').text()).toContain("146\u2013220 \u5143");
+    expect(wrapper.get('[data-testid="report-support-rail"]').text()).toContain("\u51fa\u884c\u524d\u8bf7\u6838\u9a8c");
   });
 
   test("keeps the pre-trip reminder card when all recommendations are verified", () => {
@@ -343,7 +354,7 @@ describe("PlanReportView", () => {
     );
   });
 
-  test("attractions page renders recommendations with omitted image fields", async () => {
+  test("attractions page renders a matching placeholder when image fields are omitted", async () => {
     const report = {
       ...completeReport,
       attractions: [
@@ -361,6 +372,7 @@ describe("PlanReportView", () => {
 
     expect(wrapper.text()).toContain("Baidu Attraction");
     expect(wrapper.find('[data-testid="attraction-image"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="attraction-image-placeholder"]').text()).toContain("Baidu Attraction");
     expect(wrapper.find('[data-testid="attraction-attribution"]').exists()).toBe(false);
   });
 

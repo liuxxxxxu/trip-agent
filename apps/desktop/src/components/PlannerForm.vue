@@ -34,11 +34,11 @@ export function submitPlanRequest(request: PlanRequest, emit: (request: PlanRequ
 </script>
 
 <script setup lang="ts">
-import { reactive, ref } from "vue";
+import { reactive, ref, watch } from "vue";
 import { Send } from "lucide-vue-next";
 
 const emit = defineEmits<{ "submit-plan": [request: PlanRequest] }>();
-defineProps<{ disabled?: boolean }>();
+const props = defineProps<{ disabled?: boolean; initialRequest?: PlanRequest }>();
 
 const preferenceOptions = ["美食", "自然", "人文", "亲子", "轻松", "摄影"];
 const validationMessage = ref("");
@@ -56,6 +56,16 @@ const form = reactive<PlanRequest>({
   preference_tags: [],
   freeform_requirements: "",
 });
+
+function applyInitialRequest(request: PlanRequest | undefined) {
+  if (!request) return;
+  Object.assign(form, {
+    ...request,
+    preference_tags: [...request.preference_tags],
+  });
+}
+
+watch(() => props.initialRequest, applyInitialRequest, { immediate: true });
 
 function submitPlan() {
   validationMessage.value = submitPlanRequest(

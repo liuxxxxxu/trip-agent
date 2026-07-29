@@ -1,4 +1,5 @@
 import json
+import threading
 
 from travel_planner_agent.hotel_selection import (
     SelectedHotelRecommendation,
@@ -157,7 +158,7 @@ def test_assemble_or_fallback_uses_verified_candidates_for_empty_selections():
     assert [option.reason for option in selected] == ["provider reason", "provider reason"]
 
 
-def test_assemble_or_fallback_falls_back_for_mixed_valid_and_unknown_selections():
+def test_assemble_or_fallback_requires_complete_model_selection_for_unknown_selections():
     candidates = [hotel(1), hotel(2), hotel(3)]
 
     selected = _assemble_or_fallback(
@@ -173,7 +174,7 @@ def test_assemble_or_fallback_falls_back_for_mixed_valid_and_unknown_selections(
     assert [option.reason for option in selected] == ["provider reason", "provider reason"]
 
 
-def test_assemble_or_fallback_falls_back_for_mixed_valid_and_blocked_selections():
+def test_assemble_or_fallback_requires_complete_model_selection_for_blocked_selections():
     candidates = [hotel(1), hotel(2), hotel(3)]
 
     selected = _assemble_or_fallback(
@@ -246,8 +247,8 @@ class FakeHotelSelectionModel:
         )()
 
 
-def test_select_hotel_recommendations_uses_model_ids_and_preserves_facts():
-    candidates = [hotel(index) for index in range(1, 5)]
+def test_select_hotel_recommendations_falls_back_when_model_selects_too_few_hotels():
+    candidates = [hotel(index) for index in range(1, 9)]
 
     selected = select_hotel_recommendations(
         candidates,
@@ -257,9 +258,61 @@ def test_select_hotel_recommendations_uses_model_ids_and_preserves_facts():
         limit=6,
     )
 
-    assert [option.hotel_id for option in selected] == ["hotel-3", "hotel-1"]
+    assert [option.hotel_id for option in selected] == [
+        "hotel-1",
+        "hotel-2",
+        "hotel-3",
+        "hotel-4",
+        "hotel-5",
+        "hotel-6",
+    ]
+
+
+class SixHotelSelectionModel:
+    def invoke(self, prompt):
+        return type(
+            "Message",
+            (),
+            {
+                "content": json.dumps(
+                    {
+                        "selections": [
+                            {
+                                "hotel_id": f"hotel-{index}",
+                                "reason": f"Model-selected reason {index}.",
+                            }
+                            for index in [3, 1, 2, 4, 5, 6]
+                        ]
+                    }
+                )
+            },
+        )()
+
+
+def test_select_hotel_recommendations_uses_six_model_ids_and_preserves_reasons():
+    candidates = [hotel(index) for index in range(1, 9)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=SixHotelSelectionModel(),
+        limit=6,
+    )
+
+    assert [option.hotel_id for option in selected] == [
+        "hotel-3",
+        "hotel-1",
+        "hotel-2",
+        "hotel-4",
+        "hotel-5",
+        "hotel-6",
+    ]
     assert selected[0].name == "Hangzhou candidate hotel 3"
     assert selected[0].price_summary == "CNY 303"
+    assert selected[0].reason == "Model-selected reason 3."
+    assert selected[1].reason == "Model-selected reason 1."
+    assert selected[5].reason == "Model-selected reason 6."
 
 
 class InvalidHotelSelectionModel:
@@ -313,6 +366,76 @@ def test_select_hotel_recommendations_falls_back_when_model_invocation_raises():
     ]
 
 
+def test_select_hotel_recommendations_falls_back_when_model_times_out():
+    class HangingHotelSelectionModel:
+        def invoke(self, prompt):
+            threading.Event().wait()
+
+    candidates = [hotel(index) for index in range(1, 9)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=HangingHotelSelectionModel(),
+        limit=6,
+        timeout_seconds=0.01,
+    )
+
+    assert [option.hotel_id for option in selected] == [
+        "hotel-1",
+        "hotel-2",
+        "hotel-3",
+        "hotel-4",
+        "hotel-5",
+        "hotel-6",
+    ]
+
+
+def test_select_hotel_recommendations_passes_timeout_to_default_model(monkeypatch):
+    captured = {}
+
+    class SelectionModel:
+        def invoke(self, prompt):
+            return type(
+                "Message",
+                (),
+                {
+                    "content": json.dumps(
+                        {
+                            "selections": [
+                                {
+                                    "hotel_id": "hotel-1",
+                                    "reason": "Clear price and room facts match the trip budget.",
+                                }
+                            ]
+                        }
+                    )
+                },
+            )()
+
+    def fake_build_chat_model(config, *, timeout=None):
+        captured["config"] = config
+        captured["timeout"] = timeout
+        return SelectionModel()
+
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.build_chat_model",
+        fake_build_chat_model,
+    )
+
+    selected = select_hotel_recommendations(
+        [hotel(1)],
+        request(),
+        config="config",
+        limit=1,
+        timeout_seconds=7,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-1"]
+    assert captured == {"config": "config", "timeout": 7}
+
+
 def test_select_hotel_recommendations_falls_back_on_partial_invalid_model_output():
     class PartiallyInvalidModel:
         def invoke(self, prompt):
@@ -342,3 +465,17 @@ def test_select_hotel_recommendations_falls_back_on_partial_invalid_model_output
 
     assert [option.hotel_id for option in selected] == ["hotel-1", "hotel-2"]
     assert [option.reason for option in selected] == ["provider reason", "provider reason"]
+
+
+def test_select_hotel_recommendations_returns_all_verified_candidates_when_fewer_than_limit():
+    candidates = [hotel(index) for index in range(1, 4)]
+
+    selected = select_hotel_recommendations(
+        candidates,
+        request(),
+        config=object(),
+        model=SixHotelSelectionModel(),
+        limit=6,
+    )
+
+    assert [option.hotel_id for option in selected] == ["hotel-3", "hotel-1", "hotel-2"]

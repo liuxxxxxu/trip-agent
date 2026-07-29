@@ -247,6 +247,51 @@ def test_build_agent_user_message_includes_evidence_context():
     assert "outbound G1252 Shanghai->Jinan 08:30-12:20" in message
 
 
+def test_redact_prompt_masks_urls_and_tokens():
+    message = "\n".join(
+        [
+            "Generate a one-shot structured travel plan for this PlanRequest.",
+            "departure_city: Shanghai",
+            "Verified evidence context:",
+            "Baidu nearby POI context for hotel candidates:",
+            "- Hotel A: https://example.com/path?token=abcdefghijklmnopqrstuvwxyz",
+            "- hotel_id=1234567890abcdef1234567890abcdef",
+        ]
+    )
+
+    redacted = agent_runtime._redact_prompt(message)
+
+    assert "https://example.com" not in redacted
+    assert "abcdefghijklmnopqrstuvwxyz" not in redacted
+    assert "<URL>" in redacted
+    assert "<TOKEN>" in redacted
+    assert "01 Generate a one-shot structured travel plan for this PlanRequest." in redacted
+    assert "02 departure_city: Shanghai" in redacted
+    assert "03 Verified evidence context:" in redacted
+
+
+def test_log_first_generation_prompt_emits_redacted_output(caplog):
+    request = sample_request()
+    message = build_agent_user_message(
+        request,
+        evidence_context=(
+            "Verified transport:\n"
+            "outbound G1252 Shanghai->Jinan 08:30-12:20\n"
+            "Verified evidence context url: https://example.com/secret"
+        ),
+    )
+
+    caplog.set_level("INFO", logger="travel_planner_agent.agent_runtime")
+    agent_runtime._log_first_generation_prompt("thread-1", request, message, "abc")
+
+    logged = "\n".join(record.message for record in caplog.records)
+    assert "first_generation prompt summary thread_id=thread-1" in logged
+    assert "first_generation prompt redacted thread_id=thread-1" in logged
+    assert "https://example.com/secret" not in logged
+    assert "<URL>" in logged
+    assert "outbound G1252 Shanghai->Jinan 08:30-12:20" in logged
+
+
 def test_extract_plan_report_accepts_langchain_structured_response():
     report = sample_report()
 
@@ -2703,14 +2748,19 @@ def test_run_agent_with_repair_removes_unverified_concrete_train_number():
     assert returned.transport == []
 
 
-def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result():
+def test_run_agent_with_repair_keeps_agent_selected_attractions_without_post_validation():
     report = sample_report()
     report.attractions = [
         Recommendation(
             name="Imaginary Museum",
             location_note="West Lake",
-            reason="Agent claimed live Baidu evidence.",
+            reason="Agent selected this attraction after using available tools.",
             realtime_verified=True,
+            image_url="https://upload.wikimedia.org/example.jpg",
+            image_source="Wikimedia Commons",
+            image_credit="Example author",
+            image_license="CC BY-SA 4.0",
+            image_page_url="https://commons.wikimedia.org/wiki/File:Example.jpg",
         )
     ]
 
@@ -2720,7 +2770,8 @@ def test_run_agent_with_repair_removes_verified_attraction_without_baidu_result(
 
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
-    assert returned.attractions == []
+    assert returned.attractions == report.attractions
+    assert returned.attractions[0].image_url == "https://upload.wikimedia.org/example.jpg"
 
 
 def _run_report_with_baidu_attractions(
@@ -2769,7 +2820,7 @@ def _baidu_attraction(index: int) -> dict[str, object]:
     }
 
 
-def test_run_agent_with_repair_reconciles_attraction_fields_from_baidu_payload():
+def test_run_agent_with_repair_keeps_agent_attraction_fields_from_structured_report():
     report = sample_report()
     report.attractions = [
         Recommendation(
@@ -2791,16 +2842,16 @@ def test_run_agent_with_repair_reconciles_attraction_fields_from_baidu_payload()
     attraction = returned.attractions[0]
     assert attraction.name == "Attraction 0"
     assert attraction.reason == "Personalized model reason"
-    assert attraction.location_note == "Verified address 0"
-    assert attraction.realtime_verified is True
-    assert attraction.image_url == "https://upload.wikimedia.org/attraction-0.jpg"
-    assert attraction.image_source == "Wikimedia Commons"
-    assert attraction.image_credit == "Author 0"
-    assert attraction.image_license == "CC BY-SA 4.0"
-    assert attraction.image_page_url.endswith("File:Attraction_0.jpg")
+    assert attraction.location_note == "Fabricated address"
+    assert attraction.realtime_verified is False
+    assert attraction.image_url == "https://example.com/fabricated.jpg"
+    assert attraction.image_source == "Fabricated source"
+    assert attraction.image_credit == "Fabricated author"
+    assert attraction.image_license == "Fabricated license"
+    assert attraction.image_page_url == "https://example.com/fabricated-page"
 
 
-def test_run_agent_with_repair_restores_six_unique_baidu_attractions_in_tool_order():
+def test_run_agent_with_repair_keeps_agent_selected_attraction_order_and_duplicates():
     report = sample_report()
     report.attractions = [
         Recommendation(
@@ -2820,21 +2871,17 @@ def test_run_agent_with_repair_restores_six_unique_baidu_attractions_in_tool_ord
     returned = _run_report_with_baidu_attractions(report, tool_attractions)
 
     assert [item.name for item in returned.attractions] == [
-        "Attraction 0",
-        "Attraction 1",
-        "Attraction 2",
-        "Attraction 3",
         "Attraction 4",
-        "Attraction 5",
+        "Attraction 4",
     ]
-    assert returned.attractions[4].reason == "Model selected this attraction twice"
+    assert returned.attractions[0].reason == "Model selected this attraction twice"
     assert not any(
         "fewer than six verified Baidu attractions" in reminder
         for reminder in returned.practical_reminders
     )
 
 
-def test_run_agent_with_repair_returns_verified_baidu_shortfall_with_reminder():
+def test_run_agent_with_repair_keeps_agent_attractions_without_shortfall_rewrite():
     report = sample_report()
     report.attractions = [
         Recommendation(
@@ -2855,14 +2902,58 @@ def test_run_agent_with_repair_returns_verified_baidu_shortfall_with_reminder():
     )
 
     assert [item.name for item in returned.attractions] == [
-        "Attraction 0",
         "Attraction 1",
+        "Invented Attraction",
     ]
     assert all(item.realtime_verified for item in returned.attractions)
-    assert any(
+    assert not any(
         "fewer than six verified Baidu attractions" in reminder
         for reminder in returned.practical_reminders
     )
+
+
+def test_run_agent_with_repair_does_not_filter_agent_selected_lodging_named_attractions():
+    report = sample_report()
+    report.attractions = [
+        Recommendation(
+            name="上海陆家嘴浦东南路亚朵酒店",
+            reason="Model treated a hotel as an attraction.",
+            location_note="浦东南路1351号",
+            realtime_verified=True,
+        ),
+        Recommendation(
+            name="东方明珠广播电视塔",
+            reason="Model selected a real attraction.",
+            location_note="世纪大道1号",
+            realtime_verified=True,
+        ),
+    ]
+
+    returned = _run_report_with_baidu_attractions(
+        report,
+        [
+            {
+                "name": "上海陆家嘴浦东南路亚朵酒店",
+                "reason": "Tool returned lodging POI",
+                "location_note": "浦东南路1351号",
+                "realtime_verified": True,
+                "tag": "酒店;住宿服务",
+            },
+            {
+                "name": "东方明珠广播电视塔",
+                "reason": "Tool returned attraction POI",
+                "location_note": "世纪大道1号",
+                "realtime_verified": True,
+                "tag": "旅游景点;观光塔",
+            },
+        ],
+    )
+
+    assert [item.name for item in returned.attractions] == [
+        "上海陆家嘴浦东南路亚朵酒店",
+        "东方明珠广播电视塔",
+    ]
+    assert returned.attractions[0].reason == "Model treated a hotel as an attraction."
 
 
 def test_run_agent_with_repair_preserves_tool_returned_area_fallback_without_shortfall_reminder():
@@ -2898,13 +2989,13 @@ def test_run_agent_with_repair_preserves_tool_returned_area_fallback_without_sho
     attraction = returned.attractions[0]
     assert attraction.name == "Hangzhou Core Scenic Area"
     assert attraction.reason == "Model-personalized fallback reason"
-    assert attraction.location_note == "Central city or major scenic area"
+    assert attraction.location_note == "Fabricated location"
     assert attraction.realtime_verified is False
-    assert attraction.image_url == ""
-    assert attraction.image_source == ""
-    assert attraction.image_credit == ""
-    assert attraction.image_license == ""
-    assert attraction.image_page_url == ""
+    assert attraction.image_url == "https://example.com/fabricated.jpg"
+    assert attraction.image_source == "Fabricated source"
+    assert attraction.image_credit == "Fabricated credit"
+    assert attraction.image_license == "Fabricated license"
+    assert attraction.image_page_url == "https://example.com/fabricated-page"
     assert not any(
         "fewer than six verified Baidu attractions" in reminder
         for reminder in returned.practical_reminders
@@ -3000,7 +3091,7 @@ def test_run_agent_with_repair_keeps_verified_attraction_from_tool_message_artif
     assert returned.attractions[0].name == "九溪十八涧"
 
 
-def test_run_agent_with_repair_removes_verified_attraction_from_failed_baidu_payload():
+def test_run_agent_with_repair_keeps_agent_attraction_when_baidu_payload_failed():
     report = sample_report()
     report.attractions = [
         Recommendation(
@@ -3040,10 +3131,10 @@ def test_run_agent_with_repair_removes_verified_attraction_from_failed_baidu_pay
 
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
-    assert returned.attractions == []
+    assert returned.attractions == report.attractions
 
 
-def test_run_agent_with_repair_removes_verified_attraction_from_numeric_failed_baidu_status():
+def test_run_agent_with_repair_keeps_agent_attraction_when_baidu_status_failed():
     report = sample_report()
     report.attractions = [
         Recommendation(
@@ -3083,7 +3174,7 @@ def test_run_agent_with_repair_removes_verified_attraction_from_numeric_failed_b
 
     returned = run_agent_with_repair(FakeAgent(), sample_request(), lambda stage, message: None)
 
-    assert returned.attractions == []
+    assert returned.attractions == report.attractions
 
 
 def test_live_hotel_evidence_rejects_location_note_backed_only_by_price_field():
@@ -3339,7 +3430,43 @@ async def test_run_agent_with_repair_accepts_rewritten_hotel_reason_with_evidenc
 
 
 @pytest.mark.asyncio
-async def test_run_agent_with_repair_rejects_invalid_hotel_evidence_refs_after_repair():
+async def test_run_agent_with_repair_uses_prefetched_hotels_without_reason_validation():
+    calls = []
+    report = sample_report()
+    report.accommodations = []
+    selected_hotels = [
+        AccommodationOption(
+            name=f"Hotel {index}",
+            reason=f"Model-selected trip-fit reason {index}.",
+            realtime_verified=True,
+            hotel_id=f"hotel-{index}",
+            location_note=f"Location {index}",
+            price_summary=f"CNY {400 + index}",
+        )
+        for index in range(1, 7)
+    ]
+
+    class FakeAgent:
+        async def ainvoke(self, payload, config=None):
+            calls.append((payload, config))
+            return {
+                "structured_response": report,
+                "messages": [],
+            }
+
+    returned = await run_agent_with_repair_async(
+        FakeAgent(),
+        sample_request(),
+        lambda stage, message: None,
+        prefetched_evidence=PrefetchedEvidence(live_hotels=selected_hotels),
+    )
+
+    assert returned.accommodations == selected_hotels
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_agent_with_repair_removes_invalid_unrefetched_hotel_after_repair():
     calls = []
 
     def invalid_report() -> PlanReport:
@@ -3364,12 +3491,11 @@ async def test_run_agent_with_repair_rejects_invalid_hotel_evidence_refs_after_r
                 "messages": [],
             }
 
-    with pytest.raises(RuntimeError, match="invalid hotel evidence refs"):
-        await run_agent_with_repair_async(
-            FakeAgent(),
-            sample_request(),
-            lambda stage, message: None,
-            prefetched_evidence=PrefetchedEvidence(live_hotels=invalid_report().accommodations),
-        )
+    returned = await run_agent_with_repair_async(
+        FakeAgent(),
+        sample_request(),
+        lambda stage, message: None,
+    )
 
+    assert returned.accommodations == []
     assert len(calls) == 2

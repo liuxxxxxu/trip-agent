@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 
 from pydantic import BaseModel, Field
 
 from travel_planner_agent.schemas import AccommodationOption, PlanRequest
+
+HOTEL_SELECTION_TIMEOUT_SECONDS = 150.0
 
 
 class SelectedHotelRecommendation(BaseModel):
@@ -87,7 +91,9 @@ def _selection_prompt(
                 "You select hotel recommendations. Select only from the supplied candidates; "
                 "do not invent hotel names, prices, rooms, cancellation policies, or locations. "
                 "Return JSON only: {\"selections\":[{\"hotel_id\":\"...\",\"name\":\"...\",\"reason\":\"...\"}]}. "
-                "Select at most the requested limit. Each reason must explain the fit for this trip "
+                "If enough candidates are supplied, select exactly the requested limit; "
+                "otherwise select every supplied verified candidate. Write each reason in natural Chinese. "
+                "Each reason must explain the fit for this trip "
                 "and must not mention MCP, RAG, JSON, payload, tools, or other internal terms."
             ),
         },
@@ -105,6 +111,37 @@ def _parse_selection_response(response: object) -> list[SelectedHotelRecommendat
         if text.endswith("```"):
             text = text[:-3].strip()
     return SelectedHotelRecommendations.model_validate_json(text).selections
+
+
+def _invoke_selection_model_with_timeout(
+    model: object,
+    prompt: list[dict[str, str]],
+    *,
+    timeout_seconds: float,
+) -> object:
+    if timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive")
+
+    outcome: queue.Queue[tuple[bool, object]] = queue.Queue(maxsize=1)
+
+    def call() -> None:
+        try:
+            outcome.put((True, model.invoke(prompt)))
+        except BaseException as exc:
+            outcome.put((False, exc))
+
+    threading.Thread(target=call, daemon=True).start()
+    try:
+        succeeded, result = outcome.get(timeout=timeout_seconds)
+    except queue.Empty as exc:
+        raise TimeoutError(
+            f"hotel selection model timed out after {timeout_seconds:g} seconds"
+        ) from exc
+    if not succeeded:
+        if isinstance(result, BaseException):
+            raise result
+        raise RuntimeError("hotel selection model failed without an exception")
+    return result
 
 
 def _assemble_selected_hotels(
@@ -152,13 +189,13 @@ def _assemble_or_fallback(
     if effective_limit == 0:
         return []
 
+    verified_candidates = _verified_candidates(candidates)
+    target_count = min(effective_limit, len(verified_candidates))
     selection_prefix = selections[:effective_limit]
-    if not selection_prefix:
-        return _verified_candidates(candidates)[:effective_limit]
     assembled = _assemble_selected_hotels(candidates, selection_prefix, limit=effective_limit)
-    if len(assembled) == len(selection_prefix):
+    if len(assembled) == target_count:
         return assembled
-    return _verified_candidates(candidates)[:effective_limit]
+    return verified_candidates[:effective_limit]
 
 
 def select_hotel_recommendations(
@@ -170,6 +207,7 @@ def select_hotel_recommendations(
     lodging_guide_context: str = "",
     limit: int = 6,
     model: object | None = None,
+    timeout_seconds: float = HOTEL_SELECTION_TIMEOUT_SECONDS,
 ) -> list[AccommodationOption]:
     verified_candidates = _verified_candidates(candidates)
     if not verified_candidates:
@@ -183,7 +221,7 @@ def select_hotel_recommendations(
         if model is None:
             from travel_planner_agent.agent_factory import build_chat_model
 
-            model = build_chat_model(config)
+            model = build_chat_model(config, timeout=timeout_seconds)
         prompt = _selection_prompt(
             verified_candidates,
             request,
@@ -191,7 +229,11 @@ def select_hotel_recommendations(
             lodging_guide_context=lodging_guide_context,
             limit=effective_limit,
         )
-        response = model.invoke(prompt)
+        response = _invoke_selection_model_with_timeout(
+            model,
+            prompt,
+            timeout_seconds=timeout_seconds,
+        )
         return _assemble_or_fallback(
             candidates,
             _parse_selection_response(response),

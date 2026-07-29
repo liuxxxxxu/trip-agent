@@ -50,6 +50,8 @@ def test_system_prompt_requires_six_attractions_and_tool_only_images():
     assert "不能编造 URL" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "作者" in TRAVEL_BUTLER_SYSTEM_PROMPT
     assert "许可证" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "choose exactly 6 attractions" in TRAVEL_BUTLER_SYSTEM_PROMPT
+    assert "copy image_url, image_source, image_credit, image_license, and image_page_url" in TRAVEL_BUTLER_SYSTEM_PROMPT
 
 
 def test_system_prompt_requires_evidence_driven_hotel_reasons():
@@ -306,14 +308,24 @@ def test_plan_report_checkpointer_allows_plan_report_msgpack_deserialization(mon
     captured = {}
 
     class FakeMemorySaver:
-        def with_allowlist(self, allowlist):
-            captured["allowlist"] = allowlist
-            return "checkpointer"
+        def __init__(self, *, serde=None):
+            captured["serde"] = serde
+
+    class FakeSerializer:
+        def __init__(self, *, allowed_msgpack_modules):
+            captured["allowlist"] = allowed_msgpack_modules
 
     monkeypatch.setattr("travel_planner_agent.agent_factory.MemorySaver", FakeMemorySaver)
+    monkeypatch.setattr(
+        "travel_planner_agent.agent_factory.JsonPlusSerializer",
+        FakeSerializer,
+    )
 
-    assert build_plan_report_checkpointer() == "checkpointer"
-    assert captured["allowlist"] == [PlanReport]
+    checkpointer = build_plan_report_checkpointer()
+
+    assert isinstance(checkpointer, FakeMemorySaver)
+    assert isinstance(captured["serde"], FakeSerializer)
+    assert captured["allowlist"] == [("travel_planner_agent.schemas", "PlanReport")]
 
 
 def test_create_travel_butler_agent_wires_langchain_agent(monkeypatch):
@@ -698,6 +710,30 @@ def test_build_chat_model_uses_configured_langchain_model(monkeypatch):
     assert captured["kwargs"]["model_provider"] == "openai"
     assert captured["kwargs"]["base_url"] == "https://llm.example/v1"
     assert captured["kwargs"]["api_key"] == "secret"
+
+
+def test_build_chat_model_passes_request_timeout(monkeypatch):
+    captured = {}
+
+    def fake_init_chat_model(model=None, **kwargs):
+        captured["model"] = model
+        captured["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr("travel_planner_agent.agent_factory.init_chat_model", fake_init_chat_model)
+
+    model = build_chat_model(
+        ServiceConfig(
+            llm_provider="openai",
+            llm_model="gpt-4.1-mini",
+            llm_url="https://llm.example/v1",
+            llm_api_key="secret",
+        ),
+        timeout=25,
+    )
+
+    assert model == "model"
+    assert captured["kwargs"]["timeout"] == 25
 
 
 def test_build_chat_model_splits_provider_prefixed_model(monkeypatch):

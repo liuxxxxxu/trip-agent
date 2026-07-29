@@ -113,5 +113,6 @@ export interface HistoryEntry {
   id: string;
   title: string;
   created_at: string;
+  request?: PlanRequest;
   report: PlanReport;
 }

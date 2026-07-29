@@ -29,6 +29,10 @@ function attributionParts(item: Recommendation): string[] {
         loading="lazy"
         @error="hideFailedImage(item.image_url)"
       />
+      <div v-else data-testid="attraction-image-placeholder" class="recommendation-list__image-placeholder" aria-hidden="true">
+        <span>{{ item.name }}</span>
+        <small v-if="item.location_note">{{ item.location_note }}</small>
+      </div>
       <div class="recommendation-list__content">
         <h3>{{ item.name }}</h3>
         <p>{{ item.reason }}</p>

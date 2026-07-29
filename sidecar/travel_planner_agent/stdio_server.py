@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import os
 import sys
@@ -20,6 +21,17 @@ from travel_planner_agent.schemas import (
 
 GenerateFn = Callable[[PlanRequest, Callable[[str, str], None]], PlanReport]
 EmitFn = Callable[[str], None]
+
+
+def configure_logging() -> None:
+    if logging.getLogger().handlers:
+        return
+    level_name = os.getenv("TRAVEL_PLANNER_LOG_LEVEL", "INFO").upper()
+    level = getattr(logging, level_name, logging.INFO)
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
 
 def configure_standard_streams() -> None:
@@ -144,6 +156,7 @@ def main() -> int:
     from travel_planner_agent.config import load_app_config
 
     configure_standard_streams()
+    configure_logging()
     load_app_config()
     for line in sys.stdin:
         stripped = line.strip()

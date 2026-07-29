@@ -18,6 +18,7 @@ from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from mcp.shared.exceptions import McpError
 from pydantic import PrivateAttr
 
@@ -60,6 +61,7 @@ TRAVEL_BUTLER_SYSTEM_PROMPT = """# 角色与任务
 - 如果第一页少于 6 条有效 POI，继续请求 Baidu Places 后续页；最多请求 3 页（BAIDU_ATTRACTION_MAX_PAGES=3），达到上限后停止请求。
 - 如果请求最多 3 页后仍少于 6 条有效 POI，只返回已验证的 Baidu POI，并明确说明少于 6 条已验证景点可用；不能编造景点，也不能默默突破证据上限。
 - 图片字段只能来自工具返回；没有图片时保留空字符串，不能编造 URL、作者、许可证或来源页面。
+- After calling search_baidu_places, choose exactly 6 attractions when the tool returns at least 6 recommendations, and do not drop the sixth item. For every selected attraction, copy image_url, image_source, image_credit, image_license, and image_page_url exactly from the selected tool item; do not rewrite or omit available image fields.
 - 景点 reason 要比一句话更充实，包含历史或文化背景、游览价值、与用户偏好的匹配点、建议游览节奏。
 - 不要编造开放时间、门票价格或评分。
 
@@ -268,7 +270,7 @@ def _tool_source_name(tool: object) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
-def build_chat_model(config: ServiceConfig):
+def build_chat_model(config: ServiceConfig, *, timeout: float | None = None):
     if not config.llm_model:
         raise RuntimeError("LLM_MODEL is required to create the travel butler agent.")
     model_provider, model_name = split_provider_model(config.llm_model)
@@ -279,6 +281,8 @@ def build_chat_model(config: ServiceConfig):
         kwargs["base_url"] = config.llm_url
     if config.llm_api_key:
         kwargs["api_key"] = config.llm_api_key
+    if timeout is not None:
+        kwargs["timeout"] = timeout
     if model_name.startswith("kimi-"):
         kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     return init_chat_model(model_name, **kwargs)
@@ -293,7 +297,11 @@ def build_travel_butler_middleware() -> tuple[object, ...]:
 
 
 def build_plan_report_checkpointer():
-    return MemorySaver().with_allowlist([PlanReport])
+    return MemorySaver(
+        serde=JsonPlusSerializer(
+            allowed_msgpack_modules=[("travel_planner_agent.schemas", "PlanReport")]
+        )
+    )
 
 
 async def _load_12306_mcp_tools(mcp_url: str) -> list[object]:
@@ -494,6 +502,7 @@ async def create_travel_butler_agent_async(
     progress: Callable[[str, str], None] | None = None,
     *,
     deadline: GenerationDeadline | None = None,
+    include_hotel_tools: bool = True,
 ):
     if deadline is not None:
         deadline.require_remaining("agent factory")
@@ -508,7 +517,7 @@ async def create_travel_butler_agent_async(
             mcp_key=loaded_config.mcp_hotel_key,
             deadline=deadline,
         )
-        if loaded_config.mcp_hotel_url
+        if include_hotel_tools and loaded_config.mcp_hotel_url
         else []
     )
     return _create_travel_butler_agent_from_tools(
@@ -525,6 +534,7 @@ def create_travel_butler_agent(
     progress: Callable[[str, str], None] | None = None,
     *,
     deadline: GenerationDeadline | None = None,
+    include_hotel_tools: bool = True,
 ):
     if deadline is not None:
         deadline.require_remaining("agent factory")
@@ -540,7 +550,7 @@ def create_travel_butler_agent(
             mcp_key=loaded_config.mcp_hotel_key,
             deadline=deadline,
         )
-        if loaded_config.mcp_hotel_url
+        if include_hotel_tools and loaded_config.mcp_hotel_url
         else []
     )
     return _create_travel_butler_agent_from_tools(

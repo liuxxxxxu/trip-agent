@@ -1,9 +1,13 @@
 from datetime import date
+import asyncio
+
+import pytest
 
 from travel_planner_agent.config import ServiceConfig
 from travel_planner_agent.live_hotel import (
     _accommodations_from_hotel_payload,
     _fetch_live_hotel_options,
+    fetch_live_hotel_options_async,
     _hotel_search_places,
     format_hotel_evidence_context,
 )
@@ -246,6 +250,58 @@ def test_fetch_live_hotel_options_searches_multiple_anchors_when_first_has_resul
             "\u676d\u5dde\u9152\u5e976",
         }
     )
+
+
+@pytest.mark.asyncio
+async def test_fetch_live_hotel_options_async_searches_anchors_without_parallel_overload(
+    monkeypatch,
+):
+    class ConcurrentSensitiveHotelSearchTool:
+        name = "hotel_searchHotels"
+
+        def __init__(self):
+            self.calls = []
+            self.in_flight = 0
+
+        async def ainvoke(self, args, **_kwargs):
+            self.calls.append(args)
+            self.in_flight += 1
+            try:
+                if self.in_flight > 1:
+                    raise TimeoutError("provider overloaded by parallel calls")
+                await asyncio.sleep(0)
+                hotel_index = len(self.calls)
+                return {
+                    "success": True,
+                    "hotelInformationList": [
+                        {
+                            "hotelId": f"hotel-{hotel_index}",
+                            "name": f"\u676d\u5dde\u9152\u5e97{hotel_index}",
+                            "address": str(args["place"]),
+                            "price": {"message": f"{300 + hotel_index} CNY"},
+                        }
+                    ],
+                }
+            finally:
+                self.in_flight -= 1
+
+    fake_search = ConcurrentSensitiveHotelSearchTool()
+
+    async def fake_load(*_args, **_kwargs):
+        return [fake_search]
+
+    monkeypatch.setattr(
+        "travel_planner_agent.live_hotel.load_hotel_mcp_tools_async",
+        fake_load,
+    )
+
+    options = await fetch_live_hotel_options_async(
+        sample_request(),
+        ServiceConfig(mcp_hotel_url="http://hotel.test/mcp"),
+    )
+
+    assert len(fake_search.calls) == 6
+    assert len(options) == 6
 
 
 def test_hotel_search_places_puts_user_requested_area_first():

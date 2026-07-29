@@ -26,7 +26,7 @@ defineEmits<{ refresh: []; open: [entry: HistoryEntry]; export: [entry: HistoryE
           <span>{{ entry.created_at }}</span>
         </div>
         <div class="history-actions">
-          <button class="icon-button" type="button" title="打开报告" @click="$emit('open', entry)">
+          <button class="icon-button" type="button" title="打开报告" data-testid="open-history" @click="$emit('open', entry)">
             <FolderOpen :size="17" />
           </button>
           <button class="icon-button" type="button" title="导出 Markdown" @click="$emit('export', entry)">

@@ -71,7 +71,7 @@ fn save_history(
     request: PlanRequest,
 ) -> Result<HistoryEntry, String> {
     let title = history_title(&request, &report);
-    save_report(&app_paths(&app)?.history_directory, &title, &report)
+    save_report(&app_paths(&app)?.history_directory, &title, &request, &report)
         .map_err(|error| error.to_string())
 }
 

@@ -87,9 +87,95 @@ describe("App", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain(report.overview.destination);
-    expect(wrapper.findComponent(PlannerForm).props("disabled")).toBe(false);
+    expect(wrapper.findComponent(PlannerForm).exists()).toBe(false);
+    expect(wrapper.get('[data-testid="plan-criteria-summary"]').isVisible()).toBe(true);
     expect(api.saveHistory).toHaveBeenCalledWith(report, request);
     expect(api.listHistory).not.toHaveBeenCalled();
+  });
+
+  test("starts on a centered planning canvas before a report exists", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="planner-input-canvas"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="planner-empty-state"]').text()).toContain("交通");
+    expect(wrapper.find('[data-testid="plan-criteria-summary"]').exists()).toBe(false);
+  });
+
+  test("collapses input into a criteria summary after generation", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    wrapper.findComponent(PlannerForm).vm.$emit("submit-plan", request);
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="plan-criteria-summary"]').text()).toContain("上海 → 杭州");
+    expect(wrapper.get('[data-testid="plan-criteria-summary"]').text()).toContain("2026-08-10 至 2026-08-12");
+    expect(wrapper.get('[data-testid="planner-report-canvas"]').isVisible()).toBe(true);
+    expect(wrapper.find('[data-testid="planner-input-canvas"]').exists()).toBe(false);
+  });
+
+  test("reopens the planner form from the generated criteria summary", async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    wrapper.findComponent(PlannerForm).vm.$emit("submit-plan", request);
+    await flushPromises();
+    await wrapper.get('[data-testid="edit-plan-request"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="planner-input-canvas"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="planner-report-canvas"]').isVisible()).toBe(true);
+    const cityInputs = wrapper.findComponent(PlannerForm).findAll('input[autocomplete="address-level2"]');
+    expect((cityInputs[0].element as HTMLInputElement).value).toBe("上海");
+    expect((cityInputs[1].element as HTMLInputElement).value).toBe("杭州");
+  });
+
+  test("restores a history request and keeps the planner editable", async () => {
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "History entry",
+      created_at: "2026-07-18T00:00:00Z",
+      request,
+      report,
+    };
+    api.listHistory.mockResolvedValueOnce([historyEntry]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="open-history"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="planner-input-canvas"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="planner-report-canvas"]').isVisible()).toBe(true);
+    expect(wrapper.get('[data-testid="plan-criteria-summary"]').text()).toContain("上海 → 杭州");
+  });
+
+  test("can start a fresh itinerary after opening a history report", async () => {
+    const historyEntry = {
+      id: "6d83e652-2f80-44da-8834-e2dd91fabd90",
+      title: "History entry",
+      created_at: "2026-07-18T00:00:00Z",
+      request,
+      report,
+    };
+    api.listHistory.mockResolvedValueOnce([historyEntry]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#history-tab").trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="open-history"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="edit-plan-request"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="new-plan-request"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="planner-report-canvas"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="planner-input-canvas"]').isVisible()).toBe(true);
   });
 
   test("shows an immediate startup progress message while generation begins", async () => {
