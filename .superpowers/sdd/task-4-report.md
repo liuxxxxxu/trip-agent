@@ -83,3 +83,87 @@ Completed: the agent now requires direct 12306 ticket evidence for each travel d
 - RED: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests/test_agent_factory.py tests/test_agent_runtime.py -q --basetemp .pytest-tmp` — 4 expected failures (new prompt requirements, tool limit, time fields, and direct MCP evidence fallback).
 - GREEN: same focused command — 23 passed.
 - Full sidecar suite: `D:\anaconda\envs\langchain1.2\python.exe -m pytest tests -q --basetemp .pytest-tmp` — 79 passed.
+
+---
+
+# Task 4: Strengthen Agent Prompt Constraints
+
+## Status
+
+DONE
+
+## Commit
+
+- `2a68ff6 docs: constrain attraction image prompt`
+
+## Files Changed
+
+- `sidecar/travel_planner_agent/agent_factory.py`
+- `sidecar/tests/test_agent_factory.py`
+
+## Implementation
+
+- Required at least six attraction recommendations, prioritizing real POIs returned through paginated Baidu Places results.
+- Restricted image metadata fields to tool-returned values; when no image exists, the prompt requires an empty string and forbids fabricated URL, author, license, or source-page values.
+- Added a focused regression test covering all required prompt phrases.
+
+## TDD and Verification
+
+- RED: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -v` — failed as expected because the new prompt constraints were absent.
+- GREEN: the same focused command — 1 passed.
+- Full file: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -v` — 35 passed, 0 failed.
+
+## Concerns
+
+- None for Task 4. Unrelated pre-existing working-tree changes were preserved and were not staged or committed.
+
+---
+
+# Task 4 Review Fix: Exact Six Attractions and Bounded Pagination
+
+## Status
+
+Fixed the review findings for the attraction recommendation prompt and regression coverage.
+
+## Changes
+
+- Changed the main report requirement from “at least six” to exactly six valid POIs.
+- Required requesting subsequent Baidu Places pages when the first page has fewer than six valid POIs.
+- Required stopping after three pages, explicitly matching `BAIDU_ATTRACTION_MAX_PAGES=3`.
+- Kept the image-field rule that values must come from tool output and fabricated URL, author, license, and source-page metadata are forbidden.
+- Strengthened the focused prompt test to guard exact-six, no “at least six,” and max-three-page wording.
+
+## Tests
+
+- RED: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -v` — failed as expected because the exact-six and pagination constraints were absent.
+- GREEN: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -v` — 1 passed.
+- Regression: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -q` — 35 passed, 0 failed.
+
+## Concerns
+
+- None for the requested review findings. Unrelated working-tree changes remain untouched.
+
+---
+
+# Task 4 Review Fix: Baidu-Only Attraction Identity And Honest Shortfall
+
+## Status
+
+Fixed the remaining attraction evidence-source and insufficient-results prompt constraints.
+
+## Changes
+
+- Restricted verified attraction names and locations to validated POIs returned by Baidu Places.
+- Limited RAG to enriching attraction background or reason text; it cannot verify attraction identity or location.
+- Added an explicit instruction to return only verified Baidu POIs and state that fewer than six verified attractions were available after the three-page limit.
+- Extended the focused prompt test to guard both review findings.
+
+## Tests
+
+- RED: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -v` - failed as expected because the Baidu-only source and insufficient-results wording were absent.
+- GREEN: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py::test_system_prompt_requires_six_attractions_and_tool_only_images -v` - 1 passed, 0 failed.
+- Full required file: `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_agent_factory.py -q` - 35 passed, 0 failed.
+
+## Concerns
+
+- None for the requested review findings. Unrelated working-tree changes remain untouched and were not staged or committed.

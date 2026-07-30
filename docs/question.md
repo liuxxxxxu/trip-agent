@@ -1,34 +1,34 @@
 # Agent 设计面试问题清单
 
-> 视角：技术面试官  
-> 重点：Agent 设计、工具调用、中间件、runtime、降级、失败处理、校验  
+> 视角：技术面试官
+> 重点：Agent 设计、工具调用、中间件、runtime、降级、失败处理、校验
 > 用法：先按问题自答，再用“追问点”检查自己是否讲清了工程取舍，而不只是背文件名。
-
 ## 后端智能体请求链路与数据流转
 
 ```mermaid
 flowchart TD
     A["Rust sidecar_manager 写入 JSONL 请求<br/>ProtocolRequest: id, type=generate_plan, payload=PlanRequest"] --> B["Python stdio_server.process_line"]
     B --> C{"协议与请求校验"}
-    C -- "INVALID_JSON / INVALID_REQUEST" --> E1["stdout: ErrorEvent<br/>stderr: 诊断日志"]
+    C -- "INVALID_JSON / INVALID_REQUEST" --> E1["stdout: ErrorEvent<br/>stderr: traceback"]
     C -- "通过" --> D["default_generate<br/>加载 app config 后调用 agent_orchestrator.generate_plan"]
 
     D --> DL["GenerationDeadline<br/>共享 420s 端到端预算"]
     DL --> F["load_service_config<br/>读取 LLM / MCP / API / RAG 配置"]
 
-    F --> G1["并发预取 live transport<br/>fetch_live_transport_options_async"]
-    F --> G2["并发预取 weather<br/>fetch_weather_section_async"]
-    F --> G3["并发预取 live hotels<br/>fetch_live_hotel_options_async"]
+    F --> G1["并发预取实时交通<br/>fetch_live_transport_options_async"]
+    F --> G2["并发预取天气<br/>fetch_weather_section_async"]
+    F --> G3["并发预取实时酒店<br/>fetch_live_hotel_options_async"]
 
-    G1 --> H1["format_transport_evidence_context"]
-    G3 --> G3A["Hotel MCP verified candidate pool<br/>up to 30 deduped hotels"]
-    G3A --> G3B["deterministic dedupe / rank"]
-    G3B --> G3C["model selects up to 6 by hotel_id/name<br/>and writes reasons only"]
-    G3C --> G3D["deterministic assembly<br/>authoritative AccommodationOption facts"]
-    G3D --> H2["format_hotel_evidence_context"]
-    G3 --> H3["fetch_baidu_hotel_area_context"]
-    F --> H4["retrieve_lodging_guide_context<br/>只查询已准备好的 Milvus RAG"]
+    G1 --> H1["format_transport_evidence_context<br/>只保留 verified 交通候选"]
     G2 --> W["WeatherSection<br/>real_forecast / unavailable"]
+
+    G3 --> G3A["Hotel MCP verified candidate pool<br/>最多 30 条去重酒店候选"]
+    G3A --> G3B["deterministic dedupe / rank"]
+    G3B --> G3C["LLM 选择恰好 6 家酒店<br/>只写 reason，不写事实"]
+    G3C --> G3D["deterministic assembly<br/>代码拼装权威 AccommodationOption 事实"]
+    G3D --> H2["format_hotel_evidence_context"]
+    G3D --> H3["fetch_baidu_hotel_area_context"]
+    F --> H4["retrieve_lodging_guide_context<br/>只查询已准备好的 Milvus RAG"]
 
     H1 --> I["combine evidence_context"]
     H2 --> I
@@ -36,23 +36,25 @@ flowchart TD
     H4 --> I
 
     I --> J["create_travel_butler_agent_async"]
-    J --> J1["加载 12306 MCP 工具<br/>失败则返回空列表"]
-    J --> J2["加载 Hotel MCP 工具<br/>失败则返回空列表"]
-    J1 --> J3["MCP 工具 timeout proxy<br/>工具名 sanitize / alias"]
+    J --> J1["加载 12306 MCP 工具<br/>可用时不注入本地 fallback"]
+    J --> J2["加载 Hotel MCP 工具<br/>可用时不注入本地 fallback"]
+    J1 --> J3["MCP timeout proxy<br/>工具名 sanitize / alias"]
     J2 --> J3
     J3 --> J4{"是否需要实时证据"}
     J4 -- "12306 可用" --> J5["不注入本地交通 fallback"]
     J4 -- "12306 不可用" --> J6["注入本地非实时交通 fallback"]
-    J5 --> J7["filter_mountable_tools<br/>探针 Agent 过滤不可挂载工具"]
+    J5 --> J7["filter_mountable_tools<br/>只挂载兼容工具"]
     J6 --> J7
     J7 --> J8["create_agent<br/>model + tools + system_prompt + middleware + MemorySaver + response_format=PlanReport"]
 
     J8 --> K["run_agent_with_repair_async"]
-    K --> K1["build_agent_user_message<br/>PlanRequest 字段清单 + Verified evidence context"]
+    K --> K1["build_agent_user_message<br/>PlanRequest 字段 + verified evidence context"]
     K1 --> K2["agent.ainvoke / invoke<br/>first_generation"]
-    K2 --> L{"提取并校验 PlanReport"}
+    K2 --> K3["生成期工具调用<br/>12306 / weather / Baidu Places / RAG"]
+    K3 --> K4["百度景点归一化<br/>过滤酒店/餐饮 POI；补充 Wikimedia 图片"]
+    K4 --> L{"提取并校验 PlanReport"}
 
-    L -- "结构或证据失败" --> M["repair 一次<br/>要求只返回合法 PlanReport JSON"]
+    L -- "结构或证据失败" --> M["repair 一次<br/>只允许返回合法 PlanReport JSON"]
     M --> N["repair_generation"]
     N --> O{"再次校验"}
 
@@ -61,18 +63,18 @@ flowchart TD
     O -- "证据不足但可降级" --> P
     O -- "通过" --> P
 
-    P --> P1["validate_live_transport_evidence<br/>校验去返程 12306 票务与票价"]
+    P --> P1["validate_live_transport_evidence<br/>校验 12306 去/返程与票价证据"]
     P --> P2["validate_live_hotel_evidence<br/>校验酒店搜索/详情证据"]
-    P --> P3["_remove_unsupported_verified_attractions<br/>过滤未被百度证据支持的景点"]
+    P --> P3["_remove_unsupported_verified_attractions<br/>过滤酒店、餐饮和无证据 POI"]
     P --> P4["_downgrade_accommodations_to_non_realtime_guidance<br/>清理无证据酒店细节"]
 
     P1 --> Q["agent_orchestrator 后处理"]
     P2 --> Q
     P3 --> Q
     P4 --> Q
-    Q --> Q1["_apply_live_transport<br/>实时交通可用时覆盖 report.transport"]
-    Q --> Q2["_apply_weather<br/>确定性天气覆盖 report.weather"]
-    Q --> Q3["酒店 fallback / 理由重写<br/>小模型或确定性规则"]
+    Q --> Q1["_fallback_apply_live_transport<br/>verified 预取交通覆盖 report.transport"]
+    Q --> Q2["_fallback_apply_weather<br/>确定性天气覆盖 report.weather"]
+    Q --> Q3["酒店 fallback / 理由重写<br/>最终保留 6 条酒店推荐"]
 
     Q1 --> R["PlanReport"]
     Q2 --> R
@@ -81,17 +83,17 @@ flowchart TD
     E2 --> T["stdout: ErrorEvent<br/>code=GENERATION_FAILED / AUTHENTICATION_FAILED"]
 ```
 
-核心数据流可以概括为：
-
+核心数据流可概括为：
 ```text
 PlanRequest
-  -> Verified evidence context
+  -> verified evidence context
   -> Agent first_generation / repair_generation
   -> PlanReport schema 校验
-  -> 实时交通/酒店/景点证据校验
-  -> 诚实降级与确定性覆盖
+  -> 交通 / 酒店 / 景点证据校验
+  -> 真实候选覆盖、诚实降级与最终输出
   -> ResultEvent(payload=PlanReport) 或 ErrorEvent
 ```
+
 
 ## 一、Agent 总体设计
 

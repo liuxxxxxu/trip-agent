@@ -1,32 +1,42 @@
-# Task 2 Report: Required Ticket Departure Time Ranges
+# Task 2 Report: Wikimedia Image Lookup Helper
 
-## Delivered
+## Status
 
-- Added four required, accessible time inputs below the outbound and return date controls.
-- Added `invalidTimeRangeMessage` and pure `hasValidTimeRanges(request)` validation.
-- Prevented `submit-plan` emission for missing boundaries or ranges where start is not earlier than end.
-- Added frontend coverage for rendering, missing boundaries, reversed ranges, and the emitted valid request payload.
+DONE
 
-## TDD evidence
+## Implementation
 
-1. Focused test RED: expected four time inputs, received zero.
-2. Added time inputs; focused test GREEN (3 tests).
-3. Added validation tests; focused test RED: expected validation alert for missing/reversed time ranges, none rendered.
-4. Added validation; focused test GREEN (6 tests).
+- Added `AttractionImage` as a Pydantic model with Wikimedia Commons metadata fields.
+- Added `fetch_wikimedia_image(place_name, city)`.
+- The helper searches Wikidata, resolves the first entity with a `P18` claim, queries Wikimedia Commons image metadata, and returns a thumbnail URL plus credit, license, and page URL.
+- Request failures, missing entities, missing `P18`, and malformed responses return `None`.
+- All HTTP requests use the required 10-second timeout.
 
-## Verification
+## Tests
 
-- `npm.cmd --prefix apps/desktop run build` — passed.
-- `npm.cmd --prefix apps/desktop test` — passed, 12 tests.
-- `D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar/tests -q --basetemp sidecar/.pytest-tmp` — passed, 67 tests.
+Command:
 
-## Scope and concern
+```powershell
+D:\anaconda\envs\langchain1.2\python.exe -m pytest sidecar\tests\test_wikimedia_images.py -v
+```
 
-Only the two Task 2 component files were changed, plus this required task report. Time inputs use browser-native `type="time"` controls; their exact visual picker UI remains browser/platform dependent.
+Result: 3 passed in 0.57s.
 
-## Follow-up: strict time-format validation
+The pre-implementation RED run failed during collection with the expected `ModuleNotFoundError` for the missing helper module.
 
-- Updated `hasValidTimeRanges` to require every boundary to match the backend-compatible 24-hour format: `^(?:[01]\d|2[0-3]):[0-5]\d$` before range ordering is evaluated.
-- Added a regression test proving malformed nonempty values (`abc`/`def`) return `invalidTimeRangeMessage` and never submit.
-- TDD evidence: the focused test first failed because malformed lexical values were accepted, then passed after the strict format check.
-- Verification: focused PlannerForm tests passed (7); desktop build passed; full frontend tests passed (13).
+## Commit
+
+`ff4135a feat: add wikimedia attraction image lookup`
+
+## Scope
+
+Only these task files were staged and committed:
+
+- `sidecar/travel_planner_agent/tools/wikimedia_images.py`
+- `sidecar/tests/test_wikimedia_images.py`
+
+Existing unrelated working-tree changes were preserved.
+
+## Concerns
+
+None.
